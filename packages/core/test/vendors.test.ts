@@ -40,7 +40,7 @@ describe("vendor catalog", () => {
     expect(vendorOfProvider("grafana-cloud-access-policy-browser")?.id).toBe("grafana");
   });
   it("covers every category from the brief", () => {
-    expect(new Set(VENDORS.map((v) => v.category))).toEqual(new Set(["code", "hosting", "database", "payments", "messaging", "observability", "ai", "data", "print"]));
+    expect(new Set(VENDORS.map((v) => v.category))).toEqual(new Set(["code", "hosting", "database", "payments", "messaging", "observability", "ai", "data", "print", "other"]));
   });
   it("maps technical connections onto their vendor", () => {
     expect(vendorOfConnection("github-app-key")?.id).toBe("github");
@@ -76,6 +76,16 @@ describe("vendor catalog", () => {
     expect(p.category).toBe("print");
     expect(vendorOfProvider("peecho-api-keys-browser")?.id).toBe("peecho");
     expect(vendorOfRecipe("peecho-api-keys")?.id).toBe("peecho");
+  });
+});
+
+describe("App Store Connect", () => {
+  it("has a card whose only way in is the team key recipe", () => {
+    const v = vendorById("app-store-connect")!;
+    expect(v.recipes).toEqual(["app-store-connect-team-key"]);
+    expect(v.category).toBe("other");
+    expect(vendorOfProvider("app-store-connect-team-key-browser")?.id).toBe("app-store-connect");
+    expect(vendorOfRecipe("app-store-connect-team-key")?.id).toBe("app-store-connect");
   });
 });
 

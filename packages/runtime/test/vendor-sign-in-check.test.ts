@@ -13,7 +13,7 @@ import { createRuntime } from "../src/runtime.js";
 const human = { kind: "human", name: "alice" } as const;
 const WRITING = ["fill", "click", "select", "type", "press", "screenshot"];
 
-async function setup(site: { vesselSignedIn: boolean; peechoSignedIn: string[] }) {
+async function setup(site: { vesselSignedIn: boolean; peechoSignedIn: string[]; ascSignedIn?: boolean }) {
   const dir = await mkdtemp(join(tmpdir(), "sd-vendor-check-"));
   await writeFile(join(dir, "inventory.yaml"), "version: 1\nsecrets: []\n");
   await writeFile(join(dir, "secret-desk.config.yaml"), "inventory: ./inventory.yaml\ngithub:\n  owner: acme\n  auth: { type: pat, source: { type: env, name: GH_TEST } }\n");
@@ -29,6 +29,12 @@ async function setup(site: { vesselSignedIn: boolean; peechoSignedIn: string[] }
           actions.push(e.action);
           if (e.action !== "goto") return;
           const host = new URL(e.key).hostname;
+          if (host === "appstoreconnect.apple.com") {
+            if (site.ascSignedIn) d.visible.add('link "Users and Access"');
+            else d.visible.delete('link "Users and Access"');
+            d.url = site.ascSignedIn ? e.key : "https://appstoreconnect.apple.com/login";
+            return;
+          }
           if (host === "dashboard.vesselapi.com") {
             if (site.vesselSignedIn) d.visible.add("css #description");
             else d.visible.delete("css #description");
@@ -60,6 +66,22 @@ describe("VesselAPI and Peecho: browser sign-in check without a connection", () 
     expect(await checkRecipeSession(rt, human, "peecho-api-keys", { host: "test", timeoutSeconds: 0.5 })).toMatchObject({ signedIn: true });
     expect(Object.fromEntries(rt.automation.signInChecks().map((c) => [c.host, c.signedIn]))).toEqual({ "www.peecho.com": false, "test.www.peecho.com": true });
     expect(actions.filter((a) => WRITING.includes(a))).toEqual([]);
+  });
+
+  it("checks App Store Connect through login.checkUrl although the recipe has no guided sign-in form", async () => {
+    const signedIn = await setup({ vesselSignedIn: false, peechoSignedIn: [], ascSignedIn: true });
+    expect(await checkRecipeSession(signedIn.rt, human, "app-store-connect-team-key", { timeoutSeconds: 0.5 })).toMatchObject({ signedIn: true });
+    expect(signedIn.rt.automation.signInChecks().map((c) => [c.host, c.signedIn])).toEqual([["appstoreconnect.apple.com", true]]);
+    expect(signedIn.actions.filter((a) => WRITING.includes(a))).toEqual([]);
+    const signedOut = await setup({ vesselSignedIn: false, peechoSignedIn: [], ascSignedIn: false });
+    expect(await checkRecipeSession(signedOut.rt, human, "app-store-connect-team-key", { timeoutSeconds: 0.05 })).toMatchObject({ signedIn: false });
+    expect(signedIn.rt.automation.recipes.find((r) => r.id === "app-store-connect-team-key")).toMatchObject({ canCheckSignIn: true, signInMethods: [] });
+  });
+
+  it("a recipe with neither a guided sign-in nor a checkUrl still cannot be checked", async () => {
+    const { rt } = await setup({ vesselSignedIn: false, peechoSignedIn: [] });
+    expect(rt.automation.recipes.find((r) => r.id === "anthropic-api-key")).toMatchObject({ canCheckSignIn: false });
+    await expect(checkRecipeSession(rt, human, "anthropic-api-key")).rejects.toThrow(/no guided sign-in/);
   });
 
   it("lists both recipes as checkable with the portals of Peecho, so the card gets a sign-in line per portal", async () => {

@@ -189,6 +189,13 @@ const stepVariants = {
    */
   set: z.object({ set: z.object({ var: VarName, value: z.string() }).strict(), when: When }).strict(),
   /**
+   * Clicks the element, which makes the browser download a file (a private key that the provider hands out once), and keeps the
+   * file's text in memory for `capture.token` (`fromDownload`). `pattern` is required: the text must match it (group 1, if there
+   * is one, is kept), or the run ends. The file is never written to disk and its text never reaches a log, a report or an error.
+   * Put it after the click that creates the key.
+   */
+  download: z.object({ download: withSelector({ pattern: Regex, timeoutSeconds: z.number().positive().max(120).optional() }), when: When }).strict(),
+  /**
    * Ends the run with this message (a variant the recipe does not support). Put it before the click that creates anything.
    * `unsupported: true`: the account or page cannot do what the recipe needs (not a broken recipe); the run ends as "unsupported".
    */
@@ -317,7 +324,9 @@ const ValueName = z.string().regex(/^[a-z][A-Za-z0-9]{0,30}$/, "Schluessel aus B
 
 const CaptureTokenSchema = z
   .object({
-    find: SelectorSchema,
+    find: SelectorSchema.optional(),
+    /** The token is the file a `download` step fetched (a private key shown once as a file), not text on the page. Instead of `find`. */
+    fromDownload: z.literal(true).optional(),
     /** Read this attribute of the element instead of its text or value (for a key the page shows truncated but carries whole). */
     attribute: z.string().regex(/^[A-Za-z][A-Za-z0-9_:-]{0,40}$/, "Attributname").optional(),
     /** Der Wert muss passen, sonst Abbruch. Gruppe 1, falls vorhanden. */
@@ -332,7 +341,27 @@ const CaptureTokenSchema = z
       .max(3)
       .optional(),
   })
+  .strict()
+  .superRefine((t, ctx) => {
+    if ((t.find === undefined) === (t.fromDownload === undefined)) ctx.addIssue({ code: "custom", message: "Give exactly one of find and fromDownload" });
+    if (t.fromDownload && (t.attribute !== undefined || t.pattern !== undefined || t.alternatives !== undefined)) ctx.addIssue({ code: "custom", message: "fromDownload takes no attribute, pattern or alternatives (the pattern belongs to the download step)" });
+  });
+
+/**
+ * A second value a `create` recipe reads from the page next to the token (an identifier the provider pairs with the key). It goes
+ * to the inventory entry whose id the recipe parameter `entryParam` holds, as a companion value of the same review.
+ */
+const CaptureCompanionSchema = z
+  .object({
+    find: SelectorSchema,
+    attribute: z.string().regex(/^[A-Za-z][A-Za-z0-9_:-]{0,40}$/, "Attributname").optional(),
+    pattern: Regex,
+    /** The recipe parameter (declared under `params`) that holds the inventory id of the receiving entry. */
+    entryParam: ParamKey,
+    timeoutSeconds: z.number().positive().max(600).default(30),
+  })
   .strict();
+export type CaptureCompanion = z.infer<typeof CaptureCompanionSchema>;
 
 /** One value a `read` recipe takes from the page. The pattern is required: a value of the wrong shape ends the run. */
 const CaptureValueSchema = z
@@ -364,7 +393,21 @@ export const RecipeSchema = z
     allowHosts: z.array(AllowedHost).default([]),
     /** Per-entry parameters, read from `params` of the inventory entry. Each key is usable as {{key}}. */
     params: z.array(RecipeParamSchema).default([]),
-    login: z.object({ expect: ConditionSchema, message: z.string().optional(), form: LoginFormSchema.optional(), methods: z.array(LoginMethodSchema).optional() }).strict().optional(),
+    login: z
+      .object({
+        expect: ConditionSchema,
+        message: z.string().optional(),
+        form: LoginFormSchema.optional(),
+        methods: z.array(LoginMethodSchema).optional(),
+        /**
+         * A page that shows whether the browser is signed in, for a recipe without a guided sign-in (the human signs in in the
+         * browser window, for example with two-factor authentication on a device). The sign-in check loads it and tests `expect`.
+         * With a `form` the check uses the form's home page instead. A fixed address on the recipe's host.
+         */
+        checkUrl: z.string().min(1).optional(),
+      })
+      .strict()
+      .optional(),
     steps: z.array(StepSchema).min(1),
     /**
      * `create` (default): the recipe creates a token at the provider (one click carries `createsToken: true`) and reads it once.
@@ -380,6 +423,8 @@ export const RecipeSchema = z
           .union([z.object({ from: FromVar }).strict(), z.object({ find: SelectorSchema, pattern: Regex.optional() }).strict()])
           .optional(),
         expires: z.object({ from: z.literal("days") }).strict().optional(),
+        /** kind `create`: up to three more values read next to the token, each for another inventory entry. */
+        companions: z.record(ValueName, CaptureCompanionSchema).optional(),
         /** kind `read`: one to two named values read in the same run. */
         values: z.record(ValueName, CaptureValueSchema).optional(),
         /** kind `read`: the recipe parameter (with `options` = the value names) that says which value is the entry's own. */
@@ -433,6 +478,7 @@ export const RecipeSchema = z
       });
     check(r.steps, "steps");
     if (r.revoke) check(r.revoke.steps, "revoke");
+    if (r.login?.checkUrl !== undefined) gotoProblem(r.login.checkUrl, allHostsOf(r)).forEach((message) => ctx.addIssue({ code: "custom", path: ["login", "checkUrl"], message }));
     if (r.login?.form) loginFormProblems(r.login.form, r).forEach((p) => ctx.addIssue({ code: "custom", path: ["login", "form", ...p.path], message: p.message }));
     if (r.login?.methods) loginMethodProblems(r.login.methods, r.login.form !== undefined).forEach((p) => ctx.addIssue({ code: "custom", path: ["login", "methods", ...p.path], message: p.message }));
     if (r.capture.fallback) check(r.capture.fallback.steps, "fallback");
@@ -443,7 +489,15 @@ export const RecipeSchema = z
       for (const k of ["values", "pick", "companion", "fallback"] as const) {
         if (r.capture[k] !== undefined) ctx.addIssue({ code: "custom", path: ["capture", k], message: `capture.${k} belongs to kind read` });
       }
+      const companions = Object.entries(r.capture.companions ?? {});
+      if (companions.length > 3) ctx.addIssue({ code: "custom", path: ["capture", "companions"], message: "capture.companions takes at most three values" });
+      for (const [name, c] of companions) {
+        if (!r.params.some((p) => p.key === c.entryParam)) ctx.addIssue({ code: "custom", path: ["capture", "companions", name, "entryParam"], message: `capture.companions.${name} names the parameter ${c.entryParam}, which is not declared under params` });
+      }
+      if (r.capture.token?.fromDownload && !r.steps.some((s) => "download" in s)) ctx.addIssue({ code: "custom", path: ["capture", "token", "fromDownload"], message: "fromDownload needs a download step" });
     } else {
+      if (r.capture.companions !== undefined) ctx.addIssue({ code: "custom", path: ["capture", "companions"], message: "capture.companions belongs to kind create" });
+      if (r.steps.some((s) => "download" in s)) ctx.addIssue({ code: "custom", path: ["steps"], message: "A read recipe has no download step" });
       readProblems(r).forEach((p) => ctx.addIssue({ code: "custom", path: p.path, message: p.message }));
     }
   })

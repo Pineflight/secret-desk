@@ -67,6 +67,8 @@ export interface RunResult {
   /** kind read: every value read in the run, by name (the picked one included). */
   values?: Record<string, SecretValue>;
   externalId?: string;
+  /** kind create: values read next to the token, each for the inventory entry whose id the recipe parameter `entryParam` held. */
+  companions?: { name: string; entryParam: string; value: SecretValue }[];
   /** JJJJ-MM-TT */
   expiresAt?: string;
   screenshots: Screenshot[];
@@ -140,6 +142,7 @@ function describeStep(step: Step): string {
   if ("press" in step) return `press ${step.press.key}`;
   if ("waitFor" in step) return "waitFor";
   if ("pause" in step) return `pause human: ${step.pause.human}`;
+  if ("download" in step) return `download ${describeSelector(pickSelector(step.download))}`;
   if ("confirmAccess" in step) return `confirmAccess ${step.confirmAccess.flow}`;
   if ("set" in step) return `set ${step.set.var}`;
   if ("fail" in step) return "fail";
@@ -148,7 +151,7 @@ function describeStep(step: Step): string {
 
 /** Texte rendern, regulaere Ausdruecke (url) und Tasten bleiben unveraendert. */
 function renderValue<T>(value: T, vars: Vars, key = ""): T {
-  if (typeof value === "string") return (key === "url" || key === "key" ? value : renderTemplate(value, vars)) as T;
+  if (typeof value === "string") return (key === "url" || key === "key" || key === "pattern" ? value : renderTemplate(value, vars)) as T;
   if (Array.isArray(value)) return value.map((v) => renderValue(v, vars)) as T;
   if (typeof value === "object" && value !== null) {
     return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, renderValue(v, vars, k)])) as T;
@@ -180,6 +183,8 @@ function stripUrl(url: string): string {
 class Runner {
   readonly screenshots: Screenshot[] = [];
   createdName: string | undefined;
+  /** Text of the file a `download` step fetched. Held in memory only; `capture` hands it over as the token. */
+  downloaded: string | undefined;
   /** Zahl der ausgefuehrten Schritte. */
   executed = 0;
   readonly #known: string[] = [];
@@ -370,6 +375,7 @@ class Runner {
     }
     if ("fail" in step) return this.fail(step.unsupported ? "unsupported" : "step", step.fail);
     await this.checkHost();
+    if ("download" in step) return this.#download(step.download, vars);
     if ("screenshot" in step) return this.shoot(step.screenshot);
     if ("fill" in step) return this.driver.fill(pickSelector(renderValue(step.fill, vars)), renderValue(step.fill.value, vars));
     if ("select" in step) return this.driver.select(pickSelector(renderValue(step.select, vars)), renderValue(step.select.value, vars));
@@ -380,6 +386,26 @@ class Runner {
     }
     if (step.click.createsToken) this.createdName = vars["name"];
     return this.driver.click(pickSelector(renderValue(step.click, vars)));
+  }
+
+  /** Clicks the element and keeps the downloaded file's text (in memory) for the capture. A file that does not match ends the run. */
+  async #download(spec: Extract<Step, { download: unknown }>["download"], vars: Vars): Promise<void> {
+    let raw: string;
+    try {
+      raw = await this.driver.download(pickSelector(renderValue(spec, vars)), (spec.timeoutSeconds ?? TIMEOUT_DEFAULT_S) * 1000);
+    } catch (err) {
+      if (err instanceof WaitAbortedError) return this.fail("abort", "Abgebrochen.");
+      // Only the error type is logged: a driver error text could repeat what the page shows.
+      console.warn(`secret-desk: recipe ${this.recipe.id} download failed with ${(err as Error).name}`);
+      return this.fail("capture", "The key file was not downloaded. The provider hands it out once, so a key that was already created cannot be fetched again: revoke it at the provider and run again.");
+    }
+    const m = new RegExp(spec.pattern).exec(raw.trim());
+    const file = (m ? (m[1] ?? m[0]) : "").trim();
+    if (!file) return this.fail("capture", "The downloaded file does not have the expected shape.");
+    // The whole file and each of its lines count as secret, so even a partial leak is blotted out of every message.
+    this.addSecret(file);
+    for (const line of file.split(/\r?\n/)) if (line.trim().length >= 12) this.addSecret(line.trim());
+    this.downloaded = file;
   }
 
   /** Opens a page on an allowed host (the first one also waits for the sign-in). */
@@ -607,31 +633,38 @@ async function capture(r: Runner, recipe: Recipe, vars: Vars, driver: BrowserDri
   if (recipe.kind === "read") return captureRead(r, recipe, vars, driver, options);
   const cap = recipe.capture as Recipe["capture"] & { token: NonNullable<Recipe["capture"]["token"]> };
   // The selectors may name the entry's own row ({{name}}), so they are rendered like a step selector. The first one that is visible
-  // wins (a page that comes in more than one variant shows the token in different places).
-  const candidates = [
-    { find: renderTemplateSelector(cap.token.find, vars, r), attribute: cap.token.attribute },
-    ...(cap.token.alternatives ?? []).map((a) => ({ find: renderTemplateSelector(a.find, vars, r), attribute: a.attribute })),
-  ];
+  // wins (a page that comes in more than one variant shows the token in different places). A token that came as a downloaded file
+  // has no selector: the `download` step already holds it.
+  const candidates = cap.token.fromDownload
+    ? []
+    : [
+        { find: renderTemplateSelector(cap.token.find!, vars, r), attribute: cap.token.attribute },
+        ...(cap.token.alternatives ?? []).map((a) => ({ find: renderTemplateSelector(a.find, vars, r), attribute: a.attribute })),
+      ];
   // Token nur lesen, wenn der Browser noch auf einer erlaubten Seite steht (ein Klick kann woandershin fuehren).
   await r.checkHost();
-  try {
-    await driver.waitFor(candidates.length === 1 ? { visible: candidates[0]!.find } : { any: candidates.map((c) => ({ visible: c.find })) }, cap.token.timeoutSeconds * 1000, options.signal);
-  } catch (err) {
-    if (err instanceof WaitAbortedError) return r.fail("abort", "Abgebrochen.");
-    return r.fail("capture", `Token-Feld nicht gefunden (${candidates.map((c) => describeSelector(c.find)).join(" | ")}).`);
-  }
-  let found = candidates[0]!;
-  for (const c of candidates) {
-    if (await driver.isVisible(c.find).catch(() => false)) {
-      found = c;
-      break;
+  let token: string;
+  if (cap.token.fromDownload) {
+    token = r.downloaded ?? r.fail("capture", "No key file was downloaded.");
+  } else {
+    try {
+      await driver.waitFor(candidates.length === 1 ? { visible: candidates[0]!.find } : { any: candidates.map((c) => ({ visible: c.find })) }, cap.token.timeoutSeconds * 1000, options.signal);
+    } catch (err) {
+      if (err instanceof WaitAbortedError) return r.fail("abort", "Abgebrochen.");
+      return r.fail("capture", `Token-Feld nicht gefunden (${candidates.map((c) => describeSelector(c.find)).join(" | ")}).`);
     }
+    let found = candidates[0]!;
+    for (const c of candidates) {
+      if (await driver.isVisible(c.find).catch(() => false)) {
+        found = c;
+        break;
+      }
+    }
+    await r.checkHost();
+    token = await readValue(r, found.find, cap.token.pattern, "Token", found.attribute);
+    if (!token) return r.fail("capture", "Token-Feld ist leer.");
+    r.addSecret(token);
   }
-  const find = found.find;
-  await r.checkHost();
-  const token = await readValue(r, find, cap.token.pattern, "Token", found.attribute);
-  if (!token) return r.fail("capture", "Token-Feld ist leer.");
-  r.addSecret(token);
 
   let externalId: string | undefined;
   const ext = cap.externalId;
@@ -646,12 +679,31 @@ async function capture(r: Runner, recipe: Recipe, vars: Vars, driver: BrowserDri
     if (Number.isFinite(days) && Number.isFinite(start)) expiresAt = new Date(start + days * 86_400_000).toISOString().slice(0, 10);
   }
 
+  // Companion values (an identifier the provider pairs with the key), each for another inventory entry.
+  const companions: NonNullable<RunResult["companions"]> = [];
+  const companionFinds: Selector[] = [];
+  for (const [name, spec] of Object.entries(cap.companions ?? {})) {
+    const find = renderTemplateSelector(spec.find, vars, r);
+    try {
+      await driver.waitFor({ visible: find }, spec.timeoutSeconds * 1000, options.signal);
+    } catch (err) {
+      if (err instanceof WaitAbortedError) return r.fail("abort", "Abgebrochen.");
+      return r.fail("capture", `Value ${name} not found (${describeSelector(find)}).`);
+    }
+    const value = await readValue(r, find, spec.pattern, `Value ${name}`, spec.attribute);
+    if (value === token) return r.fail("capture", `Value ${name} equals the token: the page is not as expected.`);
+    r.addSecret(value);
+    companionFinds.push(find);
+    companions.push({ name, entryParam: spec.entryParam, value: SecretValue.from(value) });
+  }
+
   // Beleg nach dem Erzeugen, Wert verdeckt. Scheitert er, geht der Token trotzdem nicht verloren.
-  await r.shoot("nach-erzeugen", candidates.map((c) => c.find)).catch(() => undefined);
+  await r.shoot("nach-erzeugen", [...candidates.map((c) => c.find), ...companionFinds]).catch(() => undefined);
 
   return {
     value: SecretValue.from(token),
     ...(externalId ? { externalId } : {}),
+    ...(companions.length ? { companions } : {}),
     ...(expiresAt ? { expiresAt } : {}),
     screenshots: r.screenshots,
     ...(r.createdName ? { createdName: r.createdName } : {}),

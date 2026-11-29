@@ -20,6 +20,7 @@ This page is the how-to. To add a whole provider, start with [DEVELOPING-INTEGRA
 | `vesselapi-api-key` | VesselAPI API key (30, 60 or 90 days on the free plan); can delete the old key | full run verified live 2026-11-03 (two keys) |
 | `stripe-restricted-key` | Stripe restricted key for one account and mode; parameters `account` (`acct_...`), `mode` (`sandbox` or `live`), `preset` (`webhooks`: *Webhook Endpoints, Event Destinations* Write; `full-except-sensitive`; `refunds`: *Charges and Refunds* Write, *Payment Intents* and *Invoices* Read; `checkout`: *Checkout Sessions* and *Customers* Write, *Products* and *Prices* Read, *Charges and Refunds* Write; the last three on the single-page form only); can revoke (*Expire key*) | sandbox wizard, result view and expiry checked 2026-11-02/03 with a throwaway key; full run, sign-in form and live mode not verified |
 | `peecho-api-keys` | **Reads** (`kind: read`) the Peecho Merchant API Key and Secret key from the dashboard of the live or the test portal (parameter `portal`); creates and revokes nothing | full read verified live 2026-11-04 on both portals with an existing sign-in (application settings, tab *API*); the sign-in form is not verified |
+| `app-store-connect-team-key` | App Store Connect API team key (role *App Manager*): creates the key, downloads the `.p8` private key straight into memory and reads key ID and issuer ID; parameters `keyName` (default `secret-desk-ci`), `access`, `keyIdEntry`, `issuerIdEntry`; never replaces an existing key of that name; can revoke | **not verified against the live page** (selectors are best guesses, English and German wording) |
 | `revenuecat-secret-api-key` | RevenueCat secret API key (V2) with one access level per section; parameters `projectId` and `projectConfiguration`, `customerInformation`, `chartsMetrics`, `audiences`, `iam` (each `No access`, `Read only` or `Read & write`, default `No access`); can revoke | form and key list checked 2026-11-02; full run verified live 2026-11-03 (two secret keys and one integration key via the guided sign-in); password, one-time code, approval and CAPTCHA steps of the sign-in form not verified (the browser was already signed in) |
 
 ## Reading values instead of creating them (`kind: read`)
@@ -57,6 +58,17 @@ secrets:
 Reading `print-api-key-test` fills both entries from one run and one confirmation; reading `print-secret-key-test` alone writes only the secret key. `portal` is `live` or `test`: the two portals have separate accounts and separate keys, so keep one pair of entries per portal. The dashboard login (e-mail and password) stays a manual entry.
 
 The Peecho recipe has two portals (`hostBy: portal`, see [Several hosts](#several-hosts-hostby-and-hosts)): the guided sign-in form is declared once with `{{host}}` and works for both, and each portal has its own sign-in line, check and sign-in memory. The form is not verified live.
+
+## Downloaded keys and companion values (`kind: create`)
+
+Some providers hand out a private key only as a file, once, and pair it with identifiers shown on the page (App Store Connect: the `.p8` file, the key ID and the issuer ID). Two additions to a `create` recipe cover this:
+
+- `capture.token: { fromDownload: true }` takes the token from the file that a `download` step fetched, instead of from an element (`find`). It needs a `download` step and takes no `attribute`, `pattern` or `alternatives` (the pattern belongs to the step).
+- `capture.companions` (at most three) reads more values from the page: `name: { find, pattern, entryParam, attribute?, timeoutSeconds? }`. `entryParam` is a recipe parameter (declared under `params`) that holds the inventory id of the entry that receives that value. The values come back as companion values of the same review (the target entries must exist, with the same stage and a target; see [ENTRIES.md](ENTRIES.md)), so one run fills three entries and one confirmation writes them. A companion equal to the token ends the run.
+
+`login.checkUrl` (optional, a fixed address on the recipe's host) lets the sign-in check work for a recipe that has no guided `login.form`: the human signs in in the browser window (for example an Apple ID with two-factor authentication) and the check loads that page and tests `login.expect`.
+
+Idempotency for a key that can be downloaded only once: a `fail` step with a `when: { visible: <row of the key's name> }` before the create click ends the run when the key already exists, nothing is created. Replacing it is a separate, confirmed action: revoke (the recipe's `revoke.steps`, started from the portal), then run again.
 
 ## Where recipes live
 
@@ -143,6 +155,7 @@ Every step has exactly one kind.
 | `fail` | `fail: "Message"` | Ends the run with this message (a variant the recipe does not support). Put it before the click that creates something, so nothing exists yet. |
 | `pause` | `pause: { human: "Do X in the window", until: <condition> }` | Waits for **you** to do something (shown in the portal) until the condition holds. |
 | `confirmAccess` | `confirmAccess: { flow: github-sudo \| stripe-verify \| generic-verify, until: <condition>, timeoutSeconds? }` | The provider may ask to confirm access or verify the identity here (GitHub *Confirm access*, Stripe *Verification required*, or any password or code page with `generic-verify`). Does nothing when `until` already holds; when the confirmation page shows, the portal asks the human how to confirm and the built-in flow clicks and types (see [BROWSER-AUTOMATION.md](BROWSER-AUTOMATION.md#confirming-access-confirmaccess)). A run without a portal to answer in waits for the human in the browser window like `pause`. Not allowed in `login.form`. |
+| `download` | `download: { <selector>, pattern: '...', timeoutSeconds? }` | Clicks the element, which makes the browser download a file (a private key the provider hands out **once**), and keeps the file text **in memory only** for `capture.token.fromDownload`. `pattern` is required: the text must match it (group 1 if present), or the run ends. Nothing is written to disk and the text never reaches a log, report or error. Put it after the click that creates the key. |
 | `screenshot` | `screenshot: form-before` | Saves an evidence image under that name (`[A-Za-z0-9][A-Za-z0-9._-]{0,60}`). Take it **before** the value becomes visible. |
 
 Every step can carry a `when`: it runs only if the condition holds **when the step is reached**, otherwise it is skipped. Five forms:
@@ -288,4 +301,4 @@ Recipes are data, not code, so they are maintained by pull request: a web interf
 
 - Selectors have no notion of a scope. To find an element inside a row or dialog, use Playwright CSS in `css`, for example `[role=row]:has-text("{{name}}") button[aria-label="Show key"]` or `[role=dialog] button:has-text("Confirm")`. The driver passes `css` to `page.locator()`, so `:has-text()` and `>> nth=0` work.
 - The Stripe recipe offers four permission presets (`webhooks`, `full-except-sensitive`, `refunds`, `checkout`), not a free permission list. `refunds` and `checkout` run on the single-page key form only and stop on the wizard before anything is created. The `checkout` preset is not probed live yet: its row labels and levels are unverified. Its sandbox wizard was checked live on 2026-11-03; the live mode (and a possible password confirmation, which the recipe handles with a `pause`) and the sign-in form are not verified.
-- Revocation through a recipe (`revoke.steps`) exists in the schema. `revenuecat-secret-api-key` uses it (More, Revoke, Confirm in the row of the key's name); the other bundled recipes leave revoking to the human.
+- Revocation through a recipe (`revoke.steps`) exists in the schema. `app-store-connect-team-key` and `revenuecat-secret-api-key` use it (More, Revoke, Confirm in the row of the key's name); the other bundled recipes leave revoking to the human.

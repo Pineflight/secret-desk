@@ -81,6 +81,7 @@ export const VENDORS: readonly VendorDef[] = [
   vendor({ id: "openai", label: "OpenAI", category: "ai", icon: "openai", connections: ["openai"], providers: ["openai"], recipes: ["openai-admin-key", "openai-api-key"] }),
   vendor({ id: "anthropic", label: "Anthropic", category: "ai", icon: "anthropic", connections: ["anthropic"], providers: ["anthropic-api-key-browser"], recipes: ["anthropic-admin-key", "anthropic-api-key"] }),
   vendor({ id: "vesselapi", label: "VesselAPI", category: "data", icon: "vesselapi", recipes: ["vesselapi-api-key"] }),
+  vendor({ id: "app-store-connect", label: "App Store Connect", category: "other", icon: null, recipes: ["app-store-connect-team-key"] }),
   vendor({ id: "peecho", label: "Peecho", category: "print", icon: "peecho", recipes: ["peecho-api-keys"] }),
 ];
 

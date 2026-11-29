@@ -20,6 +20,7 @@ export default {
   "vendor.openai.purpose": "API keys for AI models",
   "vendor.anthropic.purpose": "API keys for Claude models (created in the browser, checked through the API)",
   "vendor.vesselapi.purpose": "Vessel and port data API keys",
+  "vendor.app-store-connect.purpose": "API team key for App Store publishing and CI",
   "vendor.peecho.purpose": "Print-on-demand orders and API keys",
   "providers.custom.purpose": "Added by hand",
   "providers.pickTitle": "Add integration",

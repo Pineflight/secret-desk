@@ -9,6 +9,9 @@ import type { BrowserDriver, ResolvedCondition } from "./driver.js";
 import { describeSelector, textMatcher, type Selector } from "./selector.js";
 import { pollCondition } from "./wait.js";
 
+/** A downloaded key file is a few hundred bytes; anything bigger is not what the recipe expects. */
+const MAX_DOWNLOAD_BYTES = 64 * 1024;
+
 export interface PlaywrightDriverOptions {
   chromePath?: string;
   /** Dauerhaftes Profil, damit Anmeldungen erhalten bleiben. Standard <Home>/.secret-desk/browser-profile (POSIX: Modus 700; Windows: Schutz ueber das Benutzerprofil). */
@@ -182,6 +185,25 @@ export class PlaywrightDriver implements BrowserDriver {
     const value = await this.#loc(sel).first().getAttribute(name);
     if (value === null) throw new Error(`Attribut nicht gefunden: ${describeSelector(sel)}@${name}`);
     return value;
+  }
+
+  async download(sel: Selector, timeoutMs: number): Promise<string> {
+    // The waiter is armed before the click, so a download that starts at once is not missed.
+    const [download] = await Promise.all([this.#p.waitForEvent("download", { timeout: timeoutMs }), this.#loc(sel).click()]);
+    try {
+      const stream = await download.createReadStream();
+      const chunks: Buffer[] = [];
+      let size = 0;
+      for await (const chunk of stream as AsyncIterable<Buffer | string>) {
+        const part = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+        size += part.length;
+        if (size > MAX_DOWNLOAD_BYTES) throw new Error("Download too large");
+        chunks.push(part);
+      }
+      return Buffer.concat(chunks).toString("utf8");
+    } finally {
+      await download.delete().catch(() => undefined);
+    }
   }
 
   async screenshot(masks: Selector[]): Promise<Buffer> {

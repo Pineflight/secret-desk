@@ -244,6 +244,44 @@ describe("PlaywrightDriver actions", () => {
     const absent = await opened({ attribute: null });
     await expect(absent.driver.readAttribute({ css: "a" }, "href")).rejects.toThrow("Attribut nicht gefunden: css a@href");
   });
+  describe("download", () => {
+    const withDownload = async (chunks: (Buffer | string)[], opts: { deleteFails?: boolean; streamFails?: boolean } = {}) => {
+      const b = await opened();
+      const deleted: string[] = [];
+      const download = {
+        createReadStream: vi.fn(async () => {
+          if (opts.streamFails) throw new Error("no stream");
+          return (async function* () {
+            yield* chunks;
+          })();
+        }),
+        delete: vi.fn(async () => {
+          deleted.push("deleted");
+          if (opts.deleteFails) throw new Error("gone");
+        }),
+      };
+      const waitForEvent = vi.fn(async (_event: string, _o: { timeout: number }) => download);
+      Object.assign(b.page, { waitForEvent });
+      return { ...b, waitForEvent, deleted };
+    };
+    it("arms the waiter, clicks, reads the file into memory and deletes it", async () => {
+      const { driver, waitForEvent, log, deleted } = await withDownload(["abc", Buffer.from("def")]);
+      expect(await driver.download({ css: "#dl" }, 4000)).toBe("abcdef");
+      expect(waitForEvent).toHaveBeenCalledWith("download", { timeout: 4000 });
+      expect(log).toContain("css(#dl).click");
+      expect(deleted).toEqual(["deleted"]);
+    });
+    it("refuses a file above 64 KiB and still deletes it (a failing delete changes nothing)", async () => {
+      const { driver, deleted } = await withDownload([Buffer.alloc(40 * 1024), Buffer.alloc(40 * 1024)], { deleteFails: true });
+      await expect(driver.download({ css: "#dl" }, 1000)).rejects.toThrow("Download too large");
+      expect(deleted).toEqual(["deleted"]);
+    });
+    it("passes on a stream error and deletes the file", async () => {
+      const { driver, deleted } = await withDownload([], { streamFails: true });
+      await expect(driver.download({ css: "#dl" }, 1000)).rejects.toThrow("no stream");
+      expect(deleted).toEqual(["deleted"]);
+    });
+  });
   it("screenshot masks the given elements in black and returns the PNG", async () => {
     const { driver, page } = await opened();
     const png = await driver.screenshot([{ css: "#secret" }, { testid: "token" }]);

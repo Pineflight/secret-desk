@@ -452,12 +452,15 @@ export interface SessionCheck {
  */
 export async function checkSession(recipeIn: Recipe, driver: BrowserDriver, options: { timeoutSeconds?: number; signal?: AbortSignal; pollMs?: number; host?: string } = {}): Promise<SessionCheck> {
   const recipe = portalOf(recipeIn, options.host);
-  const form = formOf(recipe);
+  // The home page of the guided sign-in, or the recipe's own `checkUrl` when the human signs in in the browser window.
+  const form = recipe.login?.form;
+  const entry = form ? (form.home ?? form.start) : recipe.login?.checkUrl;
+  if (!entry) throw new LoginError("unsupported", `Recipe ${recipe.id} has no guided sign-in (login.form) and no login.checkUrl.`);
   const expect = resolveCondition(recipe.login!.expect, {});
   await driver.open();
   try {
     try {
-      await driver.goto(form.home ?? form.start);
+      await driver.goto(entry);
     } catch {
       // A provider that redirects (home page to dashboard or sign-in) interrupts the navigation and makes goto() throw although
       // the browser has arrived. Only a browser that did not get to an allowed page counts as "could not be opened".

@@ -72,6 +72,7 @@ export function liveCheckDriver(inner: BrowserDriver): BrowserDriver {
     hasText: (text) => inner.hasText(text),
     readText: () => refuse("page text"),
     readAttribute: (sel, name) => (name.toLowerCase() === "href" ? inner.readAttribute(sel, name) : refuse("attributes")),
+    download: () => refuse("downloads"),
     screenshot: () => Promise.resolve(Buffer.alloc(0)),
     waitFor: (cond, timeoutMs, signal) => inner.waitFor(cond, timeoutMs, signal),
     // A browser that fails to close must not change the result of a run that worked.

@@ -212,6 +212,40 @@ Variables can load their value from a source (`from: { connection, kind, resourc
 
 The parameters are validated before any browser opens (`params_invalid`). The form and the key list were checked against the live dashboard on 2026-11-02 with a throwaway key (revoked afterwards); the full recipe run was verified live on 2026-11-03 (two secret keys and one integration key through the guided sign-in); the password, one-time code, approval and CAPTCHA steps of the sign-in form are not.
 
+## App Store Connect via the browser
+
+`app-store-connect-team-key-browser` creates an **App Store Connect API team key** through the web interface with a [browser recipe](RECIPES.md) (`recipes/app-store-connect-team-key.yaml`), because Apple offers no API to create team keys. You sign in once yourself in the browser window (Apple ID and two-factor code; secret-desk types nothing), the profile keeps the session, and the *Check sign-in* button tests the App Store Connect shell. The recipe then walks *Users and Access*, *Integrations*, *App Store Connect API*, *Team Keys*, generates a key with the access *App Manager*, downloads the `.p8` private key **directly into memory** (Apple allows the download once; the file is never written to disk, logged or shown) and reads the key ID and the issuer ID from the page. The page is read in English or German.
+
+One run fills **three entries**: the entry with this provider holds the private key (the content of the `.p8`, a multi-line secret); the key ID and the issuer ID go to two other entries as companion values of the same review. All three are written only after you confirm, with the normal publish flow.
+
+```yaml
+secrets:
+  - id: my-app-store-key            # private key, kept in the vault and published as a secret
+    name: APP_STORE_CONNECT_API_PRIVATE_KEY
+    service: app-store-connect-team-key-browser
+    params: { keyName: my-app-ci }
+    # stage, places ...
+  - id: app-store-connect-api-key-id          # receives the key ID (default entry id of keyIdEntry)
+    name: APP_STORE_CONNECT_API_KEY_ID
+    # ... same stage and places as needed
+  - id: app-store-connect-api-issuer-id       # receives the issuer ID (default entry id of issuerIdEntry)
+    name: APP_STORE_CONNECT_API_ISSUER_ID
+```
+
+| Parameter | Meaning |
+|---|---|
+| `keyName` | Name of the team key at Apple. Default `secret-desk-ci`. |
+| `access` | The access role as the page shows it. Default `App Manager` (German interface: `App-Manager`). |
+| `keyIdEntry`, `issuerIdEntry` | Inventory ids of the entries that receive the key ID and the issuer ID. Defaults `app-store-connect-api-key-id` and `app-store-connect-api-issuer-id`; change them to use other names. |
+
+Stops and idempotency:
+
+- **Access never requested:** when the team keys area shows *Request Access* (*Zugriff anfordern*), the run ends with a clear message (the run kind `unsupported`). The account holder requests access once in Apple's interface; then run again.
+- **A key of that name exists:** nothing is created. The private key cannot be downloaded again, so the run says so. Replacing it is a **separate, confirmed action**: revoke the old key (the recipe's `revoke` section, from the portal), then run again.
+- **The download fails after the key was created:** the error names the key; revoke it at Apple and run again (the file cannot be fetched a second time).
+
+The recipe is **not verified against the live page**: all selectors are guesses, including the assumption that the row's download link opens a confirmation dialog. The first real run is a supervised trial with a throwaway key name (see [RECIPES.md](RECIPES.md#testing)).
+
 ## Peecho via the browser (read-only)
 
 `peecho-api-keys-browser` reads the two API keys that Peecho shows in its dashboard (*Merchant API Key* and *Secret key*) with the [read-only recipe](RECIPES.md#reading-values-instead-of-creating-them-kind-read) `recipes/peecho-api-keys.yaml`. Peecho has no API and no button to create, replace or reveal these keys; they are fixed and only readable, so renewal means *read again* (for example after Peecho support changed the key by e-mail). Nothing is created or revoked, and the keys do not expire.
