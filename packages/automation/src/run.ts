@@ -84,8 +84,17 @@ export class RecipeRunError extends Error {
   readonly kind: RunErrorKind;
   /** Beim Anbieter vermutlich schon angelegter Name: der Mensch muss ihn dort loeschen. */
   readonly createdName: string | undefined;
-  constructor(kind: RunErrorKind, message: string, createdName?: string) {
-    super(createdName ? `${message} Beim Anbieter kann schon ein Token namens "${createdName}" angelegt sein: dort pruefen und loeschen.` : message);
+  /** The identifier the provider gave the new key, when the recipe had read it before the failure (a `readId` step): what a revoke targets. */
+  readonly externalId: string | undefined;
+  constructor(kind: RunErrorKind, message: string, createdName?: string, externalId?: string) {
+    super(
+      !createdName
+        ? message
+        : externalId
+          ? `${message} Beim Anbieter kann schon ein Token namens "${createdName}" angelegt sein: dort pruefen und loeschen. Seine Kennung: "${externalId}".`
+          : `${message} Beim Anbieter kann schon ein Token namens "${createdName}" angelegt sein: dort pruefen und loeschen.`,
+    );
+    this.externalId = externalId;
     this.name = "RecipeRunError";
     this.kind = kind;
     this.createdName = createdName;
@@ -142,6 +151,7 @@ function describeStep(step: Step): string {
   if ("press" in step) return `press ${step.press.key}`;
   if ("waitFor" in step) return "waitFor";
   if ("pause" in step) return `pause human: ${step.pause.human}`;
+  if ("readId" in step) return `readId ${describeSelector(pickSelector(step.readId))}`;
   if ("download" in step) return `download ${describeSelector(pickSelector(step.download))}`;
   if ("confirmAccess" in step) return `confirmAccess ${step.confirmAccess.flow}`;
   if ("set" in step) return `set ${step.set.var}`;
@@ -183,6 +193,8 @@ function stripUrl(url: string): string {
 class Runner {
   readonly screenshots: Screenshot[] = [];
   createdName: string | undefined;
+  /** Identifier of the new key, read by a `readId` step as soon as it is visible (before anything that can fail, such as a download). */
+  externalId: string | undefined;
   /** Text of the file a `download` step fetched. Held in memory only; `capture` hands it over as the token. */
   downloaded: string | undefined;
   /** Zahl der ausgefuehrten Schritte. */
@@ -215,7 +227,7 @@ class Runner {
   }
 
   fail(kind: RunErrorKind, message: string, withCreated = true): never {
-    throw new RecipeRunError(kind, redact(message, this.#known), withCreated ? this.createdName : undefined);
+    throw new RecipeRunError(kind, redact(message, this.#known), withCreated ? this.createdName : undefined, withCreated ? this.externalId : undefined);
   }
 
   #aborted(): void {
@@ -375,6 +387,7 @@ class Runner {
     }
     if ("fail" in step) return this.fail(step.unsupported ? "unsupported" : "step", step.fail);
     await this.checkHost();
+    if ("readId" in step) return this.#readId(step.readId, vars);
     if ("download" in step) return this.#download(step.download, vars);
     if ("screenshot" in step) return this.shoot(step.screenshot);
     if ("fill" in step) return this.driver.fill(pickSelector(renderValue(step.fill, vars)), renderValue(step.fill.value, vars));
@@ -384,8 +397,27 @@ class Runner {
       const sel = pickSelector(renderValue(step.press, vars));
       return this.driver.press(step.press.key, Object.keys(sel).length ? sel : undefined);
     }
-    if (step.click.createsToken) this.createdName = vars["name"];
+    if (step.click.createsToken) this.createdName = step.click.createdName === undefined ? vars["name"] : renderTemplate(step.click.createdName, vars);
     return this.driver.click(pickSelector(renderValue(step.click, vars)));
+  }
+
+  /** Reads the identifier of the new key into the run (kept for a revoke if a later step fails). */
+  async #readId(spec: Extract<Step, { readId: unknown }>["readId"], vars: Vars): Promise<void> {
+    const sel = pickSelector(renderValue(spec, vars));
+    try {
+      await this.driver.waitFor({ visible: sel }, (spec.timeoutSeconds ?? TIMEOUT_DEFAULT_S) * 1000, this.options.signal);
+    } catch (err) {
+      if (err instanceof WaitAbortedError) return this.fail("abort", "Abgebrochen.");
+      return this.fail("capture", `Identifier not found (${describeSelector(sel)}).`);
+    }
+    const id = await readValue(this, sel, spec.pattern, "Kennung");
+    if (this.equalsParam(id, vars)) return this.fail("capture", "The identifier equals a recipe parameter (for example the key name): the page is not as expected.");
+    this.externalId = id;
+  }
+
+  /** Does the value equal one of the recipe's declared parameter values? (A read value that does is the wrong element.) */
+  equalsParam(value: string, vars: Vars): boolean {
+    return this.recipe.params.some((p) => vars[p.key] === value);
   }
 
   /** Clicks the element and keeps the downloaded file's text (in memory) for the capture. A file that does not match ends the run. */
@@ -666,7 +698,7 @@ async function capture(r: Runner, recipe: Recipe, vars: Vars, driver: BrowserDri
     r.addSecret(token);
   }
 
-  let externalId: string | undefined;
+  let externalId: string | undefined = r.externalId;
   const ext = cap.externalId;
   if (ext && "from" in ext) externalId = vars[ext.from];
   else if (ext) externalId = await readValue(r, renderTemplateSelector(ext.find, vars, r), ext.pattern, "Kennung");
@@ -691,7 +723,7 @@ async function capture(r: Runner, recipe: Recipe, vars: Vars, driver: BrowserDri
       return r.fail("capture", `Value ${name} not found (${describeSelector(find)}).`);
     }
     const value = await readValue(r, find, spec.pattern, `Value ${name}`, spec.attribute);
-    if (value === token) return r.fail("capture", `Value ${name} equals the token: the page is not as expected.`);
+    if (value === token || r.equalsParam(value, vars) || companions.some((c) => c.value.reveal() === value)) return r.fail("capture", `Value ${name} equals the token, a parameter or another value: the page is not as expected.`);
     r.addSecret(value);
     companionFinds.push(find);
     companions.push({ name, entryParam: spec.entryParam, value: SecretValue.from(value) });

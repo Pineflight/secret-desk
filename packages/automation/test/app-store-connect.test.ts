@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { SecretSchema, type IssueContext } from "@secret-desk/core";
-import { FakeDriver, LoginError, RecipeRunError, RecipeSchema, checkSession, createBrowserProvider, describeSelector, dryRunRecipe, loadRecipeFile, revokeRecipe, runRecipe, type Recipe } from "../src/index.js";
+import { recipeParamVars, FakeDriver, LoginError, RecipeRunError, RecipeSchema, checkSession, createBrowserProvider, describeSelector, dryRunRecipe, loadRecipeFile, revokeRecipe, runRecipe, type Recipe } from "../src/index.js";
 import { VARS, sampleRecipe } from "./helpers.js";
 
 const FILE = resolve(import.meta.dirname, "../../../recipes/app-store-connect-team-key.yaml");
@@ -76,8 +76,12 @@ describe("recipe app-store-connect-team-key", () => {
   it("creates the key, downloads the private key into memory and reads key id and issuer id", async () => {
     const recipe = await load();
     const d = page();
-    const r = await runRecipe(recipe, vars(), d);
+    const labels: string[] = [];
+    const r = await runRecipe(recipe, vars(), d, { onProgress: (i) => void labels.push(i.label) });
     expect(r.value.reveal()).toBe(PEM.trim());
+    // The key id is read before the download.
+    expect(labels.findIndex((l) => l.startsWith("readId"))).toBeGreaterThan(0);
+    expect(labels.findIndex((l) => l.startsWith("readId"))).toBeLessThan(labels.findIndex((l) => l.startsWith("download")));
     expect(r.externalId).toBe(KEY_ID);
     expect(r.companions?.map((c) => [c.name, c.entryParam, c.value.reveal()])).toEqual([
       ["keyId", "keyIdEntry", KEY_ID],
@@ -89,7 +93,8 @@ describe("recipe app-store-connect-team-key", () => {
     expect(d.calls.indexOf(SUBMIT)).toBeGreaterThan(0);
     expect(d.calls.indexOf(SUBMIT)).toBeLessThan(d.calls.indexOf(`click ${DOWNLOAD_LINK}`));
     expect(r.screenshots.map((s) => s.name)).toEqual(["form-before", "nach-erzeugen"]);
-    expect(r.createdName).toBe(VARS.name);
+    expect(r.createdName).toBe(NAME);
+    expect(r.externalId).toBe(KEY_ID);
   });
 
   it("follows the German interface wording", async () => {
@@ -155,7 +160,10 @@ describe("recipe app-store-connect-team-key", () => {
     const d = page(EN, {}, {});
     const err = (await runRecipe(recipe, vars(), d).catch((e: unknown) => e)) as RecipeRunError;
     expect(err.kind).toBe("capture");
-    expect(err.createdName).toBe(VARS.name);
+    // The key id was read before the download, so the failure names the key and its identifier: it can be revoked.
+    expect(err.createdName).toBe(NAME);
+    expect(err.externalId).toBe(KEY_ID);
+    expect(err.message).toContain(`Seine Kennung: "${KEY_ID}"`);
     expect(err.message).toMatch(/revoke it at the provider/);
     expect(err.message).not.toContain("MIGTAgEAMBMG");
   });
@@ -175,6 +183,49 @@ describe("recipe app-store-connect-team-key", () => {
     d.download = () => Promise.reject(Object.assign(new Error("x"), { name: "WaitAbortedError" }));
     const err = (await runRecipe(recipe, vars(), d).catch((e: unknown) => e)) as RecipeRunError;
     expect(err.kind).toBe("abort");
+  });
+
+  it("a key name that could be read as a key id is not accepted, and the key id never equals the name", async () => {
+    const recipe = await load();
+    expect(() => recipeParamVars(recipe, { keyName: "ABCDEFGHIJ" })).toThrow(/keyName.*Format/);
+    expect(() => recipeParamVars(recipe, { keyName: "ABCDE12345" })).toThrow(/keyName/);
+    expect(recipeParamVars(recipe, { keyName: "my-app-ci" }).keyName).toBe("my-app-ci");
+    expect(recipeParamVars(recipe, { keyName: "Release Key" }).keyName).toBe("Release Key");
+    const bad = (await runRecipe(recipe, vars({ keyName: "ABCDEFGHIJ" }), page()).catch((e: unknown) => e)) as RecipeRunError;
+    expect(bad.kind).toBe("params");
+    const same = page();
+    same.texts.set(KEY_ID_CELL, NAME);
+    const err = (await runRecipe(recipe, vars(), same).catch((e: unknown) => e)) as RecipeRunError;
+    expect(err.kind).toBe("capture");
+  });
+
+  it("an issuer id that is not a UUID (for example the key id) ends the run", async () => {
+    const recipe = await load();
+    const d = page();
+    d.texts.set(ISSUER_CELL, KEY_ID);
+    const err = (await runRecipe(recipe, vars(), d).catch((e: unknown) => e)) as RecipeRunError;
+    expect(err.kind).toBe("capture");
+  });
+
+  it("a key id that is not on the page ends the run before the download, as does an abort", async () => {
+    const recipe = await load();
+    const quick: Recipe = { ...recipe, steps: recipe.steps.map((s) => ("readId" in s ? { readId: { ...s.readId, timeoutSeconds: 0.05 } } : s)) };
+    const d = page(EN, {
+      on: (e, dd) => {
+        if (e.action === "goto") dd.url = e.key;
+        if (e.action === "click" && e.key === 'button "Generate API Key"') for (const v of ['Feld "Name"', 'Feld "Access"', 'button "Generate"']) dd.visible.add(v);
+        if (e.action === "click" && e.key === 'button "Generate"') dd.visible.add(ROW);
+      },
+    });
+    const missing = (await runRecipe(quick, vars(), d).catch((e: unknown) => e)) as RecipeRunError;
+    expect(missing.kind).toBe("capture");
+    expect(missing.message).toMatch(/Identifier not found/);
+    expect(d.calls.some((c) => c.includes("Download"))).toBe(false);
+    const e2 = page();
+    const original = e2.waitFor.bind(e2);
+    e2.waitFor = (cond, ms, signal) => (cond.visible && describeSelector(cond.visible) === KEY_ID_CELL ? Promise.reject(Object.assign(new Error("x"), { name: "WaitAbortedError" })) : original(cond, ms, signal));
+    const aborted = (await runRecipe(recipe, vars(), e2).catch((e: unknown) => e)) as RecipeRunError;
+    expect(aborted.kind).toBe("abort");
   });
 
   it("revokes the key by its id and waits until the row is gone", async () => {
@@ -307,7 +358,45 @@ describe("download step and companions in the recipe format", () => {
     };
     const messages = issues(read).join();
     expect(messages).toMatch(/capture.companions belongs to kind create/);
-    expect(messages).toMatch(/no download step/);
+    expect(messages).toMatch(/no download or readId step/);
+  });
+
+  it("a download or readId step must come after the createsToken click and never sits in a revoke", () => {
+    const create = { click: { role: "button", name: "Create", createsToken: true } };
+    const dl = { download: { role: "button", name: "Get", pattern: "^(.+)$" } };
+    const rid = { readId: { css: "#id", pattern: "^(.+)$" } };
+    expect(issues({ steps: [dl, create] }).join()).toMatch(/must come after the createsToken click/);
+    expect(issues({ steps: [create, rid, dl] })).toEqual([]);
+    expect(issues({ steps: [rid, create, dl] }).join()).toMatch(/must come after the createsToken click/);
+    expect(issues({ revoke: { steps: [dl] } }).join()).toMatch(/revoke must not contain/);
+    expect(issues({ revoke: { steps: [rid] } }).join()).toMatch(/revoke must not contain/);
+  });
+  it("a read recipe takes no download or readId step, also not in its fallback", () => {
+    const values = { a: { find: { css: "#a" }, pattern: "^(.+)$" } };
+    const read = (fallbackStep: unknown) => ({ kind: "read", steps: [{ goto: "https://example.test/" }], capture: { values, fallback: { steps: [fallbackStep], values } } });
+    expect(issues(read({ download: { role: "button", name: "Get", pattern: "^(.+)$" } })).join()).toMatch(/no download or readId step/);
+    expect(issues(read({ readId: { css: "#id", pattern: "^(.+)$" } })).join()).toMatch(/no download or readId step/);
+  });
+  it("createdName belongs to the createsToken click", () => {
+    expect(issues({ steps: [{ click: { role: "button", name: "Create", createsToken: true, createdName: "{{name}}" } }, { download: { role: "button", name: "Get", pattern: "^(.+)$" } }] })).toEqual([]);
+    expect(issues({ steps: [{ click: { role: "button", name: "Create", createdName: "x" } }, { click: { role: "button", name: "Go", createsToken: true } }, { download: { role: "button", name: "Get", pattern: "^(.+)$" } }] }).join()).toMatch(/createdName belongs to createsToken/);
+  });
+
+  it("a key id that equals a recipe parameter ends the run before the download", async () => {
+    const recipe = RecipeSchema.parse(base({ params: [{ key: "keyName", label: "Name", default: "same-value-1" }], steps: [{ click: { role: "button", name: "Create", createsToken: true } }, { readId: { css: "#id", pattern: "^(.+)$" } }, { download: { role: "button", name: "Get", pattern: "^(.+)$" } }] }));
+    const d = new FakeDriver({ url: "https://example.test/", visible: ['button "Create"', "css #id", 'button "Get"'], texts: { "css #id": "same-value-1" }, downloads: { 'button "Get"': "file-body-1" } });
+    const err = (await runRecipe(recipe, { ...VARS, keyName: "same-value-1" }, d).catch((e: unknown) => e)) as RecipeRunError;
+    expect(err.message).toMatch(/equals a recipe parameter/);
+    expect(d.calls.some((c) => c.includes("Get"))).toBe(false);
+  });
+
+  it("two companions that read equal values end the run", async () => {
+    const c = (entryParam: string) => ({ find: { css: "#id" }, pattern: "^(.+)$", entryParam, timeoutSeconds: 0.05 });
+    const recipe = RecipeSchema.parse(base({ params: [{ key: "idEntry", label: "Eintrag", required: false }, { key: "otherEntry", label: "Eintrag", required: false }], capture: { token: { fromDownload: true }, companions: { a: c("idEntry"), b: c("otherEntry") } } }));
+    const d = new FakeDriver({ url: "https://example.test/", visible: ['button "Create"', 'button "Get"', "css #id"], texts: { "css #id": "same-id-value" }, downloads: { 'button "Get"': "file-body-1" } });
+    const err = (await runRecipe(recipe, VARS, d).catch((e: unknown) => e)) as RecipeRunError;
+    expect(err.kind).toBe("capture");
+    expect(err.message).toMatch(/another value/);
   });
 
   it("a download step that did not run (its condition was false) leaves no token", async () => {

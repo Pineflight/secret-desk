@@ -214,7 +214,7 @@ The parameters are validated before any browser opens (`params_invalid`). The fo
 
 ## App Store Connect via the browser
 
-`app-store-connect-team-key-browser` creates an **App Store Connect API team key** through the web interface with a [browser recipe](RECIPES.md) (`recipes/app-store-connect-team-key.yaml`), because Apple offers no API to create team keys. You sign in once yourself in the browser window (Apple ID and two-factor code; secret-desk types nothing), the profile keeps the session, and the *Check sign-in* button tests the App Store Connect shell. The recipe then walks *Users and Access*, *Integrations*, *App Store Connect API*, *Team Keys*, generates a key with the access *App Manager*, downloads the `.p8` private key **directly into memory** (Apple allows the download once; the file is never written to disk, logged or shown) and reads the key ID and the issuer ID from the page. The page is read in English or German.
+`app-store-connect-team-key-browser` creates an **App Store Connect API team key** through the web interface with a [browser recipe](RECIPES.md) (`recipes/app-store-connect-team-key.yaml`), because Apple offers no API to create team keys. You sign in once yourself in the browser window (Apple ID and two-factor code; secret-desk types nothing), the profile keeps the session, and the *Check sign-in* button tests the App Store Connect shell. The recipe then walks *Users and Access*, *Integrations*, *App Store Connect API*, *Team Keys*, generates a key with the access *App Manager*, downloads the `.p8` private key **into memory** (Apple allows the download once; the browser writes the file only transiently to its downloads folder and the driver deletes it at once; the content is never logged, shown or returned in clear text) and reads the key ID and the issuer ID from the page. The page is read in English or German.
 
 One run fills **three entries**: the entry with this provider holds the private key (the content of the `.p8`, a multi-line secret); the key ID and the issuer ID go to two other entries as companion values of the same review. All three are written only after you confirm, with the normal publish flow.
 
@@ -242,7 +242,7 @@ Stops and idempotency:
 
 - **Access never requested:** when the team keys area shows *Request Access* (*Zugriff anfordern*), the run ends with a clear message (the run kind `unsupported`). The account holder requests access once in Apple's interface; then run again.
 - **A key of that name exists:** nothing is created. The private key cannot be downloaded again, so the run says so. Replacing it is a **separate, confirmed action**: revoke the old key (the recipe's `revoke` section, from the portal), then run again.
-- **The download fails after the key was created:** the error names the key; revoke it at Apple and run again (the file cannot be fetched a second time).
+- **The download fails after the key was created:** the recipe reads the key ID before the download, so the error names the key by name and by key ID; revoke it at Apple (by that ID) and run again (the file cannot be fetched a second time).
 
 The recipe is **not verified against the live page**: all selectors are guesses, including the assumption that the row's download link opens a confirmation dialog. The first real run is a supervised trial with a throwaway key name (see [RECIPES.md](RECIPES.md#testing)).
 

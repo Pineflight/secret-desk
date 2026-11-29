@@ -3,7 +3,7 @@
 # Assumed and unchecked: the page address, the "Team Keys" tab, the dialog fields (name, access), the key row (name, key id, download
 # link), a confirmation dialog between the row's download link and the file, and the revoke menu.
 # Creates an App Store Connect API team key and downloads its private key (the .p8 file). Apple hands the file out ONCE: this recipe
-# downloads it straight into memory (the `download` step; nothing is written to disk) and the portal stores it as the secret. The
+# downloads it into memory (the `download` step; the browser writes the file only transiently to its downloads folder and it is deleted at once) and the portal stores it as the secret. The
 # key id and the issuer id are read from the page and go to two other entries as companion values of the same review (the
 # parameters `keyIdEntry` and `issuerIdEntry` name those entries by inventory id). The same three values are what the usual
 # tooling (fastlane, xcrun altool, App Store Connect API clients) calls API key id, issuer id and private key.
@@ -22,7 +22,8 @@ params:
   - key: keyName
     label: Schluesselname
     labelEn: Key name
-    pattern: "^[A-Za-z0-9][A-Za-z0-9 ._-]{0,29}$"
+    # At least one lowercase letter or hyphen: a name made of capitals and digits only could look like a key id (ten of them) to the page reader.
+    pattern: "^(?=.*[a-z-])[A-Za-z0-9][A-Za-z0-9 ._-]{0,29}$"
     default: secret-desk-ci
     help: "Name of the team key at Apple. A key with this name that already exists is never replaced by a run (rotate it explicitly)."
   - key: access
@@ -75,7 +76,7 @@ steps:
   - fill: { label: '/^Name$/i', value: "{{keyName}}", first: true }
   - select: { label: '/^(Access|Zugriff)$/i', value: "{{access}}", first: true }
   - screenshot: form-before
-  - click: { role: button, name: '/^(Generate|Generieren)$/i', first: true, createsToken: true }
+  - click: { role: button, name: '/^(Generate|Generieren)$/i', first: true, createsToken: true, createdName: "{{keyName}}" }
   # Apple may ask to confirm the identity again before it creates the key; answered in the portal. Passes at once when the key row
   # shows. NOT VERIFIED: whether Apple asks.
   - confirmAccess:
@@ -83,6 +84,9 @@ steps:
       until: { visible: { css: 'table tr:has-text("{{keyName}}")' } }
       timeoutSeconds: 30
   - waitFor: { visible: { css: 'table tr:has-text("{{keyName}}")' } }
+  # The key id is read BEFORE the download: if the download fails, the key exists and cannot be downloaded again, and the error then
+  # names the key id so that it can be revoked.
+  - readId: { css: 'table tr:has-text("{{keyName}}") :text-matches("^[A-Z0-9]{10}$")', first: true, pattern: "^([A-Z0-9]{10})$" }
   # The download link of the new row. Assumed: it opens a confirmation dialog ("You can only download this key once"), and the
   # file starts with that dialog's button. Apple hands the file out once: a failure from here on needs the key revoked.
   - click: { css: 'table tr:has-text("{{keyName}}") :is(a, button):text-matches("^(Download API Key|API-Schlüssel laden|API-Schlüssel herunterladen)$", "i")' }
@@ -96,10 +100,7 @@ steps:
 capture:
   token:
     fromDownload: true
-  # The key id (ten letters and digits) in the row of the new key; also the handle for a later revoke.
-  externalId:
-    find: { css: 'table tr:has-text("{{keyName}}") :text-matches("^[A-Z0-9]{10}$")', first: true }
-    pattern: "^([A-Z0-9]{10})$"
+  # The key id (read by the readId step above) is also the identifier of the run, the handle for a later revoke.
   companions:
     keyId:
       find: { css: 'table tr:has-text("{{keyName}}") :text-matches("^[A-Z0-9]{10}$")', first: true }

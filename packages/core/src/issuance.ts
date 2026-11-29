@@ -82,7 +82,12 @@ function companionEntry(inventory: InventoryStoreCore, id: string): { entry: Sec
 
 /** Inventory ids a provider names in its `companionParams` for these effective params. */
 function companionTargets(provider: { companionParams?: string[] } | undefined, params: Record<string, unknown>): string[] {
-  return [...new Set((provider?.companionParams ?? []).map((k) => params[k]).filter((v): v is string => typeof v === "string" && v !== ""))];
+  return [...new Set(namedCompanionTargets(provider, params))];
+}
+
+/** The ids the companion parameters name, in order, duplicates kept (two parameters naming one entry is a mistake, see `prepareIssuance`). */
+function namedCompanionTargets(provider: { companionParams?: string[] } | undefined, params: Record<string, unknown>): string[] {
+  return (provider?.companionParams ?? []).map((k) => params[k]).filter((v): v is string => typeof v === "string" && v !== "");
 }
 
 export class IssuanceError extends Error {
@@ -167,6 +172,8 @@ export async function prepareIssuance(
     if (pre.resource) preChecks.push({ id: "preflight-resource", label: "Ressource beim Anbieter", status: "pass", actual: pre.resource });
     for (const f of pre.findings) if (f.level !== "ok") preChecks.push({ id: `preflight:${f.id}`, label: f.label, status: "warn", ...(f.detail ? { detail: f.detail } : {}) });
     // Companion targets are checked before anything is created at the provider, so a bad target never leaves an orphan.
+    // Two companion parameters that name the same entry would write one value over the other: refused before anything is issued.
+    if (new Set(namedCompanionTargets(provider, params)).size !== namedCompanionTargets(provider, params).length) throw new IssuanceError("Zwei Begleitparameter nennen denselben Eintrag.");
     for (const id of companionTargets(provider, params)) {
       const target = companionEntry(deps.inventory, id)?.entry;
       if (!target) throw new IssuanceError(`Secret nicht gefunden: ${id}`);

@@ -127,9 +127,12 @@ const stepVariants = {
          * when it does not show up. Never combine this with createsToken.
          */
         optional: z.boolean().optional(),
+        /** Only with createsToken: the name the new thing has at the provider, shown to the human when the run fails after this click (default: the variable `name`). */
+        createdName: z.string().min(1).optional(),
         /** Only with optional: how long to wait for the element (default 3 s). */
         timeoutSeconds: z.number().positive().max(30).optional(),
       }).superRefine((v, ctx) => {
+        if (v.createdName !== undefined && !v.createsToken) ctx.addIssue({ code: "custom", message: "createdName belongs to createsToken: true only" });
         if (v.optional && v.createsToken) ctx.addIssue({ code: "custom", message: "optional und createsToken schliessen sich aus" });
         if (v.optional && v.stopsDryRun) ctx.addIssue({ code: "custom", message: "optional und stopsDryRun schliessen sich aus" });
         if (v.timeoutSeconds !== undefined && !v.optional) ctx.addIssue({ code: "custom", message: "timeoutSeconds gehoert nur zu optional: true" });
@@ -191,9 +194,16 @@ const stepVariants = {
   /**
    * Clicks the element, which makes the browser download a file (a private key that the provider hands out once), and keeps the
    * file's text in memory for `capture.token` (`fromDownload`). `pattern` is required: the text must match it (group 1, if there
-   * is one, is kept), or the run ends. The file is never written to disk and its text never reaches a log, a report or an error.
+   * is one, is kept), or the run ends. The browser writes the file only transiently to its downloads folder and the driver deletes it at once; its text never reaches a log, a report or an error.
    * Put it after the click that creates the key.
    */
+  /**
+   * Reads the identifier the provider gave the new key (a key id shown in its row) into the run, with `pattern` (group 1 if there
+   * is one). Put it right after the key shows up and BEFORE anything that can fail afterwards (a `download`): when the run then
+   * fails, the error carries the identifier, so the key can be revoked. It is also the capture's `externalId` (unless
+   * `capture.externalId` says otherwise). A value that equals a recipe parameter (the key name) ends the run.
+   */
+  readId: z.object({ readId: withSelector({ pattern: Regex, timeoutSeconds: z.number().positive().max(120).optional() }), when: When }).strict(),
   download: z.object({ download: withSelector({ pattern: Regex, timeoutSeconds: z.number().positive().max(120).optional() }), when: When }).strict(),
   /**
    * Ends the run with this message (a variant the recipe does not support). Put it before the click that creates anything.
@@ -494,10 +504,18 @@ export const RecipeSchema = z
       for (const [name, c] of companions) {
         if (!r.params.some((p) => p.key === c.entryParam)) ctx.addIssue({ code: "custom", path: ["capture", "companions", name, "entryParam"], message: `capture.companions.${name} names the parameter ${c.entryParam}, which is not declared under params` });
       }
+      // A download (and a key id read) belongs to a key that exists: after the click that creates it, never before; never in a revoke.
+      const firstCreate = r.steps.findIndex((s) => "click" in s && s.click.createsToken === true);
+      r.steps.forEach((s, i) => {
+        if (("download" in s || "readId" in s) && i < firstCreate) ctx.addIssue({ code: "custom", path: ["steps", i], message: "A download or readId step must come after the createsToken click" });
+      });
+      (r.revoke?.steps ?? []).forEach((s, i) => {
+        if ("download" in s || "readId" in s) ctx.addIssue({ code: "custom", path: ["revoke", "steps", i], message: "A revoke must not contain a download or readId step" });
+      });
       if (r.capture.token?.fromDownload && !r.steps.some((s) => "download" in s)) ctx.addIssue({ code: "custom", path: ["capture", "token", "fromDownload"], message: "fromDownload needs a download step" });
     } else {
       if (r.capture.companions !== undefined) ctx.addIssue({ code: "custom", path: ["capture", "companions"], message: "capture.companions belongs to kind create" });
-      if (r.steps.some((s) => "download" in s)) ctx.addIssue({ code: "custom", path: ["steps"], message: "A read recipe has no download step" });
+      if (r.steps.some((s) => "download" in s || "readId" in s) || (r.capture.fallback?.steps ?? []).some((s) => "download" in s || "readId" in s)) ctx.addIssue({ code: "custom", path: ["steps"], message: "A read recipe has no download or readId step" });
       readProblems(r).forEach((p) => ctx.addIssue({ code: "custom", path: p.path, message: p.message }));
     }
   })

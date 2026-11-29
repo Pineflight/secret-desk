@@ -339,6 +339,7 @@ const EXACT_ENTRIES: ReadonlyArray<readonly [string, string]> = [
   ["Das neue Secret wird erst nach deiner Bestaetigung geschrieben", "The new secret is only written after you confirm"],
   ["Der alte Schluessel wird erst danach im Dashboard ungueltig gemacht", "The old key is only invalidated in the dashboard afterwards"],
   // core/issuance.ts (companion values), providers/cloudflare-access.ts, core/normalize.ts
+  ["Zwei Begleitparameter nennen denselben Eintrag.", "Two companion parameters name the same entry."],
   ["Der Eintrag darf nicht sein eigener Begleiter sein.", "The entry cannot be its own companion."],
   ["Der Anbieter lieferte einen Begleitwert fuer einen nicht benannten Eintrag. Nichts wurde geschrieben.", "The provider returned a companion value for an entry nobody named. Nothing was written."],
   ["Client-ID und Secret des Access-Service-Tokens entstehen zusammen ueber die Cloudflare-API", "Client ID and secret of the Access service token are created together through the Cloudflare API"],
@@ -1160,6 +1161,7 @@ const PATTERN_ENTRIES: ReadonlyArray<PatternEntry> = [
   [/^(.+?): Widerruf ist nicht automatisiert, bitte beim Anbieter von Hand widerrufen \(Kennung: (.+)\)\.$/, "$1: revoking is not automated, please revoke by hand at the provider (ID: $2)."],
   [/^Schritt braucht genau eine Art: (.+)$/, "A step needs exactly one kind: $1"],
   [/^Host (.+?) ist nicht host\/allowHosts des Rezepts$/, "Host $1 is not host/allowHosts of the recipe"],
+  [/^(.+?) Beim Anbieter kann schon ein Token namens "(.+?)" angelegt sein: dort pruefen und loeschen\. Seine Kennung: "(.+?)"\.$/s, "$1 A token named \"$2\" may already have been created at the provider: check and delete it there. Its identifier: \"$3\"."],
   [/^(.+?) Beim Anbieter kann schon ein Token namens "(.+?)" angelegt sein: dort pruefen und loeschen\.$/s, "$1 A token named \"$2\" may already have been created at the provider: check and delete it there."],
   [/^Die Seite im Browser \((.+?)\) liegt ausserhalb von (.+?): Abbruch\.$/, "The page in the browser ($1) is outside $2: aborting."],
   [/^Adresse ausserhalb von (.+?): (.+)\.$/, "Address outside $1: $2."],
