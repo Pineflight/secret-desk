@@ -117,9 +117,9 @@ export type RunAsk =
   | { type: "access"; stage: "checking"; method: SudoMethodId };
 
 /** The order the portal shows the phases in. */
-export const PHASES = ["opening", "username", "password", "code", "approval", "consent", "signed-in", "key", "stored", "testing", "connected"] as const;
+export const PHASES = ["opening", "username", "password", "confirm", "code", "approval", "consent", "signed-in", "key", "stored", "testing", "connected"] as const;
 /** Shown only when the provider asks for them. */
-const OPTIONAL = new Set<string>(["code", "approval", "consent"]);
+const OPTIONAL = new Set<string>(["confirm", "code", "approval", "consent"]);
 /** A connect run starts after the sign-in. */
 const SIGN_IN_ONLY = new Set<string>(["opening", "username", "password"]);
 

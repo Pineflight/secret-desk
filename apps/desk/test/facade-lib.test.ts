@@ -86,7 +86,7 @@ describe("texts", () => {
     const codes = ["rejected", "timeout", "cancelled", "host", "step", "code", "unsupported", "browser", "project-unknown", "session-lost", "key", "store", "test", "captcha"];
     for (const lang of ["de", "en"] as const) {
       for (const c of codes) expect(messages[lang][`facade.fail.${c}`], `${lang} fail ${c}`).toBeTruthy();
-      for (const p of ["opening", "username", "password", "code", "approval", "consent", "signed-in", "key", "stored", "testing", "connected"]) {
+      for (const p of ["opening", "username", "password", "confirm", "code", "approval", "consent", "signed-in", "key", "stored", "testing", "connected"]) {
         for (const kind of ["step", "active", "done"]) expect(messages[lang][`facade.${kind}.${p}`], `${lang} ${kind} ${p}`).toBeTruthy();
       }
       for (const k of ["projects", "apps"]) {

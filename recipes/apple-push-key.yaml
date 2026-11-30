@@ -62,10 +62,27 @@ login:
       - fill: { frame: 'iframe[src*="idmsa.apple.com"]', css: '#password_text_field:visible, input[type="password"]:visible', first: true, value: "{{login.password}}" }
       - press: { frame: 'iframe[src*="idmsa.apple.com"]', css: '#password_text_field:visible, input[type="password"]:visible', first: true, key: "Enter" }
     # The six code boxes: typed key by key (the focus moves on by itself). Apple submits the code once all six are in: no submit step.
+    # The six code boxes (Apple's class form-security-code-input; older layouts use char-ids). Three places are looked at: the idmsa
+    # frame, the same frame nested in an Apple ID frame, and the page itself. The first visible box is the field. NOT VERIFIED.
+    # Typed key by key (the focus moves on by itself). Apple submits the code once all six are in: no submit step.
     mfa:
-      detect: { visible: { frame: 'iframe[src*="idmsa.apple.com"]', css: 'input[id^="char"]', first: true } }
-      field: { frame: 'iframe[src*="idmsa.apple.com"]', css: 'input[id^="char"]', first: true }
+      detect:
+        any:
+          - { visible: { frame: 'iframe[src*="idmsa.apple.com"]', css: 'input.form-security-code-input:visible, input[id^="char"]:visible, input[autocomplete="one-time-code"]:visible, input[name="securityCode"]:visible', first: true } }
+          - { visible: { frame: 'iframe[src*="appleid.apple.com"] >> iframe[src*="idmsa.apple.com"]', css: 'input.form-security-code-input:visible, input[id^="char"]:visible, input[autocomplete="one-time-code"]:visible, input[name="securityCode"]:visible', first: true } }
+          - { visible: { css: 'input.form-security-code-input:visible, input[id^="char"]:visible, input[autocomplete="one-time-code"]:visible, input[name="securityCode"]:visible', first: true } }
+      field:
+        - { frame: 'iframe[src*="idmsa.apple.com"]', css: 'input.form-security-code-input:visible, input[id^="char"]:visible, input[autocomplete="one-time-code"]:visible, input[name="securityCode"]:visible', first: true }
+        - { frame: 'iframe[src*="appleid.apple.com"] >> iframe[src*="idmsa.apple.com"]', css: 'input.form-security-code-input:visible, input[id^="char"]:visible, input[autocomplete="one-time-code"]:visible, input[name="securityCode"]:visible', first: true }
+        - { css: 'input.form-security-code-input:visible, input[id^="char"]:visible, input[autocomplete="one-time-code"]:visible, input[name="securityCode"]:visible', first: true }
       split: true
+    # Pages between the password and the code that need one click, for example "Continue with password" after a passkey offer.
+    # NOT VERIFIED: whether Apple shows such a page for this account.
+    prompts:
+      - detect: { visible: { frame: 'iframe[src*="idmsa.apple.com"]', role: button, name: '/^(Continue with Password|Mit Passwort fortfahren|Weiter|Continue)$/i', first: true } }
+        click: { frame: 'iframe[src*="idmsa.apple.com"]', role: button, name: '/^(Continue with Password|Mit Passwort fortfahren|Weiter|Continue)$/i', first: true }
+      - detect: { visible: { role: button, name: '/^(Continue with Password|Mit Passwort fortfahren|Weiter|Continue)$/i', first: true } }
+        click: { role: button, name: '/^(Continue with Password|Mit Passwort fortfahren|Weiter|Continue)$/i', first: true }
     trust:
       frame: 'iframe[src*="idmsa.apple.com"]'
       role: button

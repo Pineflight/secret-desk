@@ -41,7 +41,7 @@ export { FACADES, facadeById, facadeConnectionForRecipe };
 export type { FacadeDescriptor, FacadeVariant };
 
 /** Phases of a facade run in the order the portal shows them. `code`, `approval` and `consent` appear only when the provider asks. */
-export const FACADE_PHASES = ["opening", "username", "password", "code", "approval", "consent", "signed-in", "key", "stored", "testing", "connected"] as const;
+export const FACADE_PHASES = ["opening", "username", "password", "confirm", "code", "approval", "consent", "signed-in", "key", "stored", "testing", "connected"] as const;
 export type FacadePhase = (typeof FACADE_PHASES)[number];
 
 export type FacadeFailureCode = "rejected" | "timeout" | "cancelled" | "host" | "step" | "page" | "busy" | "code" | "unsupported" | "browser" | "project-unknown" | "session-lost" | "key" | "store" | "test" | "captcha";
@@ -334,6 +334,8 @@ function mapSignInEvent(t: Tracker, rt: Runtime, e: LoginEvent, timeoutAt: strin
       return t.phase(e.field === "username" ? "username" : "password", { text: e.field === "username" ? "Email entered." : "Password entered.", status: "running" });
     case "submitted":
       return rt.automation.update(t.key, { text: "Sign-in submitted. Waiting for the provider." });
+    case "checking":
+      return t.phase("confirm", { text: "Waiting for the provider to confirm the sign-in (a code on your device or the next page).", status: "running", needs: null });
     case "needs": {
       const phase = e.need === "mfa-code" ? "code" : e.need;
       const text = e.need === "mfa-code" ? "Waiting for the one-time code." : e.need === "approval" ? (e.messageEn ?? "Approve the sign-in on your device ...") : "Waiting for your confirmation of the authorization.";

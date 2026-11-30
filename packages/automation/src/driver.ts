@@ -13,6 +13,14 @@ export interface ResolvedCondition {
   any?: ResolvedCondition[];
 }
 
+/** What a page shows, for diagnostics of a sign-in that stopped. Text only: never input values. */
+export interface PageDescription {
+  /** The title of the page. */
+  title: string;
+  /** The visible headings of the page and of the given frames, in order. */
+  headings: string[];
+}
+
 /**
  * Was der Ablauf vom Browser braucht. Alle Fehler nennen hoechstens die Selektorbeschreibung,
  * nie Seiteninhalt (dort koennte der Token stehen).
@@ -45,5 +53,10 @@ export interface BrowserDriver {
   screenshot(masks: Selector[]): Promise<Buffer>;
   /** Wartet, bis die Bedingung gilt. Wirft WaitTimeoutError oder WaitAbortedError. */
   waitFor(cond: ResolvedCondition, timeoutMs: number, signal?: AbortSignal): Promise<void>;
+  /**
+   * Optional. What the page shows (title and headings of the page and of the given frame selectors), for the message of a
+   * sign-in that stopped. Never input values. A driver without it gives the message without the page description.
+   */
+  describePage?(frames: readonly string[]): Promise<PageDescription>;
   close(): Promise<void>;
 }

@@ -9,6 +9,7 @@ import type {
   LoginMethodId,
   LoginMethodInfo,
   LoginNeed,
+  PageDescription,
   Recipe,
   ResolvedCondition,
   Selector,
@@ -23,6 +24,7 @@ import type {
   PortableLoginMethodId,
   PortableLoginMethodInfo,
   PortableLoginNeed,
+  PortablePageDescription,
   PortableRecipe,
   PortableResolvedCondition,
   PortableSelector,
@@ -50,6 +52,7 @@ export type AutomationTypeCopies = [
   Expect<Same<PortableLoginCredentials, LoginCredentials>>,
   Expect<Same<PortableSelector, Selector>>,
   Expect<Same<PortableResolvedCondition, ResolvedCondition>>,
+  Expect<Same<PortablePageDescription, PageDescription>>,
   // The driver: the same members, each with the same signature, except the screenshot, whose bytes may be a `Buffer`.
   Expect<Same<keyof Driver, keyof PDriver>>,
   Expect<Same<Pick<Driver, Members>, Pick<PDriver, Members>>>,

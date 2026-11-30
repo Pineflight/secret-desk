@@ -3,7 +3,7 @@ import type { BrowserDriver } from "./driver.js";
 import { IDP_FLOWS, idpHostAllowed, type IdpFlow } from "./idp.js";
 import { RecipeHostError, hostAllowed, resolveRecipe, type Condition, type LoginForm, type LoginMethodId, type Recipe } from "./recipe.js";
 import { resolveCondition } from "./run.js";
-import { describeSelector, pickSelector } from "./selector.js";
+import { describeSelector, pickSelector, type Selector } from "./selector.js";
 import { renderTemplate } from "./template.js";
 import { WaitAbortedError, WaitTimeoutError, conditionMet, pollCondition } from "./wait.js";
 
@@ -59,6 +59,8 @@ export type LoginEvent =
   | { type: "opening" }
   | { type: "entered"; field: "username" | "password" }
   | { type: "submitted" }
+  /** The password was submitted and the sign-in is not done yet: the provider checks it and decides the next state. */
+  | { type: "checking" }
   | { type: "needs"; need: LoginNeed; message?: string; messageEn?: string; /** The number an approval shows, or the scopes of a consent. */ detail?: string }
   | { type: "resumed"; need: LoginNeed }
   | { type: "signed-in"; url: string };
@@ -90,6 +92,11 @@ export interface LoginOptions {
   settleMs?: number;
   /** Codes the human may type in one run, default 3. */
   maxCodeAttempts?: number;
+  /**
+   * After the password was submitted, how long the provider may stay on a page that neither signs in nor asks for a code or an
+   * approval before the run fails, with the page's title and headings in the message. Default 120 s (tests shorten it).
+   */
+  resultMs?: number;
   /** Extra time a sign-in step gets beyond its own limit before it is stopped, default 5 s (tests shorten it). */
   stepGraceMs?: number;
   /**
@@ -110,6 +117,10 @@ export interface LoginResult {
 }
 
 const STEP_TIMEOUT_S = 30;
+const RESULT_MS = 120_000;
+/** Longest title or heading shown in a stalled sign-in's message. */
+const SHOWN_TEXT = 120;
+const SHOWN_HEADINGS = 8;
 
 const stripUrl = (url: string): string => {
   try {
@@ -182,6 +193,21 @@ function guard<T>(work: Promise<T>, deadline: number, signal: AbortSignal | unde
   });
 }
 
+/** Every frame selector a recipe's form names (outer frames first as written), for the page description of a stalled sign-in. */
+function framesIn(value: unknown, out: Set<string> = new Set()): string[] {
+  if (Array.isArray(value)) for (const v of value) framesIn(v, out);
+  else if (typeof value === "object" && value !== null) {
+    for (const [k, v] of Object.entries(value)) {
+      if (k === "frame" && typeof v === "string") out.add(v);
+      else framesIn(v, out);
+    }
+  }
+  return [...out];
+}
+
+/** Page text as the message shows it: one line, capped. */
+const shown = (text: string): string => text.replace(/\s+/g, " ").trim().slice(0, SHOWN_TEXT);
+
 /** A step of any sign-in sequence (recipe form, provider-side single-sign-on steps, built-in identity-provider flow). */
 type AnyStep = { fill: Record<string, unknown> & { value: string } } | { click: Record<string, unknown> } | { waitFor: Condition & { timeoutSeconds?: number } } | Record<string, unknown>;
 
@@ -211,8 +237,14 @@ export async function signIn(recipeIn: Recipe, creds: LoginCredentials, driver: 
   // The driver enforces its own timeouts; this grace makes sure a step that hangs anyway ends as that step's failure, long before
   // the run's overall time limit.
   const stepGraceMs = options.stepGraceMs ?? 5000;
+  const resultMs = options.resultMs ?? RESULT_MS;
   const { signal } = options;
-  const emit = (e: LoginEvent): void => hooks.onEvent?.(e);
+  // The password counts as typed once its fill ran; the sign-in then waits for the provider (see `checking`).
+  let typedPassword = false;
+  const emit = (e: LoginEvent): void => {
+    if (e.type === "entered" && e.field === "password") typedPassword = true;
+    hooks.onEvent?.(e);
+  };
 
   const fail = (kind: LoginErrorKind, message: string, messageEn?: string): never => {
     throw new LoginError(kind, redact(message, known), messageEn === undefined ? undefined : redact(messageEn, known));
@@ -330,6 +362,23 @@ export async function signIn(recipeIn: Recipe, creds: LoginCredentials, driver: 
     return undefined;
   }
 
+  /** The code field: the first alternative that is visible now (the code may sit in another frame), else the first one. */
+  async function codeField(field: Selector | readonly Selector[]): Promise<Selector> {
+    const fields: readonly Selector[] = Array.isArray(field) ? field : [field as Selector];
+    return (await firstMet(fields, (f) => ({ visible: f }))) ?? fields[0]!;
+  }
+
+  /** The provider stayed on a page without a result for `resultMs`: the message says what the page shows (no input values). */
+  async function stalled(): Promise<never> {
+    const seconds = Math.round(resultMs / 1000);
+    const page = driver.describePage ? await driver.describePage(framesIn(form)).catch(() => null) : null;
+    const headings = page?.headings.map(shown).filter(Boolean).slice(0, SHOWN_HEADINGS) ?? [];
+    const list = headings.length > 0 ? headings.map((h) => `"${h}"`).join(", ") : "none";
+    const shows = page ? ` The page shows the title "${shown(page.title)}" and the headings: ${list}.` : "";
+    const text = `After the password, the provider neither signed in nor asked for a code within ${seconds} s.${shows}`;
+    return fail("step", text, text);
+  }
+
   if (!options.keepOpen) await driver.open();
   try {
     emit({ type: "opening" });
@@ -379,6 +428,14 @@ export async function signIn(recipeIn: Recipe, creds: LoginCredentials, driver: 
     let settleUntil = 0;
     let codes = 0;
     let captchaSince = 0;
+    let promptClicks = 0;
+    // Since when the provider is on a page without a result (0: not waiting for a result).
+    let resultSince = 0;
+    if (typedPassword && !(await met(expect))) {
+      typedPassword = false;
+      resultSince = Date.now();
+      emit({ type: "checking" });
+    }
     for (;;) {
       aborted();
       await hostGuard();
@@ -428,6 +485,20 @@ export async function signIn(recipeIn: Recipe, creds: LoginCredentials, driver: 
         settleUntil = Date.now() + settleMs;
         continue;
       }
+      // A page between the password and the next state, answered with one click (for example "Continue with password").
+      const prompt = !idp && promptClicks < form.prompts.length && Date.now() >= settleUntil ? await firstMet(form.prompts, (p) => p.detect) : undefined;
+      if (prompt) {
+        promptClicks += 1;
+        await hostGuard(false);
+        try {
+          await driver.click(prompt.click);
+        } catch {
+          return fail("step", "A sign-in prompt could not be answered.");
+        }
+        resultSince = Date.now();
+        settleUntil = Date.now() + settleMs;
+        continue;
+      }
       const mfa = Date.now() >= settleUntil ? await firstMet(mfas, (m) => m.detect) : undefined;
       if (mfa) {
         if (codes >= maxCodes) return fail("code", `The provider did not accept ${maxCodes} codes: sign-in stopped.`);
@@ -436,14 +507,16 @@ export async function signIn(recipeIn: Recipe, creds: LoginCredentials, driver: 
         let code = await guard(hooks.requestCode(), deadline, signal, "the one-time code");
         codes += 1;
         known.push(code);
+        resultSince = 0;
         try {
           await hostGuard(true);
+          const field = await codeField(mfa.field);
           if ("split" in mfa && mfa.split) {
             // One box per digit: the page moves the focus to the next box after each digit.
-            await driver.click(mfa.field);
+            await driver.click(field);
             for (const digit of code) await driver.press(digit);
           } else {
-            await driver.fill(mfa.field, code);
+            await driver.fill(field, code);
           }
           if (mfa.submit) await driver.click(mfa.submit);
         } catch (err) {
@@ -454,6 +527,7 @@ export async function signIn(recipeIn: Recipe, creds: LoginCredentials, driver: 
         }
         clearNeed();
         emit({ type: "submitted" });
+        resultSince = Date.now();
         settleUntil = Date.now() + settleMs;
         continue;
       }
@@ -473,6 +547,7 @@ export async function signIn(recipeIn: Recipe, creds: LoginCredentials, driver: 
       } else {
         captchaSince = 0;
         clearNeed();
+        if (resultSince && Date.now() - resultSince >= resultMs) return stalled();
       }
       if (Date.now() >= deadline) {
         return fail("timeout", `The sign-in did not finish within ${minutes} minutes.`);
