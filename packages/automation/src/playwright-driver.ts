@@ -6,7 +6,7 @@ import type { Browser, BrowserContext, FrameLocator, Locator, Page } from "playw
 import { redactCdpEndpoint } from "@secret-desk/core";
 import { resolveCdpEndpoint } from "./cdp.js";
 import { ChromeNotFoundError, findChrome } from "./chrome.js";
-import type { BrowserDriver, PageDescription, ResolvedCondition } from "./driver.js";
+import type { BrowserDriver, FrameDescription, PageDescription, ResolvedCondition } from "./driver.js";
 import { describeSelector, textMatcher, type Selector } from "./selector.js";
 import { pollCondition } from "./wait.js";
 
@@ -39,8 +39,38 @@ export function defaultProfileDir(): string {
 
 type Role = Parameters<Page["getByRole"]>[0];
 
-/** Elements that name what a page is about (diagnostics only). */
-const HEADINGS = 'h1, h2, h3, [role="heading"]';
+/** Host and path of an address, without query and fragment. Other protocols (about:, data:) give only the protocol. */
+function addressOf(url: string): string {
+  try {
+    const u = new URL(url);
+    return u.protocol === "http:" || u.protocol === "https:" ? `${u.host}${u.pathname}` : u.protocol;
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Runs in one frame for describePage: visible headings, button texts and input kinds. It reads no value of any field (only
+ * type, id, class names and autocomplete), and it changes nothing on the page.
+ */
+const DESCRIBE_FRAME = `(() => {
+  const shown = (el) => {
+    const s = getComputedStyle(el);
+    const r = el.getBoundingClientRect();
+    return s.visibility !== "hidden" && s.display !== "none" && r.width > 0 && r.height > 0;
+  };
+  const text = (el) => (el.textContent || "").replace(/\\s+/g, " ").trim().slice(0, 80);
+  const all = (selector) => Array.from(document.querySelectorAll(selector)).filter(shown);
+  const headings = all("h1, h2, h3, [role='heading']").map(text).filter(Boolean).slice(0, 10);
+  const buttons = all("button, [role='button']").map(text).filter(Boolean).slice(0, 10);
+  const inputs = all("input, select, textarea").slice(0, 12).map((el) => {
+    const kind = el.tagName === "INPUT" ? el.type : el.tagName.toLowerCase();
+    const classes = Array.from(el.classList).slice(0, 3).map((c) => "." + c).join("");
+    const autocomplete = el.getAttribute("autocomplete");
+    return [kind, el.id ? "#" + el.id : "", classes, autocomplete ? "autocomplete=" + autocomplete : ""].filter(Boolean).join(" ");
+  });
+  return { headings, buttons, inputs };
+})()`;
 
 /** Where an element is searched: the page itself or one of its iframes (both have the same finder methods). */
 type Scope = Pick<Page, "getByRole" | "getByLabel" | "getByText" | "getByPlaceholder" | "getByTestId" | "locator">;
@@ -139,13 +169,18 @@ export class PlaywrightDriver implements BrowserDriver {
     return scope;
   }
 
-  /** Title and visible headings of the page and of the given frames (text only; a missing frame adds nothing). */
-  async describePage(frames: readonly string[]): Promise<PageDescription> {
+  /** The title and every frame of the page (the page itself first). A frame that cannot be read is left out. */
+  async describePage(): Promise<PageDescription> {
     const title = await this.#p.title().catch(() => "");
-    const scopes: Scope[] = [this.#p, ...frames.map((f) => this.#frame(f))];
-    const headings: string[] = [];
-    for (const scope of scopes) headings.push(...(await scope.locator(HEADINGS).allInnerTexts().catch(() => [] as string[])));
-    return { title, headings };
+    const frames: FrameDescription[] = [];
+    for (const frame of this.#p.frames()) {
+      const shown = await frame.evaluate(DESCRIBE_FRAME).then(
+        (v) => v as Omit<FrameDescription, "url">,
+        () => null,
+      );
+      if (shown !== null) frames.push({ url: addressOf(frame.url()), headings: shown.headings, buttons: shown.buttons, inputs: shown.inputs });
+    }
+    return { title, frames };
   }
 
   #locate(s: Selector): Locator {

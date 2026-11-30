@@ -72,13 +72,13 @@ login:
     mfa:
       detect:
         any:
-          - { visible: { frame: 'iframe[src*="idmsa.apple.com"]', css: 'input.form-security-code-input:visible, input[id^="char"]:visible, input[autocomplete="one-time-code"]:visible, input[name="securityCode"]:visible', first: true } }
-          - { visible: { frame: 'iframe[src*="appleid.apple.com"] >> iframe[src*="idmsa.apple.com"]', css: 'input.form-security-code-input:visible, input[id^="char"]:visible, input[autocomplete="one-time-code"]:visible, input[name="securityCode"]:visible', first: true } }
-          - { visible: { css: 'input.form-security-code-input:visible, input[id^="char"]:visible, input[autocomplete="one-time-code"]:visible, input[name="securityCode"]:visible', first: true } }
+          - { visible: { frame: 'iframe[src*="idmsa.apple.com"]', css: 'input.form-security-code-input:visible, input[id^="char"]:visible, input[autocomplete="one-time-code"]:visible, input[name="securityCode"]:visible, input[type="tel"][maxlength="1"]:visible, input[inputmode="numeric"]:visible, .sms-code input:visible, .verify-device input[type="tel"]:visible', first: true } }
+          - { visible: { frame: 'iframe[src*="appleid.apple.com"] >> iframe[src*="idmsa.apple.com"]', css: 'input.form-security-code-input:visible, input[id^="char"]:visible, input[autocomplete="one-time-code"]:visible, input[name="securityCode"]:visible, input[type="tel"][maxlength="1"]:visible, input[inputmode="numeric"]:visible, .sms-code input:visible, .verify-device input[type="tel"]:visible', first: true } }
+          - { visible: { css: 'input.form-security-code-input:visible, input[id^="char"]:visible, input[autocomplete="one-time-code"]:visible, input[name="securityCode"]:visible, input[type="tel"][maxlength="1"]:visible, input[inputmode="numeric"]:visible, .sms-code input:visible, .verify-device input[type="tel"]:visible', first: true } }
       field:
-        - { frame: 'iframe[src*="idmsa.apple.com"]', css: 'input.form-security-code-input:visible, input[id^="char"]:visible, input[autocomplete="one-time-code"]:visible, input[name="securityCode"]:visible', first: true }
-        - { frame: 'iframe[src*="appleid.apple.com"] >> iframe[src*="idmsa.apple.com"]', css: 'input.form-security-code-input:visible, input[id^="char"]:visible, input[autocomplete="one-time-code"]:visible, input[name="securityCode"]:visible', first: true }
-        - { css: 'input.form-security-code-input:visible, input[id^="char"]:visible, input[autocomplete="one-time-code"]:visible, input[name="securityCode"]:visible', first: true }
+        - { frame: 'iframe[src*="idmsa.apple.com"]', css: 'input.form-security-code-input:visible, input[id^="char"]:visible, input[autocomplete="one-time-code"]:visible, input[name="securityCode"]:visible, input[type="tel"][maxlength="1"]:visible, input[inputmode="numeric"]:visible, .sms-code input:visible, .verify-device input[type="tel"]:visible', first: true }
+        - { frame: 'iframe[src*="appleid.apple.com"] >> iframe[src*="idmsa.apple.com"]', css: 'input.form-security-code-input:visible, input[id^="char"]:visible, input[autocomplete="one-time-code"]:visible, input[name="securityCode"]:visible, input[type="tel"][maxlength="1"]:visible, input[inputmode="numeric"]:visible, .sms-code input:visible, .verify-device input[type="tel"]:visible', first: true }
+        - { css: 'input.form-security-code-input:visible, input[id^="char"]:visible, input[autocomplete="one-time-code"]:visible, input[name="securityCode"]:visible, input[type="tel"][maxlength="1"]:visible, input[inputmode="numeric"]:visible, .sms-code input:visible, .verify-device input[type="tel"]:visible', first: true }
       split: true
     # Pages between the password and the code that need one click, for example "Continue with password" after a passkey offer.
     # NOT VERIFIED: whether Apple shows such a page for this account.
@@ -87,6 +87,9 @@ login:
         click: { frame: 'iframe[src*="idmsa.apple.com"]', role: button, name: '/^(Continue with Password|Mit Passwort fortfahren|Weiter|Continue)$/i', first: true }
       - detect: { visible: { role: button, name: '/^(Continue with Password|Mit Passwort fortfahren|Weiter|Continue)$/i', first: true } }
         click: { role: button, name: '/^(Continue with Password|Mit Passwort fortfahren|Weiter|Continue)$/i', first: true }
+    # After the password Apple may first ask for "Allow" on the trusted iPhone and show the code only after that: five minutes.
+    # NOT VERIFIED: the duration and the screens (Allow, device or SMS choice) are assumptions until a live run shows them.
+    resultSeconds: 300
     trust:
       frame: 'iframe[src*="idmsa.apple.com"]'
       role: button

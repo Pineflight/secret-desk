@@ -60,6 +60,7 @@ export default {
   "facade.done.username": "Email entered",
   "facade.done.password": "Password entered",
   "facade.done.confirm": "Provider checked the sign-in",
+  "facade.confirmHint": "Tap \"Allow\" on your iPhone, then enter the six-digit code here.",
   "facade.done.code": "One-time code entered",
   "facade.done.approval": "Approval received",
   "facade.done.signed-in": "Signed in",

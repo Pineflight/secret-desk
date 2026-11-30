@@ -24,6 +24,9 @@ export function useNow(active: boolean): number {
   return now;
 }
 
+/** Runs of the Apple recipes: after the password the code comes only once the person taps "Allow" on the iPhone. */
+const APPLE_RUN = /apple|app-store-connect/;
+
 const ICON: Record<StepState, { name: string; cls: string }> = {
   pending: { name: "dot", cls: "text-muted" },
   active: { name: "clock", cls: "animate-pulse text-primary" },
@@ -121,6 +124,7 @@ export function RunStatus({ run, name, method, now, signInOnly = false, codePend
         {t("facade.elapsed", { elapsed: clock(elapsedSeconds(run.startedAt, now)) })}
         {running && remaining !== null ? ` · ${t("facade.remaining", { remaining: clock(remaining) })}` : ""}
       </p>
+      {running && run.phase === "confirm" && APPLE_RUN.test(run.providerId) ? <Notice tone="info"><p>{t("facade.confirmHint")}</p></Notice> : null}
       {running && run.needs === "mfa-code" ? <CodePrompt name={name} pending={codePending} onSend={onCode} /> : null}
       {running && run.needs === "approval" ? <ApprovalNotice name={name} number={run.detail} /> : null}
       {running && run.needs === "consent" ? <ConsentPrompt idp={IDP_NAMES[method]} name={name} scopes={run.detail} pending={confirmPending} onAnswer={onConfirm} /> : null}

@@ -113,7 +113,8 @@ const checkKey = (id: string): string => `facade-check:${id}`;
 // The waiters for a code, an approval or a consent live in the runtime (`rt.instance`), not here: two runtimes in one process
 // must not share them, and every wait has a deadline (see instance-state.ts).
 
-const MAX_TEXT = 400;
+// A stalled sign-in names the page's frames (headings, buttons, input kinds): that text is longer than the other texts.
+const MAX_TEXT = 1200;
 
 function descriptorOf(rt: Runtime, id: string): { d: FacadeDescriptor; recipe: Recipe } {
   const d = facadeById(id);

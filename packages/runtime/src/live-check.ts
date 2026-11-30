@@ -153,6 +153,15 @@ function derivedParams(rt: Runtime, recipe: Recipe, now: Date): Derived | null {
 
 const skipped = (id: string, detail: string): LiveCheckRecipe => ({ id, result: "skipped", detail: clean(detail) });
 
+/**
+ * Skipped, not failed: the check has no run input of its own, and no inventory entry of this provider carries the required
+ * per-entry parameter(s). Names the parameter keys only (the values are never known here).
+ */
+function missingInputsDetail(recipe: Recipe): string {
+  const keys = recipe.params.filter((p) => p.required && p.default === undefined && !p.options).map((p) => p.key);
+  return `Skipped: no inventory entry of this provider carries the parameter(s) ${keys.join(", ")}. Nothing failed.`;
+}
+
 interface RecipeContext {
   rt: Runtime;
   /** Fires when someone cancels the live check run. */
@@ -171,7 +180,7 @@ async function checkRecipe(ctx: RecipeContext, recipe: Recipe): Promise<LiveChec
     vars = placeholderVars(recipe, rt.automation.now());
   } catch (err) {
     const derived = err instanceof RecipeRunError && err.kind === "params" ? derivedParams(rt, recipe, rt.automation.now()) : null;
-    if (derived === null) return skipped(id, err instanceof RecipeRunError ? `Inputs cannot be derived: ${err.message}` : unexpected("Inputs cannot be derived", err));
+    if (derived === null) return skipped(id, err instanceof RecipeRunError ? missingInputsDetail(recipe) : unexpected("Inputs cannot be derived", err));
     vars = derived.vars;
     source = ` Parameters (${derived.names.join(", ")}) taken from entry ${derived.entryId}.`;
   }

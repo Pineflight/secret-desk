@@ -62,10 +62,18 @@ export interface PortableResolvedCondition {
   any?: PortableResolvedCondition[];
 }
 
-/** What a page shows for a sign-in that stopped: title and visible headings, text only (`PageDescription` of the automation package). */
+/** What one frame of a page shows for a sign-in that stopped (`FrameDescription` of the automation package). */
+export interface PortableFrameDescription {
+  url: string;
+  headings: string[];
+  buttons: string[];
+  inputs: string[];
+}
+
+/** What a page shows for a sign-in that stopped: its title and every frame (`PageDescription` of the automation package). */
 export interface PortablePageDescription {
   title: string;
-  headings: string[];
+  frames: PortableFrameDescription[];
 }
 
 /** What a recipe run needs from a browser (`BrowserDriver` of the automation package; `screenshot` answers bytes, not a `Buffer`). */
@@ -85,7 +93,7 @@ export interface PortableBrowserDriver {
   download(sel: PortableSelector, timeoutMs: number): Promise<string>;
   screenshot(masks: PortableSelector[]): Promise<Uint8Array>;
   waitFor(cond: PortableResolvedCondition, timeoutMs: number, signal?: AbortSignal): Promise<void>;
-  describePage?(frames: readonly string[]): Promise<PortablePageDescription>;
+  describePage?(): Promise<PortablePageDescription>;
   close(): Promise<void>;
 }
 

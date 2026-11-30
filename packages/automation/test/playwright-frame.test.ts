@@ -118,30 +118,39 @@ describe("PlaywrightDriver nested frames and page description", () => {
     expect(leaf.getByRole).toHaveBeenCalledWith("button", { name: "Trust" });
   });
 
-  it("reads the title and the visible headings of the page and of the named frames", async () => {
-    const { driver, page, frame } = await openedDriver();
-    const headings = (texts: string[] | Error) => ({
-      allInnerTexts: vi.fn(async () => {
-        if (texts instanceof Error) throw texts;
-        return texts;
-      }),
-    });
+  it("describes the title and every frame of the page, the page first, with host and path only", async () => {
+    const { driver, page } = await openedDriver();
+    const described = (content: Record<string, unknown>) => ({ evaluate: vi.fn(async () => content) });
+    const main = { ...described({ headings: ["Sign in"], buttons: ["Next"], inputs: ["input type=email #account"] }), url: () => "https://example.test/login?next=/x#top" };
+    const widget = { ...described({ headings: ["Enter the code"], buttons: [], inputs: ["input type=tel .form-security-code-input autocomplete=one-time-code"] }), url: () => "https://idmsa.example.test/signin/widget?token=secret#code" };
+    const blank = { evaluate: vi.fn(async () => Promise.reject(new Error("detached"))), url: () => "about:blank" };
     page.title = vi.fn(async () => "Sign in - Example");
-    page.locator = vi.fn(() => headings(["Sign in with your account"])) as never;
-    frame.locator = vi.fn(() => headings(["Enter your password"])) as never;
-    const described = await driver.describePage!(['iframe[src*="idmsa.example.test"]']);
-    expect(described).toEqual({ title: "Sign in - Example", headings: ["Sign in with your account", "Enter your password"] });
-    expect(page.locator).toHaveBeenCalledWith('h1, h2, h3, [role="heading"]');
-    expect(page.frameLocator).toHaveBeenCalledWith('iframe[src*="idmsa.example.test"]');
+    page.frames = vi.fn(() => [main, widget, blank]) as never;
+    expect(await driver.describePage!()).toEqual({
+      title: "Sign in - Example",
+      frames: [
+        { url: "example.test/login", headings: ["Sign in"], buttons: ["Next"], inputs: ["input type=email #account"] },
+        { url: "idmsa.example.test/signin/widget", headings: ["Enter the code"], buttons: [], inputs: ["input type=tel .form-security-code-input autocomplete=one-time-code"] },
+      ],
+    });
+    expect(main.evaluate).toHaveBeenCalledWith(expect.stringContaining("querySelectorAll"));
   });
 
-  it("describes an empty title and no headings when the page cannot be read", async () => {
+  it("names only the protocol of a frame without a web address, and an empty title when the page cannot be read", async () => {
     const { driver, page } = await openedDriver();
+    const unreadable = { evaluate: vi.fn(async () => ({ headings: [], buttons: [], inputs: [] })), url: () => "data:text/html,hello" };
+    const broken = { evaluate: vi.fn(async () => ({ headings: [], buttons: [], inputs: [] })), url: () => "not a url" };
     page.title = vi.fn(async () => {
       throw new Error("page closed");
     });
-    page.locator = vi.fn(() => ({ allInnerTexts: vi.fn(async () => Promise.reject(new Error("gone"))) })) as never;
-    expect(await driver.describePage!([])).toEqual({ title: "", headings: [] });
+    page.frames = vi.fn(() => [unreadable, broken]) as never;
+    expect(await driver.describePage!()).toEqual({
+      title: "",
+      frames: [
+        { url: "data:", headings: [], buttons: [], inputs: [] },
+        { url: "", headings: [], buttons: [], inputs: [] },
+      ],
+    });
   });
 });
 

@@ -13,12 +13,23 @@ export interface ResolvedCondition {
   any?: ResolvedCondition[];
 }
 
-/** What a page shows, for diagnostics of a sign-in that stopped. Text only: never input values. */
+/** What one frame of a page shows, for diagnostics of a sign-in that stopped. Text only: never input values. */
+export interface FrameDescription {
+  /** Address of the frame: host and path, without query and fragment ("about:blank" and the like as the protocol). */
+  url: string;
+  /** Visible h1 to h3 headings, in order. */
+  headings: string[];
+  /** Texts of the visible buttons. */
+  buttons: string[];
+  /** Visible input, select and textarea elements as `type #id .classes autocomplete=...` (never the value). */
+  inputs: string[];
+}
+
+/** What a page shows: its title and every frame (the page itself first). */
 export interface PageDescription {
   /** The title of the page. */
   title: string;
-  /** The visible headings of the page and of the given frames, in order. */
-  headings: string[];
+  frames: FrameDescription[];
 }
 
 /**
@@ -54,9 +65,9 @@ export interface BrowserDriver {
   /** Wartet, bis die Bedingung gilt. Wirft WaitTimeoutError oder WaitAbortedError. */
   waitFor(cond: ResolvedCondition, timeoutMs: number, signal?: AbortSignal): Promise<void>;
   /**
-   * Optional. What the page shows (title and headings of the page and of the given frame selectors), for the message of a
-   * sign-in that stopped. Never input values. A driver without it gives the message without the page description.
+   * Optional. What the page shows (title and every frame: headings, button texts, input kinds), for the message of a sign-in
+   * that stopped. Never input values. A driver without it gives the message without the page description.
    */
-  describePage?(frames: readonly string[]): Promise<PageDescription>;
+  describePage?(): Promise<PageDescription>;
   close(): Promise<void>;
 }
