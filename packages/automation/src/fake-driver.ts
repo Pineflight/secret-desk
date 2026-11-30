@@ -1,4 +1,4 @@
-import type { BrowserDriver, ResolvedCondition } from "./driver.js";
+import type { BrowserDriver, PageDescription, ResolvedCondition } from "./driver.js";
 import { describeSelector, textPattern, type Selector } from "./selector.js";
 import { pollCondition } from "./wait.js";
 
@@ -17,6 +17,12 @@ export interface FakeDriverOptions {
   /** Attributes of elements for readAttribute, keyed `<describeSelector>@<attribute>`. */
   attributes?: Record<string, string>;
   pageText?: string[];
+  /** Title of the page for describePage. */
+  title?: string;
+  /** Visible headings of the page for describePage. */
+  headings?: string[];
+  /** Visible headings per frame selector for describePage. */
+  frameHeadings?: Record<string, string[]>;
   /** Files a click on the element downloads, keyed by `describeSelector`. A missing entry means: the click starts no download. */
   downloads?: Record<string, string>;
   /** Pro Aktion aufgerufen, darf den Zustand aendern oder werfen. */
@@ -31,6 +37,9 @@ export class FakeDriver implements BrowserDriver {
   readonly texts: Map<string, string>;
   readonly attributes: Map<string, string>;
   readonly pageText: Set<string>;
+  title: string;
+  readonly headings: string[];
+  readonly frameHeadings: Map<string, string[]>;
   readonly downloads: Map<string, string>;
   readonly calls: string[] = [];
   readonly filled = new Map<string, string>();
@@ -48,6 +57,9 @@ export class FakeDriver implements BrowserDriver {
     this.texts = new Map(Object.entries(opts.texts ?? {}));
     this.attributes = new Map(Object.entries(opts.attributes ?? {}));
     this.pageText = new Set(opts.pageText);
+    this.title = opts.title ?? "";
+    this.headings = opts.headings ?? [];
+    this.frameHeadings = new Map(Object.entries(opts.frameHeadings ?? {}));
     this.downloads = new Map(Object.entries(opts.downloads ?? {}));
     this.#on = opts.on;
     this.#pollMs = opts.pollMs ?? 5;
@@ -100,6 +112,10 @@ export class FakeDriver implements BrowserDriver {
     return rx ? [...this.pageText].some((t) => rx.test(t)) : this.pageText.has(text);
   }
 
+  async describePage(frames: readonly string[]): Promise<PageDescription> {
+    return { title: this.title, headings: [...this.headings, ...frames.flatMap((f) => this.frameHeadings.get(f) ?? [])] };
+  }
+
   async readText(sel: Selector): Promise<string> {
     const key = describeSelector(sel);
     const text = this.texts.get(key);
@@ -150,10 +166,13 @@ export class FakeDriver implements BrowserDriver {
       const rx = value === undefined ? null : textPattern(value);
       if (!rx) continue;
       for (const entry of this.visible) {
-        const from = entry.indexOf('"');
-        const to = entry.lastIndexOf('"');
+        // The quoted text is the one before " in frame ": a frame selector may contain quotes of its own.
+        const at = entry.lastIndexOf(" in frame ");
+        const head = at >= 0 ? entry.slice(0, at) : entry;
+        const from = head.indexOf('"');
+        const to = head.lastIndexOf('"');
         if (from < 0 || to <= from) continue;
-        const inner = entry.slice(from + 1, to);
+        const inner = head.slice(from + 1, to);
         if (rx.test(inner) && describeSelector({ ...sel, [field]: inner }) === entry) return entry;
       }
     }

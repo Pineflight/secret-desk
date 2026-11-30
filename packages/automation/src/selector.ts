@@ -17,7 +17,8 @@ export const selectorShape = {
   first: z.boolean().optional(),
   /**
    * CSS selector of the iframe that holds the element (for example the sign-in widget of an identity provider embedded in the
-   * provider's page). Without it the element is searched in the page itself.
+   * provider's page). Without it the element is searched in the page itself. A frame nested in another one is written as the
+   * chain of the two selectors separated by ` >> ` (outer first), for example `iframe[src*="appleid"] >> iframe[src*="idmsa"]`.
    */
   frame: z.string().min(1).optional(),
 };

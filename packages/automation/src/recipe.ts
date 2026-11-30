@@ -35,10 +35,15 @@ const conditionShape = {
   ...simpleConditionShape,
   /** Holds when every listed condition holds (evaluated together, for example an address and the absence of a sign-in button). */
   all: z.array(SimpleConditionSchema).min(2).max(6).optional(),
+  /**
+   * Holds as soon as one listed condition holds. This is how a recipe covers the places one screen can appear: the same code
+   * boxes inside an iframe, inside a nested iframe, or on the page itself (each alternative names its own `frame`).
+   */
+  any: z.array(SimpleConditionSchema).min(2).max(6).optional(),
 };
 
-function oneCondition(c: { url?: unknown; visible?: unknown; hidden?: unknown; text?: unknown; all?: unknown }, ctx: z.RefinementCtx): void {
-  exactlyOne(c, ["url", "visible", "hidden", "text", "all"], "Genau eines von url, visible, hidden, text oder all angeben", ctx);
+function oneCondition(c: { url?: unknown; visible?: unknown; hidden?: unknown; text?: unknown; all?: unknown; any?: unknown }, ctx: z.RefinementCtx): void {
+  exactlyOne(c, ["url", "visible", "hidden", "text", "all", "any"], "Genau eines von url, visible, hidden, text, all oder any angeben", ctx);
 }
 
 /** Bedingung fuer Anmeldung, waitFor und pause. */
@@ -260,7 +265,24 @@ export const LoginFormSchema = z
      * it by itself). `split`: the code goes into a row of single-digit boxes, typed key by key so that the page moves the focus
      * on its own (`field` is the first box).
      */
-    mfa: z.object({ detect: ConditionSchema, field: SelectorSchema, submit: SelectorSchema.optional(), split: z.boolean().optional() }).strict().optional(),
+    mfa: z
+      .object({
+        detect: ConditionSchema,
+        /**
+         * The box or field the code goes into. A list gives alternatives (the same field in another frame): the first one that is
+         * visible when the code is asked for is used.
+         */
+        field: z.union([SelectorSchema, z.array(SelectorSchema).min(2).max(4)]),
+        submit: SelectorSchema.optional(),
+        split: z.boolean().optional(),
+      })
+      .strict()
+      .optional(),
+    /**
+     * Pages between the password and the next state that the recipe answers with one click, for example "Continue with password"
+     * after a passkey offer. Checked while the sign-in waits; each one is clicked once it is visible (at most five per run).
+     */
+    prompts: z.array(z.object({ detect: ConditionSchema, click: SelectorSchema }).strict()).max(5).default([]),
     /** A "trust this browser" prompt that some providers show after the code: clicked when visible, so the next sign-in asks less. */
     trust: SelectorSchema.optional(),
     /** The provider waits for an approval elsewhere (push, e-mail link). The portal says so and waits. */
@@ -622,7 +644,7 @@ function loginFormProblems(form: LoginForm, r: HostFields): { path: (string | nu
     }
     if (!used.has(v)) add(["steps"], `No fill step uses {{${v}}}`);
   }
-  const others: [string, unknown][] = [["mfa", form.mfa], ["trust", form.trust], ["approval", form.approval], ["captcha", form.captcha], ["failure", form.failure]];
+  const others: [string, unknown][] = [["mfa", form.mfa], ["prompts", form.prompts], ["trust", form.trust], ["approval", form.approval], ["captcha", form.captcha], ["failure", form.failure]];
   for (const [name, value] of others) {
     if (value !== undefined && stringsOf(value).some((t) => placeholdersOf(t).length > 0)) add([name], "No variables allowed here");
   }

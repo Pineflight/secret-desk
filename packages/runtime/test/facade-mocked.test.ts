@@ -344,6 +344,29 @@ describe("failures of a run", () => {
 });
 
 describe("the sign-in dialogue", () => {
+  it("shows the confirm phase after the password, until the provider asks for a code", async () => {
+    const rt = await setup();
+    const phases: (string | undefined)[] = [];
+    mocks.signIn.mockImplementation(async (_r: unknown, _c: unknown, _d: unknown, hooks: LoginHooks) => {
+      hooks.onEvent?.({ type: "entered", field: "password" });
+      hooks.onEvent?.({ type: "submitted" });
+      hooks.onEvent?.({ type: "checking" });
+      phases.push(stateOf(rt).phase);
+      hooks.onEvent?.({ type: "needs", need: "mfa-code" });
+      phases.push(stateOf(rt).phase);
+      await hooks.requestCode!();
+      hooks.onEvent?.({ type: "resumed", need: "mfa-code" });
+      hooks.onEvent?.({ type: "signed-in", url: HOME });
+      return { url: HOME };
+    });
+    startFacadeSignIn(rt, human, "revenuecat", body());
+    await until(() => stateOf(rt).needs === "mfa-code");
+    expect(phases[0]).toBe("confirm");
+    expect(phases[1]).toBe("code");
+    submitFacadeCode(rt, human, "revenuecat", { code: "123 456" });
+    await until(() => finished(rt));
+  });
+
   it("shows every event, asks for a code and a consent and goes on", async () => {
     const rt = await setup();
     const trail: string[] = [];

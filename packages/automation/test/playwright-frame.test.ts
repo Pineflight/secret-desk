@@ -105,3 +105,43 @@ describe("PlaywrightDriver frame selectors", () => {
     expect(page.keyboard.press).toHaveBeenCalledWith("4");
   });
 });
+
+describe("PlaywrightDriver nested frames and page description", () => {
+  it("searches inside a frame nested in another frame (the chain is written with ' >> ', outer first)", async () => {
+    const { driver, page } = await openedDriver();
+    const leaf = scopeStub();
+    const middle = { ...scopeStub(), frameLocator: vi.fn(() => leaf) };
+    page.frameLocator.mockReturnValueOnce(middle);
+    await driver.click({ frame: 'iframe[src*="appleid.example.test"] >> iframe[src*="idmsa.example.test"]', role: "button", name: "Trust" });
+    expect(page.frameLocator).toHaveBeenCalledWith('iframe[src*="appleid.example.test"]');
+    expect(middle.frameLocator).toHaveBeenCalledWith('iframe[src*="idmsa.example.test"]');
+    expect(leaf.getByRole).toHaveBeenCalledWith("button", { name: "Trust" });
+  });
+
+  it("reads the title and the visible headings of the page and of the named frames", async () => {
+    const { driver, page, frame } = await openedDriver();
+    const headings = (texts: string[] | Error) => ({
+      allInnerTexts: vi.fn(async () => {
+        if (texts instanceof Error) throw texts;
+        return texts;
+      }),
+    });
+    page.title = vi.fn(async () => "Sign in - Example");
+    page.locator = vi.fn(() => headings(["Sign in with your account"])) as never;
+    frame.locator = vi.fn(() => headings(["Enter your password"])) as never;
+    const described = await driver.describePage!(['iframe[src*="idmsa.example.test"]']);
+    expect(described).toEqual({ title: "Sign in - Example", headings: ["Sign in with your account", "Enter your password"] });
+    expect(page.locator).toHaveBeenCalledWith('h1, h2, h3, [role="heading"]');
+    expect(page.frameLocator).toHaveBeenCalledWith('iframe[src*="idmsa.example.test"]');
+  });
+
+  it("describes an empty title and no headings when the page cannot be read", async () => {
+    const { driver, page } = await openedDriver();
+    page.title = vi.fn(async () => {
+      throw new Error("page closed");
+    });
+    page.locator = vi.fn(() => ({ allInnerTexts: vi.fn(async () => Promise.reject(new Error("gone"))) })) as never;
+    expect(await driver.describePage!([])).toEqual({ title: "", headings: [] });
+  });
+});
+

@@ -2,11 +2,11 @@ import { readdir, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { ensurePrivateDir } from "@secret-desk/core";
-import type { Browser, BrowserContext, Locator, Page } from "playwright-core";
+import type { Browser, BrowserContext, FrameLocator, Locator, Page } from "playwright-core";
 import { redactCdpEndpoint } from "@secret-desk/core";
 import { resolveCdpEndpoint } from "./cdp.js";
 import { ChromeNotFoundError, findChrome } from "./chrome.js";
-import type { BrowserDriver, ResolvedCondition } from "./driver.js";
+import type { BrowserDriver, PageDescription, ResolvedCondition } from "./driver.js";
 import { describeSelector, textMatcher, type Selector } from "./selector.js";
 import { pollCondition } from "./wait.js";
 
@@ -38,6 +38,9 @@ export function defaultProfileDir(): string {
 }
 
 type Role = Parameters<Page["getByRole"]>[0];
+
+/** Elements that name what a page is about (diagnostics only). */
+const HEADINGS = 'h1, h2, h3, [role="heading"]';
 
 /** Where an element is searched: the page itself or one of its iframes (both have the same finder methods). */
 type Scope = Pick<Page, "getByRole" | "getByLabel" | "getByText" | "getByPlaceholder" | "getByTestId" | "locator">;
@@ -128,9 +131,26 @@ export class PlaywrightDriver implements BrowserDriver {
     return s.first ? loc.first() : loc;
   }
 
+  /** The frame a chain of iframe selectors (` >> `, outer first) leads to. */
+  #frame(chain: string): FrameLocator {
+    const [head = chain, ...inner] = chain.split(" >> ");
+    let scope = this.#p.frameLocator(head);
+    for (const selector of inner) scope = scope.frameLocator(selector);
+    return scope;
+  }
+
+  /** Title and visible headings of the page and of the given frames (text only; a missing frame adds nothing). */
+  async describePage(frames: readonly string[]): Promise<PageDescription> {
+    const title = await this.#p.title().catch(() => "");
+    const scopes: Scope[] = [this.#p, ...frames.map((f) => this.#frame(f))];
+    const headings: string[] = [];
+    for (const scope of scopes) headings.push(...(await scope.locator(HEADINGS).allInnerTexts().catch(() => [] as string[])));
+    return { title, headings };
+  }
+
   #locate(s: Selector): Locator {
     // With `frame` the element is searched inside that iframe (Playwright waits for the frame to appear, like for any element).
-    const p: Scope = s.frame !== undefined ? this.#p.frameLocator(s.frame) : this.#p;
+    const p: Scope = s.frame !== undefined ? this.#frame(s.frame) : this.#p;
     // A /pattern/flags text is a regular expression (several interface languages); `exact` only applies to plain texts.
     const rx = (v: string): string | RegExp => textMatcher(v);
     const exact = (v: string): { exact: true } | Record<string, never> => (s.exact && typeof rx(v) === "string" ? { exact: true } : {});

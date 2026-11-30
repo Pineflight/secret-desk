@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Sign in with your Apple Account</title>
+</head>
+<body>
+  <!-- Fixture for the code step of the Apple recipes: the markup is modelled on the two-factor code entry (six single-digit
+       boxes, class form-security-code-input), not copied from the live page. The boxes are shown when the frame is opened
+       with the fragment #code, as after the password. -->
+  <h1>Enter the verification code</h1>
+  <div id="code-entry" hidden>
+    <p>Enter the six-digit code that was sent to your trusted device.</p>
+    <div class="form-security-code-input-group">
+      <input class="form-security-code-input" id="char0" type="tel" maxlength="1" inputmode="numeric" aria-label="Digit 1">
+      <input class="form-security-code-input" id="char1" type="tel" maxlength="1" inputmode="numeric" aria-label="Digit 2">
+      <input class="form-security-code-input" id="char2" type="tel" maxlength="1" inputmode="numeric" aria-label="Digit 3">
+      <input class="form-security-code-input" id="char3" type="tel" maxlength="1" inputmode="numeric" aria-label="Digit 4">
+      <input class="form-security-code-input" id="char4" type="tel" maxlength="1" inputmode="numeric" aria-label="Digit 5">
+      <input class="form-security-code-input" id="char5" type="tel" maxlength="1" inputmode="numeric" aria-label="Digit 6">
+    </div>
+  </div>
+  <script>
+    if (location.hash === "#code") document.getElementById("code-entry").hidden = false;
+  </script>
+</body>
+</html>
