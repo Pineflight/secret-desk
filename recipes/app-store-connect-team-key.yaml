@@ -1,0 +1,121 @@
+# STATUS: NOT verified against the live page. Every selector below is a best guess from the documented App Store Connect layout
+# (Users and Access, Integrations, App Store Connect API, Team Keys); the first real run is a supervised trial run (see docs/RECIPES.md).
+# Assumed and unchecked: the page address, the "Team Keys" tab, the dialog fields (name, access), the key row (name, key id, download
+# link), a confirmation dialog between the row's download link and the file, and the revoke menu.
+# Creates an App Store Connect API team key and downloads its private key (the .p8 file). Apple hands the file out ONCE: this recipe
+# downloads it into memory (the `download` step; the browser writes the file only transiently to its downloads folder and it is deleted at once) and the portal stores it as the secret. The
+# key id and the issuer id are read from the page and go to two other entries as companion values of the same review (the
+# parameters `keyIdEntry` and `issuerIdEntry` name those entries by inventory id). The same three values are what the usual
+# tooling (fastlane, xcrun altool, App Store Connect API clients) calls API key id, issuer id and private key.
+# Sign-in: Apple ID with two-factor authentication. The human signs in once in the browser window (or in the viewer of the remote
+# browser); the profile keeps the session. Nobody types a password or a code through secret-desk for this recipe.
+# Idempotency: when a team key with the name already exists, nothing is created (its .p8 cannot be downloaded again). Replacing it
+# is the separate, confirmed rotation: revoke at the provider (the revoke section below), then run again.
+# Interface language: Apple shows the page in German or English, so every text selector accepts both (a /pattern/flags text);
+# structure (rows, dialogs) and the shape of ids are used wherever possible. Other languages are not covered.
+id: app-store-connect-team-key
+label: App Store Connect API Team Key
+host: appstoreconnect.apple.com
+# The Apple ID sign-in runs on idmsa.apple.com (embedded on the sign-in page).
+allowHosts: [idmsa.apple.com, appleid.apple.com]
+params:
+  - key: keyName
+    label: Schluesselname
+    labelEn: Key name
+    # At least one lowercase letter or hyphen: a name made of capitals and digits only could look like a key id (ten of them) to the page reader.
+    pattern: "^(?=.*[a-z-])[A-Za-z0-9][A-Za-z0-9 ._-]{0,29}$"
+    default: secret-desk-ci
+    help: "Name of the team key at Apple. A key with this name that already exists is never replaced by a run (rotate it explicitly)."
+  - key: access
+    label: Zugriff (Rolle)
+    labelEn: Access (role)
+    pattern: "^[A-Za-z][A-Za-z -]{1,39}$"
+    default: App Manager
+    help: "The access role as the page shows it: App Manager (English interface) or App-Manager (German interface)."
+  - key: keyIdEntry
+    label: Eintrag fuer die Schluessel-ID
+    labelEn: Entry for the key ID
+    pattern: "^[a-z0-9][a-z0-9-]*$"
+    default: app-store-connect-api-key-id
+    help: "Inventory id of the entry that receives the key ID (default name APP_STORE_CONNECT_API_KEY_ID). Must exist, same stage, with a target."
+  - key: issuerIdEntry
+    label: Eintrag fuer die Aussteller-ID
+    labelEn: Entry for the issuer ID
+    pattern: "^[a-z0-9][a-z0-9-]*$"
+    default: app-store-connect-api-issuer-id
+    help: "Inventory id of the entry that receives the issuer ID (default name APP_STORE_CONNECT_API_ISSUER_ID). Must exist, same stage, with a target."
+login:
+  # Signed in = the App Store Connect shell: an address on the portal (not the sign-in page, which shows the embedded Apple ID
+  # form) and its "Users and Access" entry in the navigation.
+  expect:
+    all:
+      - { url: "^https://appstoreconnect\\.apple\\.com/(?!login)" }
+      - { visible: { role: link, name: '/^(Users and Access|Benutzer und Zugriff)$/i', first: true } }
+  # The sign-in check (no guided form: the human signs in in the browser window) loads the key page and tests the shell above.
+  checkUrl: "https://appstoreconnect.apple.com/access/integrations/api"
+  message: Bei Apple anmelden (Apple-ID, Passwort, Zwei-Faktor-Code), bis App Store Connect geladen ist.
+steps:
+  - goto: "https://appstoreconnect.apple.com/access/integrations/api"
+  # One of: the key list with its generate button, or the one-time access request.
+  - waitFor:
+      any:
+        - { visible: { role: button, name: '/^(Generate API Key|API-Schlüssel generieren|Request Access|Zugriff anfordern)$/i', first: true } }
+        - { visible: { css: 'table tr:has-text("{{keyName}}")' } }
+      timeoutSeconds: 60
+  # Team keys are the default tab; this only makes sure (the page also has individual keys).
+  - click: { role: tab, name: '/^(Team Keys|Teamschlüssel)$/i', optional: true, timeoutSeconds: 3 }
+  # The API was never switched on for the team: only the account holder can request it, once. A human step, nothing to retry.
+  - fail: "App Store Connect API access was never requested for this team. The account holder requests it once (Users and Access, Integrations, App Store Connect API, Request Access); then run this again."
+    unsupported: true
+    when: { visible: { role: button, name: '/^(Request Access|Zugriff anfordern)$/i', first: true }, timeoutSeconds: 2 }
+  # Idempotency: the key exists, and its private key can be downloaded only once. Nothing is created.
+  - fail: "A team key with this name already exists at Apple. Its private key (.p8) can be downloaded only once and cannot be fetched again, so nothing was created. To replace it, rotate explicitly: revoke the key, then run again."
+    when: { visible: { css: 'table tr:has-text("{{keyName}}")' }, timeoutSeconds: 2 }
+  - click: { role: button, name: '/^(Generate API Key|API-Schlüssel generieren)$/i', first: true }
+  - waitFor: { visible: { label: '/^Name$/i', first: true } }
+  - fill: { label: '/^Name$/i', value: "{{keyName}}", first: true }
+  - select: { label: '/^(Access|Zugriff)$/i', value: "{{access}}", first: true }
+  - screenshot: form-before
+  - click: { role: button, name: '/^(Generate|Generieren)$/i', first: true, createsToken: true, createdName: "{{keyName}}" }
+  # Apple may ask to confirm the identity again before it creates the key; answered in the portal. Passes at once when the key row
+  # shows. NOT VERIFIED: whether Apple asks.
+  - confirmAccess:
+      flow: generic-verify
+      until: { visible: { css: 'table tr:has-text("{{keyName}}")' } }
+      timeoutSeconds: 30
+  - waitFor: { visible: { css: 'table tr:has-text("{{keyName}}")' } }
+  # The key id is read BEFORE the download: if the download fails, the key exists and cannot be downloaded again, and the error then
+  # names the key id so that it can be revoked.
+  - readId: { css: 'table tr:has-text("{{keyName}}") :text-matches("^[A-Z0-9]{10}$")', first: true, pattern: "^([A-Z0-9]{10})$" }
+  # The download link of the new row. Assumed: it opens a confirmation dialog ("You can only download this key once"), and the
+  # file starts with that dialog's button. Apple hands the file out once: a failure from here on needs the key revoked.
+  - click: { css: 'table tr:has-text("{{keyName}}") :is(a, button):text-matches("^(Download API Key|API-Schlüssel laden|API-Schlüssel herunterladen)$", "i")' }
+  - download:
+      role: button
+      name: '/^(Download|Laden|Herunterladen)$/i'
+      first: true
+      timeoutSeconds: 30
+      # A PKCS#8 PEM block. The dashes are written as a count so that no file of the repository holds a key header literal.
+      pattern: '^\s*(-{5}BEGIN PRIVATE KEY-{5}[A-Za-z0-9+/=\s]+-{5}END PRIVATE KEY-{5})\s*$'
+capture:
+  token:
+    fromDownload: true
+  # The key id (read by the readId step above) is also the identifier of the run, the handle for a later revoke.
+  companions:
+    keyId:
+      find: { css: 'table tr:has-text("{{keyName}}") :text-matches("^[A-Z0-9]{10}$")', first: true }
+      pattern: "^([A-Z0-9]{10})$"
+      entryParam: keyIdEntry
+    # The issuer id (a UUID) shown above the key list; it is the only UUID on the page.
+    issuerId:
+      find: { css: ':text-matches("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", "i")', first: true }
+      pattern: "^([0-9a-fA-F-]{36})$"
+      entryParam: issuerIdEntry
+revoke:
+  steps:
+    - goto: "https://appstoreconnect.apple.com/access/integrations/api"
+    - waitFor: { visible: { css: 'table tr:has-text("{{externalId}}")' } }
+    - click: { role: tab, name: '/^(Team Keys|Teamschlüssel)$/i', optional: true, timeoutSeconds: 3 }
+    - click: { css: 'table tr:has-text("{{externalId}}") :is(a, button):text-matches("^(Revoke|Widerrufen)$", "i")' }
+    - click: { css: '[role=dialog] button:text-matches("^(Revoke|Widerrufen)$", "i")' }
+    - waitFor: { hidden: { css: 'table tr:has-text("{{externalId}}")' } }

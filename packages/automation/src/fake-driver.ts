@@ -17,6 +17,8 @@ export interface FakeDriverOptions {
   /** Attributes of elements for readAttribute, keyed `<describeSelector>@<attribute>`. */
   attributes?: Record<string, string>;
   pageText?: string[];
+  /** Files a click on the element downloads, keyed by `describeSelector`. A missing entry means: the click starts no download. */
+  downloads?: Record<string, string>;
   /** Pro Aktion aufgerufen, darf den Zustand aendern oder werfen. */
   on?: (event: FakeEvent, driver: FakeDriver) => void | Promise<void>;
   pollMs?: number;
@@ -29,8 +31,11 @@ export class FakeDriver implements BrowserDriver {
   readonly texts: Map<string, string>;
   readonly attributes: Map<string, string>;
   readonly pageText: Set<string>;
+  readonly downloads: Map<string, string>;
   readonly calls: string[] = [];
   readonly filled = new Map<string, string>();
+  /** Value chosen per select element (key as in `filled`). */
+  readonly selected = new Map<string, string>();
   readonly shots: { masks: string[] }[] = [];
   opened = false;
   closed = false;
@@ -43,6 +48,7 @@ export class FakeDriver implements BrowserDriver {
     this.texts = new Map(Object.entries(opts.texts ?? {}));
     this.attributes = new Map(Object.entries(opts.attributes ?? {}));
     this.pageText = new Set(opts.pageText);
+    this.downloads = new Map(Object.entries(opts.downloads ?? {}));
     this.#on = opts.on;
     this.#pollMs = opts.pollMs ?? 5;
   }
@@ -63,8 +69,9 @@ export class FakeDriver implements BrowserDriver {
     this.filled.set(key, value);
   }
 
-  async select(sel: Selector, _value: string): Promise<void> {
-    await this.#act("select", sel);
+  async select(sel: Selector, value: string): Promise<void> {
+    const key = await this.#act("select", sel);
+    this.selected.set(key, value);
   }
 
   async check(sel: Selector, _checked: boolean): Promise<void> {
@@ -105,6 +112,13 @@ export class FakeDriver implements BrowserDriver {
     const value = this.attributes.get(key);
     if (value === undefined) throw new Error(`Attribut nicht gefunden: ${key}`);
     return value;
+  }
+
+  async download(sel: Selector, _timeoutMs: number): Promise<string> {
+    const key = await this.#act("click", sel);
+    const file = this.downloads.get(key);
+    if (file === undefined) throw new Error(`No download started: ${key}`);
+    return file;
   }
 
   async screenshot(masks: Selector[]): Promise<Buffer> {

@@ -102,11 +102,28 @@ describe("playwrightAvailable", () => {
 });
 
 describe("PlaywrightDriver local launch", () => {
+  it("removes what an earlier run left in the private downloads folder, and tolerates a folder that cannot be listed", async () => {
+    const { mkdtemp, mkdir, writeFile, readdir } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const profile = await mkdtemp(join(tmpdir(), "sd-profile-"));
+    const downloads = join(profile, "secret-desk-downloads");
+    await mkdir(join(downloads, "nested"), { recursive: true });
+    await writeFile(join(downloads, "left-over"), "x");
+    await writeFile(join(downloads, "nested", "file"), "x");
+    await opened({}, true, { profileDir: profile });
+    expect(await readdir(downloads)).toEqual([]);
+    expect(launchPersistentContext).toHaveBeenCalledWith(profile, expect.objectContaining({ downloadsPath: downloads }));
+    // The mocked ensurePrivateDir creates nothing, so a missing folder reads as empty.
+    await opened({}, true, { profileDir: join(profile, "other") });
+  });
+
   it("starts the found Chrome with a private profile, visible, in a sandbox, and reuses the first page", async () => {
     const { driver, context, page } = await opened({}, true, { chromePath: "/opt/chrome", slowMoMs: 20, actionTimeoutMs: 5000 });
     expect(findChrome).toHaveBeenCalledWith("/opt/chrome");
     expect(ensurePrivateDir).toHaveBeenCalledWith("/profiles/p");
-    expect(launchPersistentContext).toHaveBeenCalledWith("/profiles/p", { executablePath: "/opt/chrome", headless: false, slowMo: 20, viewport: null, chromiumSandbox: true });
+    expect(ensurePrivateDir).toHaveBeenCalledWith("/profiles/p/secret-desk-downloads");
+    expect(launchPersistentContext).toHaveBeenCalledWith("/profiles/p", { executablePath: "/opt/chrome", headless: false, slowMo: 20, viewport: null, downloadsPath: "/profiles/p/secret-desk-downloads", chromiumSandbox: true });
     expect(context.setDefaultTimeout).toHaveBeenCalledWith(5000);
     expect(context.newPage).not.toHaveBeenCalled();
     await driver.goto("https://example.test/");
@@ -243,6 +260,48 @@ describe("PlaywrightDriver actions", () => {
     expect(present.log).toContain("css(a).first.getAttribute(href)");
     const absent = await opened({ attribute: null });
     await expect(absent.driver.readAttribute({ css: "a" }, "href")).rejects.toThrow("Attribut nicht gefunden: css a@href");
+  });
+  describe("download", () => {
+    const withDownload = async (chunks: (Buffer | string)[], opts: { deleteFails?: boolean; streamFails?: boolean } = {}) => {
+      const b = await opened();
+      const deleted: string[] = [];
+      const download = {
+        createReadStream: vi.fn(async () => {
+          if (opts.streamFails) throw new Error("no stream");
+          return (async function* () {
+            yield* chunks;
+          })();
+        }),
+        delete: vi.fn(async () => {
+          deleted.push("deleted");
+          if (opts.deleteFails) throw new Error("gone");
+        }),
+      };
+      const waitForEvent = vi.fn(async (_event: string, _o: { timeout: number }) => download);
+      Object.assign(b.page, { waitForEvent });
+      return { ...b, waitForEvent, deleted };
+    };
+    it("arms the waiter, clicks, reads the file into memory and deletes it", async () => {
+      const { driver, waitForEvent, log, deleted } = await withDownload(["abc", Buffer.from("def")]);
+      expect(await driver.download({ css: "#dl" }, 4000)).toBe("abcdef");
+      expect(waitForEvent).toHaveBeenCalledWith("download", { timeout: 4000 });
+      expect(log).toContain("css(#dl).click");
+      expect(deleted).toEqual(["deleted"]);
+    });
+    it("refuses a file above 64 KiB and still deletes it (a failing delete changes nothing)", async () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const { driver, deleted } = await withDownload([Buffer.alloc(40 * 1024), Buffer.alloc(40 * 1024)], { deleteFails: true });
+      await expect(driver.download({ css: "#dl" }, 1000)).rejects.toThrow("Download too large");
+      expect(deleted).toEqual(["deleted"]);
+      // The warning names only the error type, never a message or content.
+      expect(warn).toHaveBeenCalledWith("secret-desk: deleting a downloaded file failed with Error");
+      warn.mockRestore();
+    });
+    it("passes on a stream error and deletes the file", async () => {
+      const { driver, deleted } = await withDownload([], { streamFails: true });
+      await expect(driver.download({ css: "#dl" }, 1000)).rejects.toThrow("no stream");
+      expect(deleted).toEqual(["deleted"]);
+    });
   });
   it("screenshot masks the given elements in black and returns the PNG", async () => {
     const { driver, page } = await opened();

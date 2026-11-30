@@ -75,6 +75,7 @@ export interface PortableBrowserDriver {
   hasText(text: string): Promise<boolean>;
   readText(sel: PortableSelector): Promise<string>;
   readAttribute(sel: PortableSelector, name: string): Promise<string>;
+  download(sel: PortableSelector, timeoutMs: number): Promise<string>;
   screenshot(masks: PortableSelector[]): Promise<Uint8Array>;
   waitFor(cond: PortableResolvedCondition, timeoutMs: number, signal?: AbortSignal): Promise<void>;
   close(): Promise<void>;

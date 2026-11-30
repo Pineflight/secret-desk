@@ -73,7 +73,7 @@ async function setup(issue: (externalId: string | undefined) => IssuedSecret, ya
   });
   const revoke = vi.fn(async () => undefined);
   const issueFn = vi.fn(async (ctx: { secret: { externalId?: string | undefined } }) => issue(ctx.secret.externalId));
-  const provider: Provider = { id: "companion-test", label: "t", kind: "automatic", companionParams: ["clientIdTarget"], issue: issueFn as unknown as Provider["issue"], revoke };
+  const provider: Provider = { id: "companion-test", label: "t", kind: "automatic", companionParams: ["clientIdTarget", "secondTarget"], issue: issueFn as unknown as Provider["issue"], revoke };
   const inventory = InventoryStore.fromText(yaml);
   const deps = {
     inventory,
@@ -145,6 +145,12 @@ describe("companion values", () => {
     const same = await setup(created, YAML.replace("clientIdTarget: access-id", "clientIdTarget: access-secret"));
     await expect(prepareIssuance("access-secret", same.deps)).rejects.toThrow(/eigener Begleiter/);
     expect(same.issueFn).not.toHaveBeenCalled();
+  });
+
+  it("refuses two companion parameters that name the same entry, before anything is issued", async () => {
+    const dup = await setup(created, YAML.replace("params: { clientIdTarget: access-id }", "params: { clientIdTarget: access-id, secondTarget: access-id }"));
+    await expect(prepareIssuance("access-secret", dup.deps)).rejects.toThrow(/nennen denselben Eintrag/);
+    expect(dup.issueFn).not.toHaveBeenCalled();
   });
 
   it("does not delete the token when the provider rotated in place", async () => {

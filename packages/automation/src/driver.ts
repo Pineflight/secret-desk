@@ -34,6 +34,13 @@ export interface BrowserDriver {
   readText(sel: Selector): Promise<string>;
   /** Value of an attribute of the element (for example `aria-label`). Only for capture. Throws when the element or attribute is missing. */
   readAttribute(sel: Selector, name: string): Promise<string>;
+  /**
+   * Clicks the element and returns the text of the file the click makes the browser download (UTF-8, at most 64 KiB). The browser
+   * writes the file transiently to its downloads folder (a private folder inside the profile; with a remote browser, a folder on
+   * that host); the driver reads it into memory and deletes it at once. Leftovers are removed when the next run opens. Only for the `download`
+   * step. Throws when no download starts within the timeout, the file is too large or cannot be read.
+   */
+  download(sel: Selector, timeoutMs: number): Promise<string>;
   /** PNG der Seite; die Bereiche in `masks` sind verdeckt. */
   screenshot(masks: Selector[]): Promise<Buffer>;
   /** Wartet, bis die Bedingung gilt. Wirft WaitTimeoutError oder WaitAbortedError. */

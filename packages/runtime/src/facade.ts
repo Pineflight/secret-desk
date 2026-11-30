@@ -838,7 +838,7 @@ export async function checkRecipeSession(rt: Runtime, actor: Actor, recipeId: st
   requireHuman(actor, "Check the provider sign-in");
   if (!rt.automation.enabled) throw new InventoryError("Browser automation is off (automation.enabled in the configuration).");
   const recipe = rt.automation.recipe(recipeId);
-  if (!recipe?.login?.form) throw new InventoryError(`The recipe ${recipeId} has no guided sign-in, so its browser session cannot be checked.`);
+  if (!recipe?.login?.form && !recipe?.login?.checkUrl) throw new InventoryError(`The recipe ${recipeId} has no guided sign-in, so its browser session cannot be checked.`);
   const portal = resolvePortal(recipe, options.host ?? "");
   return checkRecipeHost(rt, recipe.hosts ? `recipe-check:${recipeId}:${portal.host}` : `recipe-check:${recipeId}`, recipeId, portal, options);
 }

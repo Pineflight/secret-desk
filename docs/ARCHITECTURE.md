@@ -306,6 +306,7 @@ the same minute (two objects with one name, not a replacement).
 
 | Recipe | Result |
 | --- | --- |
+| `app-store-connect-team-key` | creates a new team key, identifier = key ID, never in place; the private key is a one-time download |
 | `anthropic-admin-key`, `anthropic-api-key` | creates a new key, identifier = name, not in place |
 | `github-fine-grained-token` | creates a new token, identifier = name, not in place |
 | `grafana-cloud-access-policy` | creates a policy and a token, identifier = name, not in place |

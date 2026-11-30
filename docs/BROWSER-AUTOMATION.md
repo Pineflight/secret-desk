@@ -68,7 +68,7 @@ Steps: `goto`, `fill` (label/role/placeholder/testid, `value`), `select`, `check
 - A provider that runs `issue` through a recipe and returns `IssuedSecret` (evidence PNGs go to the `EvidenceStore`). The runtime
   (`createRuntime`) registers recipes from `recipes/` (bundled), `<inventory folder>/recipes/` and `automation.recipesDirs` as provider `<recipe-id>-browser`.
 - The `github-fine-grained-token` recipe also serves the **team token** of team sync ([TEAM.md](TEAM.md#team-sync)): the portal starts it without an inventory entry (variables `owner`, `repos`, `permissionsQuery`, `days` 90, name `secret-desk-team-<repo>`), tests the new token itself and stores it as the connection `team-sync`. The recipe and its selectors are unchanged and still not verified against the live page.
-- Bundled recipes: `github-fine-grained-token`, `supabase-access-token`, `revenuecat-secret-api-key`, `stripe-restricted-key` (per account and mode; sandbox wizard checked, live mode and sign-in form not verified).
+- Bundled recipes: `app-store-connect-team-key` (downloads a private key file into memory with the `download` step; see [PROVIDERS.md](PROVIDERS.md#app-store-connect-via-the-browser)), `github-fine-grained-token`, `supabase-access-token`, `revenuecat-secret-api-key`, `stripe-restricted-key` (per account and mode; sandbox wizard checked, live mode and sign-in form not verified).
 - Portal: a "Browser" provider chip; during a run the status "Browser running, please sign in/confirm in the window" with Cancel and a timeout.
 - CLI: `secret-desk browser doctor` (Chrome found, profile, recipes valid), `secret-desk browser run <recipe> --dry` (only up to just before "generate").
 - Configuration: `automation: { enabled?, chromePath?, cdpEndpoint?, profileDir?, loginTimeoutMinutes?, signInFreshHours?, signInCheckHours?, renewalWarnDays?, liveCheckDays?, liveCheckNotify?, slowMoMs?, recipesDirs?, allowExternalRecipes? }` (see [CONFIGURATION.md](CONFIGURATION.md#automation)).
@@ -83,6 +83,7 @@ On a host without a display, such as a Raspberry Pi with Raspberry Pi OS Lite, t
 - A host name is resolved to an IP address before connecting, because Chromium answers DevTools requests only for IP or `localhost` in the `Host` header.
 - The viewer (noVNC window, *Settings*, *Developer*) is a tool for recipe authors. Normal sign-ins run through the recipe script with credentials typed in the portal; when a recipe run needs a human step only the browser can give (for example a password confirmation), the facade run ends with a message and the human tries again.
 - `secret-desk browser doctor` and the portal (*Connections*) report the mode and whether the endpoint answers (`/json/version`; no page content).
+- **Downloads (the `download` step) with a remote browser:** Chrome writes the file to the downloads folder of the **browser host** (the sidecar, a Playwright artifacts folder), not to the folder of secret-desk; `downloadsPath` is not set over the DevTools protocol. The driver reads the file into memory and deletes it at once, but a crash between the download and the delete leaves it in the sidecar until its temp folder is cleaned, and secret-desk cannot remove it at the next run. Keep that host private, give the sidecar a throwaway temp volume and clear it after a failed key run. With a local Chrome the folder is `secret-desk-downloads` inside the profile (mode 700) and leftovers are removed when the next run opens.
 - **Port 9222 gives full control over a signed-in browser.** It belongs on a private network between the two containers and must never be published or proxied.
 
 Setup, compose file and Caddy route: [DOCKER.md](DOCKER.md#browser-on-the-pi).
@@ -217,4 +218,5 @@ Sign-in MFA via the portal = the recipe has a `login.form.mfa` block (the portal
 | `revenuecat-secret-api-key` | yes (guessed selectors) | `generic-verify` after *Generate* | no |
 | `supabase-access-token` | yes (guessed selectors) | `generic-verify` after *Create token* | no |
 | `vesselapi-api-key` | yes (`mfa` block added, Cognito field names guessed) | `generic-verify` after *Generate API Key* | no |
+| `app-store-connect-team-key` | no (the human signs in in the browser window with Apple ID and two-factor code; `login.checkUrl` makes *Check sign-in* work) | none | no |
 | `peecho-api-keys` | yes (`mfa` block added, guessed selectors; no one-time-code step was ever seen) | none (the recipe only reads) | no |

@@ -102,6 +102,8 @@ export function createBrowserProvider(opts: BrowserProviderOptions): BrowserProv
 
   const read = recipe.kind === "read";
   const companionKey = recipe.capture.companion;
+  // A create recipe can read more values next to the token (an identifier paired with the key); each goes to the entry its parameter names.
+  const createCompanionParams = [...new Set(Object.values(recipe.capture.companions ?? {}).map((c) => c.entryParam))];
 
   return {
     id: recipe.provider ?? recipe.id,
@@ -109,7 +111,7 @@ export function createBrowserProvider(opts: BrowserProviderOptions): BrowserProv
     kind: "automatic",
     automation: { recipeId: recipe.id },
     ...(read ? { readOnly: true } : {}),
-    ...(companionKey ? { companionParams: [companionKey] } : {}),
+    ...(companionKey ? { companionParams: [companionKey] } : createCompanionParams.length ? { companionParams: createCompanionParams } : {}),
     ...(recipe.params.length > 0 ? { params: recipeParamSpecs(recipe) } : {}),
     guide: {
       url: `https://${recipe.host}/`,
@@ -152,7 +154,8 @@ export function createBrowserProvider(opts: BrowserProviderOptions): BrowserProv
           const companions: CompanionValue[] = target !== "" && other ? [{ entryId: target, value: other }] : [];
           return { value: result.value, expiresAt: null, ...(companions.length ? { companions } : {}) };
         }
-        return { value: result.value, ...(result.externalId ? { externalId: result.externalId } : {}), expiresAt: result.expiresAt ?? null };
+        const created: CompanionValue[] = (result.companions ?? []).map((c) => ({ entryId: vars[c.entryParam]!.trim(), value: c.value })).filter((c) => c.entryId !== "");
+        return { value: result.value, ...(result.externalId ? { externalId: result.externalId } : {}), ...(created.length ? { companions: created } : {}), expiresAt: result.expiresAt ?? null };
       } catch (err) {
         shots.delete(secretId);
         throw err;

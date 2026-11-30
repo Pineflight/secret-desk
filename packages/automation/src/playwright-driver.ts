@@ -1,3 +1,4 @@
+import { readdir, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { ensurePrivateDir } from "@secret-desk/core";
@@ -8,6 +9,12 @@ import { ChromeNotFoundError, findChrome } from "./chrome.js";
 import type { BrowserDriver, ResolvedCondition } from "./driver.js";
 import { describeSelector, textMatcher, type Selector } from "./selector.js";
 import { pollCondition } from "./wait.js";
+
+/** A downloaded key file is a few hundred bytes; anything bigger is not what the recipe expects. */
+const MAX_DOWNLOAD_BYTES = 64 * 1024;
+
+/** Folder (mode 700, inside the profile) where Chrome puts a download until the driver deletes it. */
+const DOWNLOADS_DIR = "secret-desk-downloads";
 
 export interface PlaywrightDriverOptions {
   chromePath?: string;
@@ -56,12 +63,19 @@ export class PlaywrightDriver implements BrowserDriver {
     const path = findChrome(this.#opts.chromePath);
     const profile = this.#opts.profileDir ?? defaultProfileDir();
     await ensurePrivateDir(profile);
+    // Chrome writes a download to this folder until the driver deletes it (see `download`). It is private, and what an earlier
+    // run left behind (a crash between the download and the delete) is removed first.
+    const downloads = join(profile, DOWNLOADS_DIR);
+    await ensurePrivateDir(downloads);
+    const leftovers = await readdir(downloads).catch(() => [] as string[]);
+    await Promise.allSettled(leftovers.map((leftover) => rm(join(downloads, leftover), { recursive: true, force: true })));
     try {
       this.#context = await chromium.launchPersistentContext(profile, {
         ...(path ? { executablePath: path } : { channel: "chrome" }),
         headless: this.#opts.headless ?? false,
         slowMo: this.#opts.slowMoMs ?? 0,
         viewport: null,
+        downloadsPath: downloads,
         // Playwright startet Chrome sonst mit --no-sandbox. In Containern ohne Nutzer-Namensraeume kann dieser Start deshalb scheitern.
         chromiumSandbox: true,
       });
@@ -182,6 +196,26 @@ export class PlaywrightDriver implements BrowserDriver {
     const value = await this.#loc(sel).first().getAttribute(name);
     if (value === null) throw new Error(`Attribut nicht gefunden: ${describeSelector(sel)}@${name}`);
     return value;
+  }
+
+  async download(sel: Selector, timeoutMs: number): Promise<string> {
+    // The waiter is armed before the click, so a download that starts at once is not missed.
+    const [download] = await Promise.all([this.#p.waitForEvent("download", { timeout: timeoutMs }), this.#loc(sel).click()]);
+    try {
+      const stream = await download.createReadStream();
+      const chunks: Buffer[] = [];
+      let size = 0;
+      for await (const chunk of stream as AsyncIterable<Buffer | string>) {
+        const part = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+        size += part.length;
+        if (size > MAX_DOWNLOAD_BYTES) throw new Error("Download too large");
+        chunks.push(part);
+      }
+      return Buffer.concat(chunks).toString("utf8");
+    } finally {
+      // The file sits in the browser's downloads folder until now. A failing delete is logged by error type only (never content).
+      await download.delete().catch((err: unknown) => console.warn(`secret-desk: deleting a downloaded file failed with ${(err as Error).name}`));
+    }
   }
 
   async screenshot(masks: Selector[]): Promise<Buffer> {

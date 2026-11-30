@@ -607,6 +607,7 @@ describe("liveCheckDriver", () => {
     expect(await d.readAttribute({ css: "#link" }, "HREF")).toBe("/next");
     await expect(d.readAttribute({ css: "#tok" }, "aria-label")).rejects.toThrow(/does not read attributes/);
     await expect(d.readText({ css: "#tok" })).rejects.toThrow(/does not read page text/);
+    await expect(d.download({ css: "#tok" }, 100)).rejects.toThrow(/does not read downloads/);
     expect((await d.screenshot([])).length).toBe(0);
     expect(inner.shots).toEqual([]);
     await d.close();

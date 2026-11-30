@@ -265,7 +265,7 @@ export class AutomationManager implements AutomationPort {
       providers.register(provider);
       this.#providers.set(provider.id, provider);
       this.#recipes.set(recipe.id, recipe);
-      this.recipes.push({ id: recipe.id, providerId: provider.id, label: recipe.label, host: recipe.host, hostBy: recipe.hostBy ?? null, hosts: Object.entries(recipe.hosts ?? {}).map(([value, host]) => ({ value, host })), status: await statusComment(file), file, sha256, allowHosts, bundled: isBundled, canCheckSignIn: Boolean(recipe.login?.form), signInMethods: recipe.login?.form ? loginMethodsOf(recipe) : [], signInPasswordless: recipe.login?.form?.passwordless === true });
+      this.recipes.push({ id: recipe.id, providerId: provider.id, label: recipe.label, host: recipe.host, hostBy: recipe.hostBy ?? null, hosts: Object.entries(recipe.hosts ?? {}).map(([value, host]) => ({ value, host })), status: await statusComment(file), file, sha256, allowHosts, bundled: isBundled, canCheckSignIn: Boolean(recipe.login?.form || recipe.login?.checkUrl), signInMethods: recipe.login?.form ? loginMethodsOf(recipe) : [], signInPasswordless: recipe.login?.form?.passwordless === true });
     }
   }
 
