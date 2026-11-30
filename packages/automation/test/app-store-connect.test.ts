@@ -303,7 +303,7 @@ describe("sign-in check of app-store-connect-team-key", () => {
   });
   it("a recipe with neither a guided sign-in nor a checkUrl cannot be checked", async () => {
     const recipe = await load();
-    const { checkUrl: _unused, ...login } = recipe.login!;
+    const { checkUrl: _unused, form: _unusedForm, ...login } = recipe.login!;
     await expect(checkSession({ ...recipe, login }, new FakeDriver(), { timeoutSeconds: 0.1 })).rejects.toBeInstanceOf(LoginError);
   });
   it("checkUrl must stay on the recipe's hosts", () => {

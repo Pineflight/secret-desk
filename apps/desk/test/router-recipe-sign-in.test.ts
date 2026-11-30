@@ -185,4 +185,14 @@ describe("recipe sign-in routes: flow", () => {
     expectNoLeak("responses", bodies);
     expect(deps.rt.automation.isBusy()).toBe(false);
   });
+
+  it("a recipe without a guided sign-in answers 400 with the code no-sign-in-form (the portal shows its own text)", async () => {
+    const { deps } = await setup("ok");
+    const { call, bodies } = recorder(deps);
+    const res = await call(ui(deps, "POST", "recipes/openai-api-key/sign-in", signIn));
+    expect(res.status).toBe(400);
+    expect(res.body["code"]).toBe("no-sign-in-form");
+    expectNoLeak("no-form response", bodies);
+    expect(deps.rt.automation.isBusy()).toBe(false);
+  });
 });

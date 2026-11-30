@@ -39,6 +39,9 @@ export function defaultProfileDir(): string {
 
 type Role = Parameters<Page["getByRole"]>[0];
 
+/** Where an element is searched: the page itself or one of its iframes (both have the same finder methods). */
+type Scope = Pick<Page, "getByRole" | "getByLabel" | "getByText" | "getByPlaceholder" | "getByTestId" | "locator">;
+
 /** Steuert ein sichtbares Chrome mit dauerhaftem Profil ueber playwright-core. */
 export class PlaywrightDriver implements BrowserDriver {
   readonly #opts: PlaywrightDriverOptions;
@@ -126,7 +129,8 @@ export class PlaywrightDriver implements BrowserDriver {
   }
 
   #locate(s: Selector): Locator {
-    const p = this.#p;
+    // With `frame` the element is searched inside that iframe (Playwright waits for the frame to appear, like for any element).
+    const p: Scope = s.frame !== undefined ? this.#p.frameLocator(s.frame) : this.#p;
     // A /pattern/flags text is a regular expression (several interface languages); `exact` only applies to plain texts.
     const rx = (v: string): string | RegExp => textMatcher(v);
     const exact = (v: string): { exact: true } | Record<string, never> => (s.exact && typeof rx(v) === "string" ? { exact: true } : {});

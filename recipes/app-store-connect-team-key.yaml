@@ -7,8 +7,9 @@
 # key id and the issuer id are read from the page and go to two other entries as companion values of the same review (the
 # parameters `keyIdEntry` and `issuerIdEntry` name those entries by inventory id). The same three values are what the usual
 # tooling (fastlane, xcrun altool, App Store Connect API clients) calls API key id, issuer id and private key.
-# Sign-in: Apple ID with two-factor authentication. The human signs in once in the browser window (or in the viewer of the remote
-# browser); the profile keeps the session. Nobody types a password or a code through secret-desk for this recipe.
+# Sign-in: Apple ID with two-factor authentication. The guided sign-in (login.form) types the Apple ID and the password the human gave
+# the portal for this run, then the six-digit code the human types into the portal; the profile keeps the session. The sign-in widget
+# is an iframe of idmsa.apple.com (the `frame` of its selectors). NOT VERIFIED against the live page: the whole login.form block.
 # Idempotency: when a team key with the name already exists, nothing is created (its .p8 cannot be downloaded again). Replacing it
 # is the separate, confirmed rotation: revoke at the provider (the revoke section below), then run again.
 # Interface language: Apple shows the page in German or English, so every text selector accepts both (a /pattern/flags text);
@@ -51,7 +52,28 @@ login:
     all:
       - { url: "^https://appstoreconnect\\.apple\\.com/(?!login)" }
       - { visible: { role: link, name: '/^(Users and Access|Benutzer und Zugriff)$/i', first: true } }
-  # The sign-in check (no guided form: the human signs in in the browser window) loads the key page and tests the shell above.
+  # Guided sign-in: Apple ID, password, then the six-digit code. NOT VERIFIED against the live page (first run is supervised): every
+  # selector below is a best guess from the public Apple sign-in layout (see apple-push-key for the same widget).
+  form:
+    start: "https://appstoreconnect.apple.com/login"
+    home: "https://appstoreconnect.apple.com/access/integrations/api"
+    steps:
+      - waitFor: { visible: { frame: 'iframe[src*="idmsa.apple.com"]', css: '#account_name_text_field, input[type="email"]', first: true }, timeoutSeconds: 30 }
+      - fill: { frame: 'iframe[src*="idmsa.apple.com"]', css: '#account_name_text_field, input[type="email"]', first: true, value: "{{login.username}}" }
+      - click: { frame: 'iframe[src*="idmsa.apple.com"]', css: '#sign-in', first: true }
+      - waitFor: { visible: { frame: 'iframe[src*="idmsa.apple.com"]', css: '#password_text_field, input[type="password"]', first: true }, timeoutSeconds: 30 }
+      - fill: { frame: 'iframe[src*="idmsa.apple.com"]', css: '#password_text_field, input[type="password"]', first: true, value: "{{login.password}}" }
+      - click: { frame: 'iframe[src*="idmsa.apple.com"]', css: '#sign-in', first: true }
+    mfa:
+      detect: { visible: { frame: 'iframe[src*="idmsa.apple.com"]', css: 'input[id^="char"]', first: true } }
+      field: { frame: 'iframe[src*="idmsa.apple.com"]', css: 'input[id^="char"]', first: true }
+      split: true
+    trust:
+      frame: 'iframe[src*="idmsa.apple.com"]'
+      role: button
+      name: '/^(Trust|Vertrauen|Trust this browser|Diesem Browser vertrauen)$/i'
+      first: true
+  # The sign-in check loads the key page and tests the shell above.
   checkUrl: "https://appstoreconnect.apple.com/access/integrations/api"
   message: Bei Apple anmelden (Apple-ID, Passwort, Zwei-Faktor-Code), bis App Store Connect geladen ist.
 steps:

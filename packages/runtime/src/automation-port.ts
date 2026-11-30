@@ -97,8 +97,12 @@ export interface AutomationRecipeInfo {
   allowHosts: string[];
   /** Mitgeliefert (true) oder extern (false). */
   bundled: boolean;
-  /** The recipe has a guided sign-in (`login.form`), so the portal can check the browser session for its host. */
+  /** The browser session of the recipe's host can be checked (`login.form` or `login.checkUrl`). */
   canCheckSignIn: boolean;
+  /** The recipe has a guided sign-in (`login.form`): the portal types the email and password. False: the human signs in in the browser window. */
+  signInForm: boolean;
+  /** The recipe's own instruction for the human (`login.message`, German), or null. Shown when the human signs in in the browser window. */
+  signInMessage: string | null;
   /** The ways to sign in at this recipe's portal (the provider's own form first); empty without a guided sign-in. */
   signInMethods: LoginMethodInfo[];
   /** The email sign-in has no password (the provider sends a one-time code). */

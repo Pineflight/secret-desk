@@ -60,6 +60,10 @@ export interface RecipeRow {
   signInMethods?: readonly { id: string; label: string | null; labelEn: string | null }[];
   /** The email sign-in has no password (a one-time code is sent). */
   signInPasswordless?: boolean;
+  /** The recipe has a guided sign-in (typed email and password). False: the human signs in in the browser window. Absent: treated as a form. */
+  signInForm?: boolean;
+  /** The recipe's own instruction for the browser sign-in (German). */
+  signInMessage?: string | null;
 }
 export interface FacadeRow {
   id: string;
