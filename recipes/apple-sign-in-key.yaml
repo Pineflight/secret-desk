@@ -57,13 +57,15 @@ login:
   form:
     start: "https://developer.apple.com/account/"
     home: "https://developer.apple.com/account/resources/authkeys/list"
+    # Apple's widget shows the Apple ID first; the password field sits in the page before it is shown, so the selectors match
+    # visible elements only (:visible). Enter continues the form in both layouts (no button id assumed). Not fully verified.
     steps:
-      - waitFor: { visible: { frame: 'iframe[src*="idmsa.apple.com"]', css: '#account_name_text_field, input[type="email"]', first: true }, timeoutSeconds: 30 }
-      - fill: { frame: 'iframe[src*="idmsa.apple.com"]', css: '#account_name_text_field, input[type="email"]', first: true, value: "{{login.username}}" }
-      - click: { frame: 'iframe[src*="idmsa.apple.com"]', css: '#sign-in', first: true }
-      - waitFor: { visible: { frame: 'iframe[src*="idmsa.apple.com"]', css: '#password_text_field, input[type="password"]', first: true }, timeoutSeconds: 30 }
-      - fill: { frame: 'iframe[src*="idmsa.apple.com"]', css: '#password_text_field, input[type="password"]', first: true, value: "{{login.password}}" }
-      - click: { frame: 'iframe[src*="idmsa.apple.com"]', css: '#sign-in', first: true }
+      - waitFor: { visible: { frame: 'iframe[src*="idmsa.apple.com"]', css: '#account_name_text_field:visible, input[type="email"]:visible', first: true }, timeoutSeconds: 30 }
+      - fill: { frame: 'iframe[src*="idmsa.apple.com"]', css: '#account_name_text_field:visible, input[type="email"]:visible', first: true, value: "{{login.username}}" }
+      - press: { frame: 'iframe[src*="idmsa.apple.com"]', css: '#account_name_text_field:visible, input[type="email"]:visible', first: true, key: "Enter" }
+      - waitFor: { visible: { frame: 'iframe[src*="idmsa.apple.com"]', css: '#password_text_field:visible, input[type="password"]:visible', first: true }, timeoutSeconds: 30 }
+      - fill: { frame: 'iframe[src*="idmsa.apple.com"]', css: '#password_text_field:visible, input[type="password"]:visible', first: true, value: "{{login.password}}" }
+      - press: { frame: 'iframe[src*="idmsa.apple.com"]', css: '#password_text_field:visible, input[type="password"]:visible', first: true, key: "Enter" }
     mfa:
       detect: { visible: { frame: 'iframe[src*="idmsa.apple.com"]', css: 'input[id^="char"]', first: true } }
       field: { frame: 'iframe[src*="idmsa.apple.com"]', css: 'input[id^="char"]', first: true }

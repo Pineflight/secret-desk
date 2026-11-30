@@ -260,6 +260,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Release workflow: every run on `main` verifies, publishes a GitHub release (`v<version>-<run number>`) and a Docker image to `ghcr.io/pineflight/secret-desk`.
 - `Dockerfile`. Publish the port to the host loopback only: `docker run --rm -p 127.0.0.1:4747:4747 -v secret-desk-data:/data ghcr.io/pineflight/secret-desk`.
 
+### Fixed
+
+- **Apple sign-in waited for a password field that was already in the page (`@secret-desk/automation`):** the Apple sign-in widget keeps its password field in the DOM before it is shown, so the recipes' `visible` waits matched a hidden element and timed out on the password step. The three Apple recipes (`apple-push-key`, `apple-sign-in-key`, `app-store-connect-team-key`) now match visible fields only (`:visible`), continue with Enter after the Apple ID and after the password (no button id assumed), and remain not fully verified against the live page. `login.form` accepts the step `press` (its selector must name the field). Each sign-in step is capped at its own time limit plus 5 s, so a hung step fails as that step, not at the 10-minute run limit.
+
 ## [0.1.0] - 2026-10-28
 
 Initial release.

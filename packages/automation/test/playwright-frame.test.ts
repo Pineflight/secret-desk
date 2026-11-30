@@ -13,6 +13,7 @@ function locatorStub() {
   const locator: Record<string, unknown> = {};
   locator["fill"] = vi.fn(async () => undefined);
   locator["click"] = vi.fn(async () => undefined);
+  locator["press"] = vi.fn(async () => undefined);
   locator["first"] = vi.fn(() => locator);
   return locator;
 }
@@ -84,6 +85,18 @@ describe("PlaywrightDriver frame selectors", () => {
     expect(page.frameLocator).not.toHaveBeenCalled();
     expect(frame.locator).not.toHaveBeenCalled();
     expect(page.locator).toHaveBeenCalledWith("#plain");
+  });
+
+  it("passes a :visible css list through unchanged and presses Enter in the visible field inside the frame", async () => {
+    const { driver, page, frame } = await openedDriver();
+    const visibleEmail = '#account_name_text_field:visible, input[type="email"]:visible';
+    await driver.press("Enter", { frame: 'iframe[src*="idp.example.test"]', css: visibleEmail, first: true });
+    expect(page.frameLocator).toHaveBeenCalledWith('iframe[src*="idp.example.test"]');
+    expect(frame.locator).toHaveBeenCalledWith(visibleEmail);
+    const element = frame.locator.mock.results[0]!.value as ReturnType<typeof locatorStub>;
+    expect(element["first"]).toHaveBeenCalled();
+    expect(element["press"]).toHaveBeenCalledWith("Enter");
+    expect(page.keyboard.press).not.toHaveBeenCalled();
   });
 
   it("presses a key on the focused element when no selector is given", async () => {

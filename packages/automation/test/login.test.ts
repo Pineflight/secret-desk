@@ -379,7 +379,7 @@ describe("login.form schema", () => {
 
   it("requires both variables, step kinds fill/click/waitFor, and addresses on the recipe's host", () => {
     expect(messages({ ...FORM, steps: FORM.steps.filter((s) => !JSON.stringify(s).includes("login.password")) })).toMatch(/login\.password/);
-    expect(messages({ ...FORM, steps: [...FORM.steps, { goto: "https://example.test/x" }] })).toMatch(/fill, click or waitFor/);
+    expect(messages({ ...FORM, steps: [...FORM.steps, { goto: "https://example.test/x" }] })).toMatch(/fill, click, press or waitFor/);
     expect(messages({ ...FORM, start: "https://evil.test/login" })).toMatch(/nicht host\/allowHosts/);
     expect(messages({ ...FORM, start: "https://example.test/{{login.username}}" })).toMatch(/variables/);
     expect(messages({ ...FORM, steps: [...FORM.steps, { click: { css: "#x", createsToken: true } }] })).toMatch(/must not create a token/);

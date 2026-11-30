@@ -598,7 +598,9 @@ function loginFormProblems(form: LoginForm, r: HostFields): { path: (string | nu
   const used = new Set<string>();
   form.steps.forEach((step, i) => {
     const kind = Object.keys(step).find((k) => k !== "each" && k !== "when" && k !== "unsupported");
-    if (kind !== "fill" && kind !== "click" && kind !== "waitFor") return add(["steps", i], "A sign-in step is fill, click or waitFor");
+    if (kind !== "fill" && kind !== "click" && kind !== "press" && kind !== "waitFor") return add(["steps", i], "A sign-in step is fill, click, press or waitFor");
+    // A key goes to a named field (Enter in the email or password field), never to whatever has the focus.
+    if ("press" in step && !["role", "label", "text", "placeholder", "testid", "css"].some((k) => step.press[k as keyof typeof step.press] !== undefined)) add(["steps", i], "A sign-in press names its field (role, label, text, placeholder, testid or css)");
     if ("each" in step && step.each) add(["steps", i, "each"], "A sign-in step must not repeat per item");
     if ("when" in step && step.when) add(["steps", i, "when"], "A sign-in step must not be conditional");
     if ("click" in step && step.click.createsToken) add(["steps", i], "A sign-in step must not create a token");
