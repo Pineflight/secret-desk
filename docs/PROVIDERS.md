@@ -246,6 +246,50 @@ Stops and idempotency:
 
 The recipe is **not verified against the live page**: all selectors are guesses, including the assumption that the row's download link opens a confirmation dialog. The first real run is a supervised trial with a throwaway key name (see [RECIPES.md](RECIPES.md#testing)).
 
+## Apple Developer keys via the browser (push notifications, Sign in with Apple)
+
+Two [browser recipes](RECIPES.md) create keys in the Apple Developer portal (*Certificates, Identifiers & Profiles*, *Keys*), because Apple offers no API for it. They are two recipes, not one with a service parameter, because the Sign in with Apple key needs an extra parameter and an extra form step (the primary App ID):
+
+| Provider | Recipe | Key |
+|---|---|---|
+| `apple-push-key-browser` | `recipes/apple-push-key.yaml` | Apple Push Notifications service (APNs) key |
+| `apple-sign-in-key-browser` | `recipes/apple-sign-in-key.yaml` | Sign in with Apple key bound to a primary App ID |
+
+Sign-in is the same as for App Store Connect (Apple ID, two-factor code, in the browser window; secret-desk types nothing), and the *Check sign-in* button tests the developer account shell. The recipe opens the key list, clicks *+*, fills the key name, ticks the service (for Sign in with Apple it also clicks *Configure*, picks the primary App ID and saves), clicks *Continue* and *Register*, **reads the key ID** and then downloads the `.p8` private key **into memory** (Apple allows the download once; the browser writes the file only transiently to its private downloads folder and the driver deletes it at once; the content is never logged, shown or returned in clear text). The team ID is read from the page header. The page is read in English or German.
+
+One run fills **three entries**: the entry with this provider holds the private key; the key ID and the team ID go to two other entries as companion values of the same review. Both recipes may name the same team ID entry.
+
+```yaml
+secrets:
+  - id: example-push-key            # private key, kept in the vault and published as a secret
+    name: APNS_PRIVATE_KEY
+    service: apple-push-key-browser
+    params: { keyName: example-apns }
+  - id: apple-apns-key-id            # receives the key ID (default entry id of keyIdEntry)
+    name: APNS_KEY_ID
+  - id: apple-developer-team-id      # receives the team ID (default entry id of teamIdEntry)
+    name: APPLE_TEAM_ID
+  - id: example-siwa-key
+    name: SIWA_PRIVATE_KEY
+    service: apple-sign-in-key-browser
+    params: { keyName: example-signin, appId: com.example.app }
+```
+
+| Parameter | Meaning |
+|---|---|
+| `keyName` | Name of the key at Apple. Defaults `secret-desk-apns` and `secret-desk-signin`. |
+| `appId` | Sign in with Apple only, required: the primary App ID, written as the dropdown option shows it (its text or value). |
+| `keyIdEntry` | Inventory id of the entry that receives the key ID. Defaults `apple-apns-key-id` and `apple-sign-in-key-id`. |
+| `teamIdEntry` | Inventory id of the entry that receives the team ID. Default `apple-developer-team-id`. |
+
+Stops and idempotency:
+
+- **A key of that name exists:** nothing is created. The private key cannot be downloaded again, so the run says so. Replacing it is a **separate, confirmed action**: revoke the old key (the recipe's `revoke` section, by key ID, with Apple's confirmation dialog), then run again.
+- **Key limit reached:** Apple allows only a few keys per service (two for push notifications). When the page shows the limit, the run ends as `unsupported` with a human step: revoke a key that is no longer used, then run again. Nothing is created.
+- **The download fails after the key was registered:** the recipe reads the key ID before the download, so the error names the key by name and by key ID; revoke it at Apple (by that ID) and run again.
+
+The recipes are **not live-verified**: all selectors are guesses, including the team ID in the page header, the *+* link, the wording of the limit notice and the option text of the primary App ID dropdown. The first real run is a supervised trial with a throwaway key name (see [RECIPES.md](RECIPES.md#testing)).
+
 ## Peecho via the browser (read-only)
 
 `peecho-api-keys-browser` reads the two API keys that Peecho shows in its dashboard (*Merchant API Key* and *Secret key*) with the [read-only recipe](RECIPES.md#reading-values-instead-of-creating-them-kind-read) `recipes/peecho-api-keys.yaml`. Peecho has no API and no button to create, replace or reveal these keys; they are fixed and only readable, so renewal means *read again* (for example after Peecho support changed the key by e-mail). Nothing is created or revoked, and the keys do not expire.

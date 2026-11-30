@@ -1,0 +1,120 @@
+# STATUS: NOT live-verified. Every selector below is a best guess from the documented layout of the Apple Developer portal
+# (Certificates, Identifiers & Profiles, Keys); the first real run is a supervised trial run (see docs/RECIPES.md).
+# Assumed and unchecked: the key list address, the "+" link, the registration form (key name, service checkbox), the
+# Continue and Register buttons, the confirmation page (key id, Download button) and the revoke buttons on the key page.
+# Creates an Apple Push Notifications service (APNs) key and downloads its private key (the .p8 file). Apple hands the file out ONCE: this recipe
+# downloads it into memory (the `download` step; the browser writes the file only transiently to its private downloads folder and it is
+# deleted at once) and the portal stores it as the secret. The key id and the team id are read from the page and go to two other
+# entries as companion values of the same review (the parameters `keyIdEntry` and `teamIdEntry` name those entries by inventory id).
+# Sign-in: Apple ID with two-factor authentication, the same identity provider as for App Store Connect. The human signs in once in the
+# browser window (or in the viewer of the remote browser); the profile keeps the session. Nobody types a password or a code through
+# secret-desk for this recipe.
+# Idempotency: when a key with the name already exists, nothing is created (its .p8 cannot be downloaded again). Apple also allows only
+# a small number of keys per service (two): when the limit is reached the run ends with a human step. Replacing a key is the separate,
+# confirmed rotation: revoke at the provider (the revoke section below), then run again.
+# Interface language: Apple shows the page in German or English, so every text selector accepts both (a /pattern/flags text).
+id: apple-push-key
+label: Apple Push Notifications service (APNs) Key
+host: developer.apple.com
+# The Apple ID sign-in runs on idmsa.apple.com (embedded on the sign-in page).
+allowHosts: [idmsa.apple.com, appleid.apple.com]
+params:
+  - key: keyName
+    label: Schluesselname
+    labelEn: Key name
+    # At least one lowercase letter or hyphen: a name made of capitals and digits only could look like a key id (ten of them) to the page reader.
+    pattern: "^(?=.*[a-z-])[A-Za-z0-9][A-Za-z0-9 ._-]{0,29}$"
+    default: secret-desk-apns
+    help: "Name of the key at Apple. A key with this name that already exists is never replaced by a run (rotate it explicitly)."
+  - key: keyIdEntry
+    label: Eintrag fuer die Schluessel-ID
+    labelEn: Entry for the key ID
+    pattern: "^[a-z0-9][a-z0-9-]*$"
+    default: apple-apns-key-id
+    help: "Inventory id of the entry that receives the key ID. Must exist, same stage, with a target."
+  - key: teamIdEntry
+    label: Eintrag fuer die Team-ID
+    labelEn: Entry for the team ID
+    pattern: "^[a-z0-9][a-z0-9-]*$"
+    default: apple-developer-team-id
+    help: "Inventory id of the entry that receives the team ID (10 characters). Must exist, same stage, with a target. Both Apple Developer key recipes may name the same entry."
+login:
+  # Signed in = the developer account area (not the sign-in page, which sits on the Apple ID host or under /login) and its
+  # "Certificates, Identifiers & Profiles" entry in the navigation.
+  expect:
+    all:
+      - { url: "^https://developer\\.apple\\.com/account(?!/login)" }
+      - { visible: { role: link, name: '/^(Certificates, Identifiers & Profiles|Zertifikate, Kennungen & Profile)$/i', first: true } }
+  # The sign-in check (no guided form: the human signs in in the browser window) loads the key list and tests the shell above.
+  checkUrl: "https://developer.apple.com/account/resources/authkeys/list"
+  message: Bei Apple anmelden (Apple-ID, Passwort, Zwei-Faktor-Code), bis das Entwicklerkonto geladen ist.
+steps:
+  - goto: "https://developer.apple.com/account/resources/authkeys/list"
+  # The key list always has its "+" link; a key of that name shows as a row.
+  - waitFor:
+      any:
+        - { visible: { css: 'a[href*="authkeys/add"], :is(a, button):text-matches("^(Add|Hinzufügen|Create a key|Schlüssel erstellen)$", "i")', first: true } }
+        - { visible: { css: 'table tr:has-text("{{keyName}}")' } }
+      timeoutSeconds: 60
+  # Idempotency: the key exists, and its private key can be downloaded only once. Nothing is created.
+  - fail: "A key with this name already exists at Apple. Its private key (.p8) can be downloaded only once and cannot be fetched again, so nothing was created. To replace it, rotate explicitly: revoke the key, then run again."
+    when: { visible: { css: 'table tr:has-text("{{keyName}}")' }, timeoutSeconds: 2 }
+  - click: { css: 'a[href*="authkeys/add"], :is(a, button):text-matches("^(Add|Hinzufügen|Create a key|Schlüssel erstellen)$", "i")', first: true }
+  # The registration form, or the notice that the limit of keys is reached.
+  - waitFor:
+      any:
+        - { visible: { label: '/^(Key Name|Schlüsselname)$/i', first: true } }
+        - { visible: { css: ':text-matches("(maximum number of|maximale Anzahl|Höchstanzahl)", "i")', first: true } }
+      timeoutSeconds: 30
+  # Apple allows only a few keys per service. A human step: revoke a key that is no longer used, then run again. Nothing is created.
+  - fail: "The limit of keys for this service at Apple is reached (a small number, two for push notifications). Nothing was created. Revoke a key that is no longer used (Certificates, Identifiers & Profiles, Keys), then run again."
+    unsupported: true
+    when: { visible: { css: ':text-matches("(maximum number of|maximale Anzahl|Höchstanzahl)", "i")', first: true }, timeoutSeconds: 2 }
+  - fill: { label: '/^(Key Name|Schlüsselname)$/i', value: "{{keyName}}", first: true }
+  # The service checkbox. APNs needs no configuration: the defaults (all environments, team-scoped) are kept.
+  - check: { role: checkbox, name: '/^(Apple Push Notifications? service \(APNs\)|Apple Push Notification Service \(APNs\))/i', checked: true, first: true }
+  - screenshot: form-before
+  - click: { role: button, name: '/^(Continue|Weiter)$/i', first: true }
+  # Review page: Register creates the key (the step before this one only moved forward).
+  - click: { role: button, name: '/^(Register|Registrieren)$/i', first: true, createsToken: true, createdName: "{{keyName}}" }
+  # Apple may ask to confirm the identity again before it creates the key; answered in the portal. NOT VERIFIED: whether Apple asks.
+  - confirmAccess:
+      flow: generic-verify
+      until: { visible: { role: button, name: '/^(Download|Laden|Herunterladen)$/i', first: true } }
+      timeoutSeconds: 30
+  # The key id is read BEFORE the download: if the download fails, the key exists and cannot be downloaded again, and the error then
+  # names the key id so that it can be revoked.
+  - readId: { css: 'main :text-matches("^[A-Z0-9]{10}$")', first: true, pattern: "^([A-Z0-9]{10})$" }
+  # The file starts with the Download button of the confirmation page. Apple hands it out once: a failure from here on needs the key revoked.
+  - download:
+      role: button
+      name: '/^(Download|Laden|Herunterladen)$/i'
+      first: true
+      timeoutSeconds: 30
+      # A PKCS#8 PEM block. The dashes are written as a count so that no file of the repository holds a key header literal.
+      pattern: '^\s*(-{5}BEGIN PRIVATE KEY-{5}[A-Za-z0-9+/=\s]+-{5}END PRIVATE KEY-{5})\s*$'
+capture:
+  token:
+    fromDownload: true
+  # The key id (read by the readId step above) is also the identifier of the run, the handle for a later revoke.
+  companions:
+    keyId:
+      find: { css: 'main :text-matches("^[A-Z0-9]{10}$")', first: true }
+      pattern: "^([A-Z0-9]{10})$"
+      entryParam: keyIdEntry
+    # The team id (10 characters) shown in the header of every page of the account. Assumed: it is the only such text outside the main area.
+    teamId:
+      find: { css: 'header :text-matches("^[A-Z0-9]{10}$")', first: true }
+      pattern: "^([A-Z0-9]{10})$"
+      entryParam: teamIdEntry
+revoke:
+  steps:
+    - goto: "https://developer.apple.com/account/resources/authkeys/list"
+    - waitFor: { visible: { css: 'table tr:has-text("{{externalId}}")' } }
+    # The key's own page carries the revoke button; the row's name links to it.
+    - click: { css: 'table tr:has-text("{{externalId}}") a', first: true }
+    - click: { role: button, name: '/^(Revoke|Widerrufen)$/i', first: true }
+    # The confirmation dialog.
+    - click: { css: '[role=dialog] button:text-matches("^(Revoke|Widerrufen)$", "i")', first: true }
+    - goto: "https://developer.apple.com/account/resources/authkeys/list"
+    - waitFor: { hidden: { css: 'table tr:has-text("{{externalId}}")' } }
