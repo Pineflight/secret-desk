@@ -7,7 +7,7 @@ import { renderApp } from "./helpers/render";
 import { pickOption } from "./helpers/select";
 import { runState } from "./helpers/run";
 
-const subject = (over: Partial<RecipeSignInSubject> = {}): RecipeSignInSubject => ({ id: "peecho", available: true, methods: [], passwordless: false, hosts: [{ value: "live", host: "live.peecho.test" }, { value: "test", host: "test.peecho.test" }], ...over });
+const subject = (over: Partial<RecipeSignInSubject> = {}): RecipeSignInSubject => ({ id: "peecho", available: true, methods: [], passwordless: false, hosts: [{ value: "live", host: "live.peecho.test" }, { value: "test", host: "test.peecho.test" }], form: true, message: null, ...over });
 const BASE = "recipes/peecho/sign-in";
 const flow = (props: Partial<Parameters<typeof RecipeSignInFlow>[0]> = {}) => <RecipeSignInFlow subject={subject()} name="Peecho" onChanged={() => {}} onDone={() => {}} {...props} />;
 const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });

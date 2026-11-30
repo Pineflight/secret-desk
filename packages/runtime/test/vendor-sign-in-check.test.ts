@@ -68,14 +68,14 @@ describe("VesselAPI and Peecho: browser sign-in check without a connection", () 
     expect(actions.filter((a) => WRITING.includes(a))).toEqual([]);
   });
 
-  it("checks App Store Connect through login.checkUrl although the recipe has no guided sign-in form", async () => {
+  it("checks App Store Connect through the page of its guided sign-in (same address as its login.checkUrl)", async () => {
     const signedIn = await setup({ vesselSignedIn: false, peechoSignedIn: [], ascSignedIn: true });
     expect(await checkRecipeSession(signedIn.rt, human, "app-store-connect-team-key", { timeoutSeconds: 0.5 })).toMatchObject({ signedIn: true });
     expect(signedIn.rt.automation.signInChecks().map((c) => [c.host, c.signedIn])).toEqual([["appstoreconnect.apple.com", true]]);
     expect(signedIn.actions.filter((a) => WRITING.includes(a))).toEqual([]);
     const signedOut = await setup({ vesselSignedIn: false, peechoSignedIn: [], ascSignedIn: false });
     expect(await checkRecipeSession(signedOut.rt, human, "app-store-connect-team-key", { timeoutSeconds: 0.05 })).toMatchObject({ signedIn: false });
-    expect(signedIn.rt.automation.recipes.find((r) => r.id === "app-store-connect-team-key")).toMatchObject({ canCheckSignIn: true, signInMethods: [] });
+    expect(signedIn.rt.automation.recipes.find((r) => r.id === "app-store-connect-team-key")).toMatchObject({ canCheckSignIn: true, signInForm: true });
   });
 
   it("a recipe with neither a guided sign-in nor a checkUrl still cannot be checked", async () => {

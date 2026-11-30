@@ -318,13 +318,25 @@ export interface RecipeSignInSubject {
   passwordless: boolean;
   /** The portals of a recipe with several: the value of the recipe's host parameter and its host. Empty for one portal. */
   hosts: readonly { value: string; host: string }[];
+  /** The recipe has a guided sign-in (typed email and password). False: the human signs in in the browser window and checks it here. */
+  form: boolean;
+  /** The recipe's own instruction for the browser sign-in (German), or null. */
+  message: string | null;
 }
 
-/** The recipe row as the dialog sees it. */
-export function recipeSignInSubject(recipe: { id: string; hosts?: readonly { value: string; host: string }[]; signInMethods?: readonly { id: string; label: string | null; labelEn: string | null }[]; signInPasswordless?: boolean }, available: boolean): RecipeSignInSubject {
+/** The recipe row as the dialog sees it. A row without `signInForm` (older data) is a guided sign-in, as before. */
+export function recipeSignInSubject(recipe: { id: string; hosts?: readonly { value: string; host: string }[]; signInMethods?: readonly { id: string; label: string | null; labelEn: string | null }[]; signInPasswordless?: boolean; signInForm?: boolean; signInMessage?: string | null }, available: boolean): RecipeSignInSubject {
   const known = new Set<string>(["email", "google", "apple", "microsoft", "github"]);
   const methods = (recipe.signInMethods ?? []).filter((m) => known.has(m.id)).map((m) => ({ id: m.id as FacadeMethodId, label: m.label, labelEn: m.labelEn }));
-  return { id: recipe.id, available, methods, passwordless: recipe.signInPasswordless === true, hosts: recipe.hosts ?? [] };
+  return { id: recipe.id, available, methods, passwordless: recipe.signInPasswordless === true, hosts: recipe.hosts ?? [], form: recipe.signInForm !== false, message: recipe.signInMessage ?? null };
+}
+
+/**
+ * The text of a sign-in error. The server marks a recipe without a guided sign-in with the code `no-sign-in-form`; that text is
+ * shown in the interface language instead of the server's English sentence. Every other error keeps its own text.
+ */
+export function signInErrorText(err: { message: string; code?: string | undefined }, t: (key: string) => string): string {
+  return err.code === "no-sign-in-form" ? t("recipeSignIn.noForm") : err.message;
 }
 
 /** The portal to preselect: the one asked for if the recipe has it, the only one if there is one, else none (the human chooses). */

@@ -12,6 +12,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- **Apple recipes have a guided sign-in (NOT VERIFIED against the live page):** `apple-push-key`, `apple-sign-in-key` and `app-store-connect-team-key` type the Apple ID and password the human gave the portal for the run, then the six-digit code. Selectors accept `frame`; `login.form.mfa` accepts `split` and an optional `submit`; `login.form.trust` is new. The Apple vendors show their logos.
+- **Recipe rows carry `signInForm` and `signInMessage`:** a recipe without `login.form` (browser-window sign-in) gets a dialog with its message and a *Check sign-in* button, no password form. A sign-in request for such a recipe answers with the code `no-sign-in-form`, which the desk shows in the interface language.
+
 - **Recipe step `pattern` is no longer rendered as a template (`@secret-desk/automation`):** `renderValue` leaves any `pattern` field unchanged, like `url` and `key`, so a regular expression with braces is not read as a variable. Only the new `download` and `readId` steps carry such a field in a step; no existing recipe is affected.
 
 ### Added

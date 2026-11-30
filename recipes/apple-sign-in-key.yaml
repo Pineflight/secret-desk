@@ -6,9 +6,10 @@
 # downloads it into memory (the `download` step; the browser writes the file only transiently to its private downloads folder and it is
 # deleted at once) and the portal stores it as the secret. The key id and the team id are read from the page and go to two other
 # entries as companion values of the same review (the parameters `keyIdEntry` and `teamIdEntry` name those entries by inventory id).
-# Sign-in: Apple ID with two-factor authentication, the same identity provider as for App Store Connect. The human signs in once in the
-# browser window (or in the viewer of the remote browser); the profile keeps the session. Nobody types a password or a code through
-# secret-desk for this recipe.
+# Sign-in: Apple ID with two-factor authentication, the same identity provider as for App Store Connect. The guided sign-in (login.form)
+# types the Apple ID and the password the human gave the portal for this run, then the six-digit code the human types into the portal;
+# the profile keeps the session. The sign-in widget is an iframe of idmsa.apple.com (the `frame` of its selectors). NOT VERIFIED against
+# the live page: the whole login.form block.
 # Idempotency: when a key with the name already exists, nothing is created (its .p8 cannot be downloaded again). Apple also allows only
 # a small number of keys per service (two): when the limit is reached the run ends with a human step. Replacing a key is the separate,
 # confirmed rotation: revoke at the provider (the revoke section below), then run again.
@@ -51,7 +52,28 @@ login:
     all:
       - { url: "^https://developer\\.apple\\.com/account(?!/login)" }
       - { visible: { role: link, name: '/^(Certificates, Identifiers & Profiles|Zertifikate, Kennungen & Profile)$/i', first: true } }
-  # The sign-in check (no guided form: the human signs in in the browser window) loads the key list and tests the shell above.
+  # Guided sign-in: Apple ID, password, then the six-digit code. NOT VERIFIED against the live page (first run is supervised): every
+  # selector below is a best guess from the public Apple sign-in layout (see apple-push-key for the same widget).
+  form:
+    start: "https://developer.apple.com/account/"
+    home: "https://developer.apple.com/account/resources/authkeys/list"
+    steps:
+      - waitFor: { visible: { frame: 'iframe[src*="idmsa.apple.com"]', css: '#account_name_text_field, input[type="email"]', first: true }, timeoutSeconds: 30 }
+      - fill: { frame: 'iframe[src*="idmsa.apple.com"]', css: '#account_name_text_field, input[type="email"]', first: true, value: "{{login.username}}" }
+      - click: { frame: 'iframe[src*="idmsa.apple.com"]', css: '#sign-in', first: true }
+      - waitFor: { visible: { frame: 'iframe[src*="idmsa.apple.com"]', css: '#password_text_field, input[type="password"]', first: true }, timeoutSeconds: 30 }
+      - fill: { frame: 'iframe[src*="idmsa.apple.com"]', css: '#password_text_field, input[type="password"]', first: true, value: "{{login.password}}" }
+      - click: { frame: 'iframe[src*="idmsa.apple.com"]', css: '#sign-in', first: true }
+    mfa:
+      detect: { visible: { frame: 'iframe[src*="idmsa.apple.com"]', css: 'input[id^="char"]', first: true } }
+      field: { frame: 'iframe[src*="idmsa.apple.com"]', css: 'input[id^="char"]', first: true }
+      split: true
+    trust:
+      frame: 'iframe[src*="idmsa.apple.com"]'
+      role: button
+      name: '/^(Trust|Vertrauen|Trust this browser|Diesem Browser vertrauen)$/i'
+      first: true
+  # The sign-in check loads the key list and tests the shell above.
   checkUrl: "https://developer.apple.com/account/resources/authkeys/list"
   message: Bei Apple anmelden (Apple-ID, Passwort, Zwei-Faktor-Code), bis das Entwicklerkonto geladen ist.
 steps:

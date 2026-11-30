@@ -380,6 +380,13 @@ export async function signIn(recipeIn: Recipe, creds: LoginCredentials, driver: 
           continue;
         }
       }
+      // "Trust this browser" after the code (the guided sign-in of a recipe): clicked once when shown.
+      if (!idp && form.trust && Date.now() >= settleUntil && (await met({ visible: form.trust }))) {
+        await hostGuard(false);
+        await driver.click(form.trust);
+        settleUntil = Date.now() + settleMs;
+        continue;
+      }
       const mfa = Date.now() >= settleUntil ? await firstMet(mfas, (m) => m.detect) : undefined;
       if (mfa) {
         if (codes >= maxCodes) return fail("code", `The provider did not accept ${maxCodes} codes: sign-in stopped.`);
@@ -390,8 +397,14 @@ export async function signIn(recipeIn: Recipe, creds: LoginCredentials, driver: 
         known.push(code);
         try {
           await hostGuard(true);
-          await driver.fill(mfa.field, code);
-          await driver.click(mfa.submit);
+          if ("split" in mfa && mfa.split) {
+            // One box per digit: the page moves the focus to the next box after each digit.
+            await driver.click(mfa.field);
+            for (const digit of code) await driver.press(digit);
+          } else {
+            await driver.fill(mfa.field, code);
+          }
+          if (mfa.submit) await driver.click(mfa.submit);
         } catch (err) {
           if (err instanceof LoginError) throw err;
           return fail("step", "The one-time code could not be entered.");

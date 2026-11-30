@@ -15,6 +15,11 @@ export const selectorShape = {
   css: z.string().min(1).optional(),
   /** Several elements may match (for example a button that appears twice): take the first visible one instead of failing. */
   first: z.boolean().optional(),
+  /**
+   * CSS selector of the iframe that holds the element (for example the sign-in widget of an identity provider embedded in the
+   * provider's page). Without it the element is searched in the page itself.
+   */
+  frame: z.string().min(1).optional(),
 };
 
 const PRIMARY = ["role", "label", "text", "placeholder", "testid", "css"] as const;
@@ -29,6 +34,7 @@ export interface Selector {
   testid?: string | undefined;
   css?: string | undefined;
   first?: boolean | undefined;
+  frame?: string | undefined;
 }
 
 /**
@@ -81,12 +87,13 @@ export const SelectorSchema = z
 
 /** Kurzbeschreibung fuer Fehlermeldungen und Protokolle. Enthaelt nur das Rezept, nie Seiteninhalt. */
 export function describeSelector(s: Selector): string {
-  if (s.role !== undefined) return s.name !== undefined ? `${s.role} "${s.name}"${s.exact ? " (exact)" : ""}` : s.role;
-  if (s.label !== undefined) return `Feld "${s.label}"${s.exact ? " (exact)" : ""}`;
-  if (s.text !== undefined) return `Text "${s.text}"`;
-  if (s.placeholder !== undefined) return `Platzhalter "${s.placeholder}"`;
-  if (s.testid !== undefined) return `testid ${s.testid}`;
-  return `css ${s.css ?? "?"}`;
+  const inFrame = s.frame !== undefined ? ` in frame ${s.frame}` : "";
+  if (s.role !== undefined) return (s.name !== undefined ? `${s.role} "${s.name}"${s.exact ? " (exact)" : ""}` : s.role) + inFrame;
+  if (s.label !== undefined) return `Feld "${s.label}"${s.exact ? " (exact)" : ""}${inFrame}`;
+  if (s.text !== undefined) return `Text "${s.text}"${inFrame}`;
+  if (s.placeholder !== undefined) return `Platzhalter "${s.placeholder}"${inFrame}`;
+  if (s.testid !== undefined) return `testid ${s.testid}${inFrame}`;
+  return `css ${s.css ?? "?"}${inFrame}`;
 }
 
 /** Selektorfelder aus einem Objekt herausziehen (der Rest sind Schrittfelder). */
@@ -98,5 +105,6 @@ export function pickSelector(o: Record<string, unknown>): Selector {
   }
   if (typeof o["exact"] === "boolean") out.exact = o["exact"];
   if (typeof o["first"] === "boolean") out.first = o["first"];
+  if (typeof o["frame"] === "string") out.frame = o["frame"];
   return out;
 }

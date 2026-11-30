@@ -6,6 +6,7 @@ import {
   GitHubError,
   InventoryConflictError,
   InventoryError,
+  SignInFormMissingError,
   IssuanceError,
   NotConnectedError,
   ParamsInvalidError,
@@ -558,6 +559,7 @@ function mapError(e: unknown, json: JsonFn, err: ErrFn): Response {
   if (e instanceof VariableError) return json({ error: e.message, ...(e.code ? { code: e.code } : {}) }, 400);
   if (e instanceof SyncError) return json({ error: e.message, code: e.code }, e.code === "production-confirmation" ? 409 : 400);
   if (e instanceof InventoryConflictError) return json({ error: e.message, code: "inventory-conflict" }, 409);
+  if (e instanceof SignInFormMissingError) return json({ error: e.message, code: e.code }, 400);
   if (e instanceof InventoryError || e instanceof EnvExportError || e instanceof EvidenceError || e instanceof TeamBundleError || e instanceof StageError || isNamed(e, "TemplateError")) return err(400, (e as Error).message);
   if (e instanceof VaultUnavailableError) return json({ error: e.message, code: "vault-unavailable" }, 409);
   if (e instanceof TeamSyncError) return json({ error: e.message, code: e.code }, e.code === "conflict" || e.code === "changed" || e.code === "too-soon" ? 409 : e.code === "denied" || e.code === "not-found" || e.code === "network" ? 502 : 400);

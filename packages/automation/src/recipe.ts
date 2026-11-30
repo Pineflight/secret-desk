@@ -255,8 +255,14 @@ export const LoginFormSchema = z
     /** Page that shows whether a browser session is still signed in (default: start). */
     home: z.string().min(1).optional(),
     steps: z.array(StepSchema).min(1),
-    /** The provider asks for a one-time code: it is typed into `field` and confirmed with `submit`. */
-    mfa: z.object({ detect: ConditionSchema, field: SelectorSchema, submit: SelectorSchema }).strict().optional(),
+    /**
+     * The provider asks for a one-time code. It is typed into `field`, then confirmed with `submit` (omitted: the page submits
+     * it by itself). `split`: the code goes into a row of single-digit boxes, typed key by key so that the page moves the focus
+     * on its own (`field` is the first box).
+     */
+    mfa: z.object({ detect: ConditionSchema, field: SelectorSchema, submit: SelectorSchema.optional(), split: z.boolean().optional() }).strict().optional(),
+    /** A "trust this browser" prompt that some providers show after the code: clicked when visible, so the next sign-in asks less. */
+    trust: SelectorSchema.optional(),
     /** The provider waits for an approval elsewhere (push, e-mail link). The portal says so and waits. */
     approval: z.object({ detect: ConditionSchema, ...Message, /** Where the page shows the number to tap on the device, if it does. */ number: SelectorSchema.optional() }).strict().optional(),
     /** A CAPTCHA or other bot check. The script cannot solve it: a challenge that stays ends the run with a message, nothing is circumvented. */
@@ -614,7 +620,7 @@ function loginFormProblems(form: LoginForm, r: HostFields): { path: (string | nu
     }
     if (!used.has(v)) add(["steps"], `No fill step uses {{${v}}}`);
   }
-  const others: [string, unknown][] = [["mfa", form.mfa], ["approval", form.approval], ["captcha", form.captcha], ["failure", form.failure]];
+  const others: [string, unknown][] = [["mfa", form.mfa], ["trust", form.trust], ["approval", form.approval], ["captcha", form.captcha], ["failure", form.failure]];
   for (const [name, value] of others) {
     if (value !== undefined && stringsOf(value).some((t) => placeholdersOf(t).length > 0)) add([name], "No variables allowed here");
   }

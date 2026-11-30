@@ -3,16 +3,92 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { RunStatus, SignInFields, Stepper, useNow } from "@/components/SignInRun";
 import { Button, Notice, SelectField } from "@/components/ui";
 import { api, enc } from "@/lib/api";
-import { chosenMethod, initialPortal, isFinished, isRunning, recipeSignInBody, recipeSignInButtonState, type FacadeState, type RecipeSignInSubject } from "@/lib/facade";
+import { chosenMethod, initialPortal, isFinished, isRunning, recipeSignInBody, recipeSignInButtonState, signInErrorText, type FacadeState, type RecipeSignInSubject } from "@/lib/facade";
+import { checkBodyOf, outcomeOf, outcomeProblem, type CheckOutcome, type CheckResponse } from "@/lib/sign-in-check";
 import { useMutation } from "@/lib/hooks";
 import { useI18n } from "@/lib/i18n";
 
+/** Props shared by both sign-in views of a recipe. */
+interface RecipeSignInProps {
+  subject: RecipeSignInSubject;
+  name: string;
+  portal?: string | null;
+  onChanged: () => void;
+  onDone: () => void;
+}
+
 /**
  * The sign-in dialog of a browser-only vendor (a recipe with a guided sign-in, no provider dialog of its own). It only signs in:
- * no key is created. The run, its prompts (one-time code, approval, consent) and the credential rules are those of the provider
- * dialog. The typed values leave the form state the moment they are sent.
+ * no key is created. A recipe with a guided sign-in types the credentials; a recipe without one (`login.checkUrl` only) is signed
+ * in by the human in the browser window, and the dialog only checks the result.
  */
-export function RecipeSignInFlow({ subject, name, portal: wantedPortal, onChanged, onDone }: { subject: RecipeSignInSubject; name: string; portal?: string | null; onChanged: () => void; onDone: () => void }) {
+export function RecipeSignInFlow(props: RecipeSignInProps) {
+  return props.subject.form ? <GuidedSignInFlow {...props} /> : <BrowserSignInFlow {...props} />;
+}
+
+/** The portal choice of a recipe with several portals (empty for one portal). */
+function PortalField({ subject, portal, onPortal, name }: { subject: RecipeSignInSubject; portal: string; onPortal: (value: string) => void; name: string }) {
+  const { t } = useI18n();
+  if (subject.hosts.length <= 1) return null;
+  return (
+    <SelectField label={t("recipeSignIn.portal")} hint={t("recipeSignIn.portalHint", { name })} value={portal} onChange={(e) => onPortal(e.target.value)} required>
+      <option value="">{t("facade.chooseOption")}</option>
+      {subject.hosts.map((h) => <option key={h.value} value={h.value}>{`${h.value} (${h.host})`}</option>)}
+    </SelectField>
+  );
+}
+
+/**
+ * A recipe without `login.form`: the human signs in in the browser window (or the remote browser's viewer) and this view checks
+ * the browser session. It never asks for an email address or a password.
+ */
+function BrowserSignInFlow({ subject, name, portal: wantedPortal, onChanged, onDone }: RecipeSignInProps) {
+  const { t, locale } = useI18n();
+  const [portal, setPortal] = useState(() => initialPortal(subject, wantedPortal));
+  const [outcome, setOutcome] = useState<CheckOutcome | null>(null);
+  const check = useMutation(async () => api<CheckResponse>("POST", `recipes/${enc(subject.id)}/check`, checkBodyOf(subject.hosts.length > 0 ? portal : null)));
+  const portalMissing = subject.hosts.length > 0 && !subject.hosts.some((h) => h.value === portal);
+  const problem = outcome ? outcomeProblem(outcome, locale, t) : null;
+
+  const checkNow = async () => {
+    const response = await check.run();
+    if (!response) return;
+    setOutcome(outcomeOf(response));
+    onChanged();
+  };
+
+  return (
+    <div className="space-y-4 text-sm">
+      <p className="text-muted">{t("recipeSignIn.manualIntro", { name })}</p>
+      {subject.message ? <Notice tone="info">{subject.message}</Notice> : null}
+      <ol className="list-decimal space-y-1 pl-5 text-muted">
+        <li>{t("recipeSignIn.manualStep1", { name })}</li>
+        <li>{t("recipeSignIn.manualStep2")}</li>
+        <li>{t("recipeSignIn.manualStep3")}</li>
+      </ol>
+      <PortalField subject={subject} portal={portal} onPortal={setPortal} name={name} />
+      {!subject.available ? <Notice tone="warn">{t("facade.unavailable", { reason: t("recipeSignIn.unavailable") })}</Notice> : null}
+      {outcome && outcome.signedIn === true ? <Notice tone="success">{t("recipeSignIn.manualSignedIn", { name })}</Notice> : null}
+      {outcome && outcome.signedIn === false ? <Notice tone="warn">{t("recipeSignIn.manualSignedOut", { name })}</Notice> : null}
+      {problem ? <Notice tone="danger">{problem}</Notice> : null}
+      {check.error ? <Notice tone="danger">{signInErrorText(check.error, t)}</Notice> : null}
+      <div className="flex flex-wrap justify-end gap-2">
+        <Button
+          variant="primary"
+          loading={check.pending}
+          disabled={!subject.available || portalMissing || check.pending}
+          onClick={() => void checkNow()}
+        >
+          {t("recipeSignIn.manualCheck")}
+        </Button>
+        {outcome?.signedIn === true ? <Button onClick={onDone}>{t("facade.done")}</Button> : null}
+      </div>
+    </div>
+  );
+}
+
+/** A recipe with `login.form`: the typed email and password, then the run (one-time code, approval, consent). */
+function GuidedSignInFlow({ subject, name, portal: wantedPortal, onChanged, onDone }: RecipeSignInProps) {
   const { t } = useI18n();
   const base = `recipes/${enc(subject.id)}/sign-in`;
   const [state, setState] = useState<FacadeState | null>(null);
@@ -123,7 +199,7 @@ export function RecipeSignInFlow({ subject, name, portal: wantedPortal, onChange
           confirmPending={confirm.pending}
           onConfirm={(accept) => void confirm.run(accept).then((s) => s && setState(s))}
         />
-        {err ? <Notice tone="danger">{err.message}</Notice> : null}
+        {err ? <Notice tone="danger">{signInErrorText(err, t)}</Notice> : null}
         <div className="flex flex-wrap justify-end gap-2">
           {running ? (
             <Button
@@ -172,7 +248,7 @@ export function RecipeSignInFlow({ subject, name, portal: wantedPortal, onChange
       >
         {portalField}
         <SignInFields info={subject} name={name} method={method} onMethod={setMethodId} email={email} onEmail={setEmail} password={password} onPassword={setPassword} idPrefix="recipe" />
-        {err ? <Notice tone="danger">{err.message}</Notice> : null}
+        {err ? <Notice tone="danger">{signInErrorText(err, t)}</Notice> : null}
         <Button type="submit" variant="primary" loading={signIn.pending} disabled={buttonState === "disabled"}>
           {signIn.pending ? t("facade.starting") : t("recipeSignIn.start")}
         </Button>

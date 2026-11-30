@@ -16,7 +16,7 @@ import {
   type Recipe,
   type SudoAnswer,
 } from "@secret-desk/automation";
-import { InventoryError, IssuanceError, redact, STRIPE_ACCOUNT_PATTERN, type SecretValue } from "@secret-desk/core";
+import { InventoryError, IssuanceError, redact, STRIPE_ACCOUNT_PATTERN, SignInFormMissingError, type SecretValue } from "@secret-desk/core";
 import { requireHuman, type Actor } from "./agent-api.js";
 import type { AutomationRunState, FacadeTimelineEntry } from "./automation.js";
 import { checkConnection, type ConnectionCheckResult } from "./connection-check.js";
@@ -436,7 +436,7 @@ const recipeSignInKey = (recipeId: string): string => `recipe-signin:${recipeId}
 function signInRecipeOf(rt: Runtime, recipeId: string): Recipe {
   if (!rt.automation.enabled) throw new InventoryError("Browser automation is off (automation.enabled in the configuration).");
   const recipe = rt.automation.recipe(recipeId);
-  if (!recipe?.login?.form) throw new InventoryError(`The recipe ${recipeId} has no guided sign-in.`);
+  if (!recipe?.login?.form) throw new SignInFormMissingError(recipeId);
   return recipe;
 }
 

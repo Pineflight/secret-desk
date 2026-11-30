@@ -49,6 +49,7 @@ export interface PortableSelector {
   testid?: string | undefined;
   css?: string | undefined;
   first?: boolean | undefined;
+  frame?: string | undefined;
 }
 
 /** A condition with an already compiled address pattern (`ResolvedCondition` of the automation package). */

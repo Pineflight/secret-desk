@@ -218,6 +218,6 @@ Sign-in MFA via the portal = the recipe has a `login.form.mfa` block (the portal
 | `revenuecat-secret-api-key` | yes (guessed selectors) | `generic-verify` after *Generate* | no |
 | `supabase-access-token` | yes (guessed selectors) | `generic-verify` after *Create token* | no |
 | `vesselapi-api-key` | yes (`mfa` block added, Cognito field names guessed) | `generic-verify` after *Generate API Key* | no |
-| `apple-push-key`, `apple-sign-in-key` | no (the human signs in in the browser window with Apple ID and two-factor code; `login.checkUrl` makes *Check sign-in* work) | `generic-verify` after *Register* | no |
-| `app-store-connect-team-key` | no (the human signs in in the browser window with Apple ID and two-factor code; `login.checkUrl` makes *Check sign-in* work) | none | no |
+| `apple-push-key`, `apple-sign-in-key` | yes, NOT VERIFIED against the live page (Apple ID and password typed in the portal, six-digit code typed in the portal; the human may also sign in in the browser window; `login.checkUrl` makes *Check sign-in* work) | `generic-verify` after *Register* | no |
+| `app-store-connect-team-key` | yes, NOT VERIFIED against the live page (same as the Apple Developer recipes; `login.checkUrl` makes *Check sign-in* work) | none | no |
 | `peecho-api-keys` | yes (`mfa` block added, guessed selectors; no one-time-code step was ever seen) | none (the recipe only reads) | no |
