@@ -11,6 +11,9 @@ const RECIPES = resolve(import.meta.dirname, "../../../recipes");
 const LOOKS_STATE_CHANGING = /\b(?:create|generat|save|submit|confirm|add|delet|revok|apply|roll|erstell|speicher|bestätig|hinzufüg|lösch|generier)\w*/i;
 
 const ALLOWED: Record<string, string> = {
+  "apple-push-key | css a[href*=\"authkeys/add\"], :is(a, button):text-matches(\"^(Add|Hinzufügen|Create a key|Schlüssel erstellen)$\", \"i\")": "opens the empty registration form only; the key exists only after Register (createsToken)",
+  "apple-sign-in-key | css a[href*=\"authkeys/add\"], :is(a, button):text-matches(\"^(Add|Hinzufügen|Create a key|Schlüssel erstellen)$\", \"i\")": "opens the empty registration form only; the key exists only after Register (createsToken)",
+  "apple-sign-in-key | button \"/^(Save|Sichern|Speichern)$/i\"": "keeps the primary App ID choice inside the unsaved registration form; nothing exists at Apple until Register (createsToken)",
   "app-store-connect-team-key | button \"/^(Generate API Key|API-Schlüssel generieren)$/i\"": "opens the generate dialog only; the submit inside it carries createsToken",
   "anthropic-admin-key | button \"/^(Create Admin Key|Create key|Admin-Schlüssel erstellen|Schlüssel erstellen)$/i\"": "opens the key dialog only; the submit inside it carries createsToken",
   "anthropic-api-key | button \"/^(Create key|Schlüssel erstellen)$/i\"": "opens the key dialog only; the submit inside it carries createsToken",

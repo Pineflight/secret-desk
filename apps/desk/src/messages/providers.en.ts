@@ -21,6 +21,7 @@ export default {
   "vendor.anthropic.purpose": "API keys for Claude models (created in the browser, checked through the API)",
   "vendor.vesselapi.purpose": "Vessel and port data API keys",
   "vendor.app-store-connect.purpose": "API team key for App Store publishing and CI",
+  "vendor.apple-developer.purpose": "Push (APNs) and Sign in with Apple keys for app development",
   "vendor.peecho.purpose": "Print-on-demand orders and API keys",
   "providers.custom.purpose": "Added by hand",
   "providers.pickTitle": "Add integration",

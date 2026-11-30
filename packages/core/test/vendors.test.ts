@@ -89,6 +89,16 @@ describe("App Store Connect", () => {
   });
 });
 
+describe("Apple Developer", () => {
+  it("has a card with the push key and the Sign in with Apple key recipes", () => {
+    const v = vendorById("apple-developer")!;
+    expect(v.recipes).toEqual(["apple-push-key", "apple-sign-in-key"]);
+    expect(v.category).toBe("other");
+    expect(vendorOfProvider("apple-push-key-browser")?.id).toBe("apple-developer");
+    expect(vendorOfRecipe("apple-sign-in-key")?.id).toBe("apple-developer");
+  });
+});
+
 describe("planned sign-in", () => {
   it("is set only where no recipe exists yet", () => {
     for (const v of VENDORS) if (v.signInPlanned) expect(v.recipes).toEqual([]);

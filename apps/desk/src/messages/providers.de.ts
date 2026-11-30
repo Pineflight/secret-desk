@@ -21,6 +21,7 @@ export default {
   "vendor.anthropic.purpose": "API-Schlüssel für Claude-Modelle (im Browser angelegt, per API geprüft)",
   "vendor.vesselapi.purpose": "API-Schlüssel für Schiffs- und Hafendaten",
   "vendor.app-store-connect.purpose": "API-Schlüssel (Team-Key) für App-Store-Veröffentlichung und CI",
+  "vendor.apple-developer.purpose": "API-Schlüssel (APNs, Anmeldung mit Apple) für App-Entwicklung",
   "vendor.peecho.purpose": "Print-on-Demand-Bestellungen und API-Schlüssel",
   "providers.custom.purpose": "Von Hand hinzugefügt",
   "providers.pickTitle": "Integration hinzufügen",
