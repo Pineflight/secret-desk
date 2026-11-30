@@ -72,6 +72,10 @@ Some providers hand out a private key only as a file, once, and pair it with ide
 
 Selectors of `login.form` accept an optional `frame` (a CSS selector of the iframe that holds the element, for example an identity provider's sign-in widget). `login.form.mfa` takes `split: true` for a row of single-digit boxes (the code is typed key by key), and `submit` may be left out when the page submits the code itself. `login.form.trust` is an optional "trust this browser" prompt, clicked once it shows after the code.
 
+A sign-in step runs within its own time limit (the `timeoutSeconds` of a `waitFor`, default 30 s) plus 5 s; a step that takes longer ends the sign-in at once as that step's failure (`step`), long before the run's overall limit. `press: { key, <selector> }` is allowed in `login.form` (for example `Enter` in the field after the email); its selector must name the field, so the key never goes to whatever has the focus.
+
+Sign-in widgets may keep a field in the page before it is shown. Match such fields with `:visible` (`input[type="password"]:visible`), wait for them, and continue with `press` (Enter) instead of a button whose id may change. The Apple recipes (`apple-push-key`, `apple-sign-in-key`, `app-store-connect-team-key`) do this; their selectors are not fully verified against the live page.
+
 Rules: a `download` or `readId` step must come after the `createsToken` click, and neither may appear in `revoke` or a fallback. `click` with `createsToken: true` may carry `createdName` (the name the new thing has at the provider, shown when the run fails after the click; default `{{name}}`).
 
 Idempotency for a key that can be downloaded only once: a `fail` step with a `when: { visible: <row of the key's name> }` before the create click ends the run when the key already exists, nothing is created. Replacing it is a separate, confirmed action: revoke (the recipe's `revoke.steps`, started from the portal), then run again.
@@ -218,7 +222,7 @@ login:
   form:
     start: "https://app.example.com/login"    # on host; no variables (only {{host}}, see "Several hosts")
     home: "https://app.example.com/"          # optional, used by "Check sign-in"
-    steps:                                     # only fill, click, waitFor
+    steps:                                     # only fill, click, press, waitFor
       - fill: { css: 'input[name="email"]', value: "{{login.username}}" }
       - click: { role: button, name: "Log in" }
       - waitFor: { visible: { css: 'input[type="password"]' } }

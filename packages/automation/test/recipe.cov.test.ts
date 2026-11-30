@@ -91,11 +91,11 @@ describe("kind read: static checks", () => {
 describe("login form: static checks", () => {
   const fillUser = { fill: { label: "Email", value: "{{login.username}}" } };
   const fillPass = { fill: { label: "Password", value: "{{login.password}}" } };
-  it("a sign-in step neither repeats nor depends on a condition, and may only fill, click or wait", () => {
+  it("a sign-in step neither repeats nor depends on a condition, and may only fill, click, press or wait", () => {
     const msg = problems(form([{ ...fillUser, each: "repos" }, { ...fillPass, when: { var: "stage", equals: "dev" } }, { goto: "https://example.test/x" }]));
     expect(msg).toContain("login.form.steps.0.each: A sign-in step must not repeat per item");
     expect(msg).toContain("login.form.steps.1.when: A sign-in step must not be conditional");
-    expect(msg).toContain("login.form.steps.2: A sign-in step is fill, click or waitFor");
+    expect(msg).toContain("login.form.steps.2: A sign-in step is fill, click, press or waitFor");
   });
   it("accepts a plain form", () => {
     expect(problems(form([fillUser, fillPass]))).toBe("");

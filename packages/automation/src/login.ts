@@ -90,6 +90,8 @@ export interface LoginOptions {
   settleMs?: number;
   /** Codes the human may type in one run, default 3. */
   maxCodeAttempts?: number;
+  /** Extra time a sign-in step gets beyond its own limit before it is stopped, default 5 s (tests shorten it). */
+  stepGraceMs?: number;
   /**
    * How long to wait after opening the sign-in page until it shows either the signed-in state or the form, default 30 s.
    * Providers often load the sign-in page first and redirect a signed-in browser a few seconds later.
@@ -137,7 +139,25 @@ function formOf(recipe: Recipe): LoginForm {
 function describeStep(step: LoginForm["steps"][number]): string {
   if ("fill" in step) return `fill ${describeSelector(pickSelector(step.fill))}`;
   if ("click" in step) return `click ${describeSelector(pickSelector(step.click))}`;
+  if ("press" in step) return `press ${describeSelector(pickSelector(step.press))}`;
   return "waitFor";
+}
+
+/** Resolves like `work`, but rejects with a TimeoutError when `work` has not settled within `ms`. */
+function capStep<T>(work: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(Object.assign(new Error("The step took too long."), { name: "TimeoutError" })), ms);
+    work.then(
+      (v) => {
+        clearTimeout(timer);
+        resolve(v);
+      },
+      (e: unknown) => {
+        clearTimeout(timer);
+        reject(e);
+      },
+    );
+  });
 }
 
 /** Rejects with LoginError(abort) when the signal fires, with LoginError(timeout) at the deadline. */
@@ -188,6 +208,9 @@ export async function signIn(recipeIn: Recipe, creds: LoginCredentials, driver: 
   const settleMs = options.settleMs ?? 2500;
   const maxCodes = options.maxCodeAttempts ?? 3;
   const captchaGraceMs = options.captchaGraceMs ?? 4000;
+  // The driver enforces its own timeouts; this grace makes sure a step that hangs anyway ends as that step's failure, long before
+  // the run's overall time limit.
+  const stepGraceMs = options.stepGraceMs ?? 5000;
   const { signal } = options;
   const emit = (e: LoginEvent): void => hooks.onEvent?.(e);
 
@@ -248,29 +271,47 @@ export async function signIn(recipeIn: Recipe, creds: LoginCredentials, driver: 
 
   const vars = { "login.username": creds.username, "login.password": creds.password };
 
+  /** The time limit of one step: a wait has its own (default 30 s), every other step the driver's action limit, plus a grace. */
+  const stepLimitMs = (step: Record<string, any>): number => {
+    const w = step["waitFor"] as { timeoutSeconds?: number } | undefined;
+    return (w ? (w.timeoutSeconds ?? step["timeoutSeconds"] ?? STEP_TIMEOUT_S) : STEP_TIMEOUT_S) * 1000 + stepGraceMs;
+  };
+
+  /** One sign-in step: fill, click, press or wait. Driver errors reach the caller, which names the step. */
+  async function runStep(step: Record<string, any>): Promise<void> {
+    if ("fill" in step) {
+      const f = step["fill"] as Record<string, unknown>;
+      // Recipe steps carry the value inside `fill`, built-in steps next to it.
+      const value = String(step["value"] ?? f["value"]);
+      const field = value.includes("{{login.password}}") ? "password" : value.includes("{{login.username}}") ? "username" : null;
+      await driver.fill(pickSelector(f), renderTemplate(value, vars));
+      if (field) emit({ type: "entered", field });
+    } else if ("click" in step) {
+      await driver.click(pickSelector(step["click"]));
+      emit({ type: "submitted" });
+    } else if ("press" in step) {
+      // Enter in the email or password field continues the form (the recipe's selector always names the field).
+      const p = step["press"] as Record<string, unknown>;
+      await driver.press(String(p["key"]), pickSelector(p));
+      emit({ type: "submitted" });
+    } else {
+      // The last kind: a waitFor (recipe schema, built-in flows); anything else fails the step.
+      const w = step["waitFor"] as Condition & { timeoutSeconds?: number };
+      const cond = resolveCondition({ ...(w.url !== undefined ? { url: w.url } : {}), ...(w.visible ? { visible: w.visible } : {}), ...(w.hidden ? { hidden: w.hidden } : {}), ...(w.text !== undefined ? { text: w.text } : {}) }, {});
+      await driver.waitFor(cond, (w.timeoutSeconds ?? step["timeoutSeconds"] ?? STEP_TIMEOUT_S) * 1000, signal);
+    }
+  }
+
   /** Runs sign-in steps. Steps that fill credentials run only on the hosts that may receive them. */
   async function runSteps(steps: readonly AnyStep[]): Promise<void> {
     for (const [i, raw] of steps.entries()) {
       const step = raw as Record<string, any>;
       aborted();
-      await hostGuard("fill" in step);
+      // A key pressed in a field types into it (Enter submits the email or password), so it counts as typing.
+      await hostGuard("fill" in step || "press" in step);
       try {
-        if ("fill" in step) {
-          const f = step["fill"] as Record<string, unknown>;
-          // Recipe steps carry the value inside `fill`, built-in steps next to it.
-          const value = String(step["value"] ?? f["value"]);
-          const field = value.includes("{{login.password}}") ? "password" : value.includes("{{login.username}}") ? "username" : null;
-          await driver.fill(pickSelector(f), renderTemplate(value, vars));
-          if (field) emit({ type: "entered", field });
-        } else if ("click" in step) {
-          await driver.click(pickSelector(step["click"]));
-          emit({ type: "submitted" });
-        } else {
-          // The last kind: a sign-in step is a fill, a click or a waitFor (recipe schema, built-in flows); anything else fails the step.
-          const w = step["waitFor"] as Condition & { timeoutSeconds?: number };
-          const cond = resolveCondition({ ...(w.url !== undefined ? { url: w.url } : {}), ...(w.visible ? { visible: w.visible } : {}), ...(w.hidden ? { hidden: w.hidden } : {}), ...(w.text !== undefined ? { text: w.text } : {}) }, {});
-          await driver.waitFor(cond, (w.timeoutSeconds ?? step["timeoutSeconds"] ?? STEP_TIMEOUT_S) * 1000, signal);
-        }
+        // Capped: a step that hangs ends as this step's failure, long before the run's overall time limit.
+        await capStep(runStep(step), stepLimitMs(step));
       } catch (err) {
         if (err instanceof LoginError) throw err;
         if (err instanceof WaitAbortedError) return fail("abort", "Cancelled.");
