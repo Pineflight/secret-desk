@@ -143,6 +143,15 @@ describe("RunStatus", () => {
     expect(screen.getByText(/GitHub fragt, ob secret-desk/)).toBeInTheDocument();
   });
 
+  it("tells an Apple run to tap Allow on the iPhone while it waits for the provider, and not for other providers", () => {
+    const hint = "Tippe auf deinem iPhone auf „Erlauben“ und gib dann den sechsstelligen Code hier ein.";
+    const { unmount } = renderApp(run(status({ phase: "confirm", providerId: "apple-push-key" })));
+    expect(screen.getByText(hint)).toBeInTheDocument();
+    unmount();
+    renderApp(run(status({ phase: "confirm", providerId: "github-token" })));
+    expect(screen.queryByText(hint)).toBeNull();
+  });
+
   it("shows the access question only when a handler is given", async () => {
     const onAccess = vi.fn();
     const ask = { type: "access" as const, stage: "choose" as const, methods: ["mobile" as const], attempt: 1, maxAttempts: 3 };

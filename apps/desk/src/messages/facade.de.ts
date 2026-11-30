@@ -60,6 +60,7 @@ export default {
   "facade.done.username": "E-Mail eingetragen",
   "facade.done.password": "Passwort eingetragen",
   "facade.done.confirm": "Anbieter hat die Anmeldung geprüft",
+  "facade.confirmHint": "Tippe auf deinem iPhone auf „Erlauben“ und gib dann den sechsstelligen Code hier ein.",
   "facade.done.code": "Einmalcode eingetragen",
   "facade.done.approval": "Bestätigung erhalten",
   "facade.done.signed-in": "Angemeldet",

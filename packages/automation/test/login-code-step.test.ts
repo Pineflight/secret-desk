@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { FakeDriver, LoginError, signIn, type LoginEvent, type Recipe } from "../src/index.js";
 import { sampleRecipe } from "./helpers.js";
 
@@ -117,6 +117,25 @@ describe("sign-in after the password: checking, prompts, code fields", () => {
     expect(events.map((e) => e.type).at(-1)).toBe("signed-in");
   });
 
+  it("signs in without a code when the page navigates to the signed-in shell later (a trusted browser)", async () => {
+    const events: LoginEvent[] = [];
+    const driver = new FakeDriver({
+      pollMs: 2,
+      visible: [inFrame(IDMSA, EMAIL_SEL)],
+      on: (e, d) => {
+        if (e.action === "goto") d.url = e.key;
+        if (e.action === "press" && e.key === "Enter" && d.filled.has(inFrame(IDMSA, EMAIL_SEL))) d.visible.add(inFrame(IDMSA, PASSWORD_SEL));
+        if (e.action === "press" && e.key === "Enter" && d.filled.has(inFrame(IDMSA, PASSWORD_SEL))) setTimeout(() => (d.url = APP), 30);
+      },
+    });
+    const requestCode = vi.fn(async () => CODE);
+    const r = await signIn(recipeWith(form()), creds(), driver, { onEvent: (e) => events.push(e), requestCode }, fast);
+    expect(r.url).toBe("https://example.test/app/home");
+    expect(requestCode).not.toHaveBeenCalled();
+    expect(events.map((e) => e.type)).toContain("checking");
+    expect(events.map((e) => e.type).at(-1)).toBe("signed-in");
+  });
+
   it("clicks a 'continue with password' page once, then finds the code", async () => {
     const driver = pageAfterPassword({ codeFrame: IDMSA, prompt: { visible: `button "Continue with Password" in frame ${IDMSA}` } });
     const recipe = recipeWith(form({ prompts: [{ detect: { visible: { frame: IDMSA, role: "button", name: PROMPT, first: true } }, click: { frame: IDMSA, role: "button", name: PROMPT, first: true } }] }));
@@ -167,8 +186,10 @@ describe("stalled sign-in after the password", () => {
       url: "https://example.test/login",
       visible: [inFrame(IDMSA, EMAIL_SEL)],
       title: "Sign in - Apple",
-      headings: ["Sign in with your Apple Account"],
-      frameHeadings: { [IDMSA]: ["Enter your password"] },
+      frames: [
+        { url: "example.test/login", headings: ["Sign in with your Apple Account"], buttons: [], inputs: [] },
+        { url: "idmsa.apple.com/signin", headings: ["Enter your password"], buttons: ["Continue"], inputs: ["input type=password #password_text_field"] },
+      ],
       on: (e, d) => {
         if (e.action === "goto") d.url = e.key;
         if (e.action === "press" && e.key === "Enter" && d.filled.has(inFrame(IDMSA, EMAIL_SEL))) d.visible.add(inFrame(IDMSA, PASSWORD_SEL));
@@ -181,17 +202,31 @@ describe("stalled sign-in after the password", () => {
     const driver = stuckPage();
     const e = await failure(signIn(recipeWith(form({ mfa: undefined })), creds(), driver, {}, { ...fast, resultMs: 30 }));
     expect(e.kind).toBe("step");
-    expect(e.message).toContain('the title "Sign in - Apple"');
-    expect(e.message).toContain('"Sign in with your Apple Account", "Enter your password"');
+    expect(e.message).toContain('The page shows the title "Sign in - Apple".');
+    expect(e.message).toContain('Frame 1 (example.test/login): headings "Sign in with your Apple Account"; buttons none; inputs none.');
+    expect(e.message).toContain('Frame 2 (idmsa.apple.com/signin): headings "Enter your password"; buttons "Continue"; inputs "input type=password #password_text_field".');
     expect(e.messageEn).toBe(e.message);
     expect(e.message).not.toContain(TYPED_PW);
     expect(e.message).not.toContain(EMAIL);
   });
 
-  it("says 'none' when the page shows no headings", async () => {
-    const driver = stuckPage({ headings: [], frameHeadings: {} });
+  it("says 'none' for a frame without headings, buttons or inputs, and caps the frames shown", async () => {
+    const frames = Array.from({ length: 8 }, (_, i) => ({ url: `example.test/f${i}`, headings: [], buttons: [], inputs: [] }));
+    const driver = stuckPage({ frames });
     const e = await failure(signIn(recipeWith(form({ mfa: undefined })), creds(), driver, {}, { ...fast, resultMs: 30 }));
-    expect(e.message).toContain("the headings: none.");
+    expect(e.message).toContain("Frame 1 (example.test/f0): headings none; buttons none; inputs none.");
+    expect(e.message).toContain("Frame 6 (example.test/f5)");
+    expect(e.message).not.toContain("Frame 7");
+  });
+
+  it("shows only the first headings and buttons of a frame, and shortens long texts", async () => {
+    const many = Array.from({ length: 9 }, (_, i) => `Heading ${i}`);
+    const long = "x".repeat(200);
+    const driver = stuckPage({ frames: [{ url: "example.test/long", headings: [long, ...many], buttons: many, inputs: [] }] });
+    const e = await failure(signIn(recipeWith(form({ mfa: undefined })), creds(), driver, {}, { ...fast, resultMs: 30 }));
+    expect(e.message).toContain(`headings "${"x".repeat(80)}", "Heading 0", "Heading 1", "Heading 2", "Heading 3", "Heading 4"; buttons`);
+    expect(e.message).not.toContain("Heading 6");
+    expect(e.message).not.toContain("x".repeat(81));
   });
 
   it("gives the message without the page description when the driver cannot describe the page", async () => {
@@ -199,7 +234,7 @@ describe("stalled sign-in after the password", () => {
     (driver as { describePage?: unknown }).describePage = undefined;
     const e = await failure(signIn(recipeWith(form({ mfa: undefined })), creds(), driver, {}, { ...fast, resultMs: 30 }));
     expect(e.kind).toBe("step");
-    expect(e.message).toBe("After the password, the provider neither signed in nor asked for a code within 0 s.");
+    expect(e.messageEn).toBe("After the password, the provider neither signed in nor asked for a code within 0 s. The page could not be described.");
   });
 
   it("gives the message without the page description when describing the page fails", async () => {
@@ -208,7 +243,15 @@ describe("stalled sign-in after the password", () => {
       throw new Error("no page");
     };
     const e = await failure(signIn(recipeWith(form({ mfa: undefined })), creds(), driver, {}, { ...fast, resultMs: 30 }));
-    expect(e.message).not.toContain("The page shows");
+    expect(e.message).toContain("The page could not be described.");
+  });
+
+  it("waits the recipe's resultSeconds after the password before it fails", async () => {
+    const started = Date.now();
+    const driver = stuckPage();
+    const e = await failure(signIn(recipeWith(form({ mfa: undefined, resultSeconds: 1 })), creds(), driver, {}, fast));
+    expect(e.message).toContain("within 1 s.");
+    expect(Date.now() - started).toBeGreaterThanOrEqual(900);
   });
 
   it("does not stall while the provider asks for an approval on the device", async () => {

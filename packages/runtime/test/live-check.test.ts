@@ -173,7 +173,7 @@ describe("live check: recipes", () => {
     const { rt, log, world } = await setup({ recipes: ["needs-param"] });
     const report = await runLiveCheck(rt, { trigger: "manual", log });
     expect(report.recipes[0]).toMatchObject({ id: "needs-param", result: "skipped" });
-    expect(report.recipes[0]!.detail).toMatch(/account/);
+    expect(report.recipes[0]!.detail).toBe("Skipped: no inventory entry of this provider carries the parameter(s) account. Nothing failed.");
     expect(world.drivers).toHaveLength(0);
     expect(report.ok).toBe(true);
   });

@@ -283,6 +283,11 @@ export const LoginFormSchema = z
      * after a passkey offer. Checked while the sign-in waits; each one is clicked once it is visible (at most five per run).
      */
     prompts: z.array(z.object({ detect: ConditionSchema, click: SelectorSchema }).strict()).max(5).default([]),
+    /**
+     * How long the provider may stay after the password on a page without a result (no signed-in state, no code, no approval)
+     * before the sign-in fails. Default 120 s. A provider that waits for an approval on a device first needs more (up to 10 min).
+     */
+    resultSeconds: z.number().int().min(1).max(600).optional(),
     /** A "trust this browser" prompt that some providers show after the code: clicked when visible, so the next sign-in asks less. */
     trust: SelectorSchema.optional(),
     /** The provider waits for an approval elsewhere (push, e-mail link). The portal says so and waits. */

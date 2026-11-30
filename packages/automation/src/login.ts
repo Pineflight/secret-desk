@@ -1,5 +1,5 @@
 import { redact } from "@secret-desk/core";
-import type { BrowserDriver } from "./driver.js";
+import type { BrowserDriver, PageDescription } from "./driver.js";
 import { IDP_FLOWS, idpHostAllowed, type IdpFlow } from "./idp.js";
 import { RecipeHostError, hostAllowed, resolveRecipe, type Condition, type LoginForm, type LoginMethodId, type Recipe } from "./recipe.js";
 import { resolveCondition } from "./run.js";
@@ -119,8 +119,9 @@ export interface LoginResult {
 const STEP_TIMEOUT_S = 30;
 const RESULT_MS = 120_000;
 /** Longest title or heading shown in a stalled sign-in's message. */
-const SHOWN_TEXT = 120;
-const SHOWN_HEADINGS = 8;
+const SHOWN_TEXT = 80;
+const SHOWN_HEADINGS = 6;
+const SHOWN_FRAMES = 6;
 
 const stripUrl = (url: string): string => {
   try {
@@ -193,20 +194,17 @@ function guard<T>(work: Promise<T>, deadline: number, signal: AbortSignal | unde
   });
 }
 
-/** Every frame selector a recipe's form names (outer frames first as written), for the page description of a stalled sign-in. */
-function framesIn(value: unknown, out: Set<string> = new Set()): string[] {
-  if (Array.isArray(value)) for (const v of value) framesIn(v, out);
-  else if (typeof value === "object" && value !== null) {
-    for (const [k, v] of Object.entries(value)) {
-      if (k === "frame" && typeof v === "string") out.add(v);
-      else framesIn(v, out);
-    }
-  }
-  return [...out];
-}
-
 /** Page text as the message shows it: one line, capped. */
 const shown = (text: string): string => text.replace(/\s+/g, " ").trim().slice(0, SHOWN_TEXT);
+
+/** The list of texts a stalled sign-in's message shows: quoted, capped, "none" when there are none. */
+const shownList = (texts: readonly string[]): string => (texts.length > 0 ? texts.map((t) => `"${shown(t)}"`).join(", ") : "none");
+
+/** The page as a stalled sign-in's message describes it: the title, then each frame (host and path, headings, buttons, inputs). */
+function describeShown(page: PageDescription): string {
+  const frames = page.frames.slice(0, SHOWN_FRAMES).map((f, i) => `Frame ${i + 1} (${shown(f.url)}): headings ${shownList(f.headings.slice(0, SHOWN_HEADINGS))}; buttons ${shownList(f.buttons.slice(0, SHOWN_HEADINGS))}; inputs ${shownList(f.inputs)}.`);
+  return [`The page shows the title "${shown(page.title)}".`, ...frames].join(" ");
+}
 
 /** A step of any sign-in sequence (recipe form, provider-side single-sign-on steps, built-in identity-provider flow). */
 type AnyStep = { fill: Record<string, unknown> & { value: string } } | { click: Record<string, unknown> } | { waitFor: Condition & { timeoutSeconds?: number } } | Record<string, unknown>;
@@ -237,7 +235,8 @@ export async function signIn(recipeIn: Recipe, creds: LoginCredentials, driver: 
   // The driver enforces its own timeouts; this grace makes sure a step that hangs anyway ends as that step's failure, long before
   // the run's overall time limit.
   const stepGraceMs = options.stepGraceMs ?? 5000;
-  const resultMs = options.resultMs ?? RESULT_MS;
+  // A recipe may need longer after the password (an approval on the device first); a test option overrides it.
+  const resultMs = options.resultMs ?? (form.resultSeconds !== undefined ? form.resultSeconds * 1000 : RESULT_MS);
   const { signal } = options;
   // The password counts as typed once its fill ran; the sign-in then waits for the provider (see `checking`).
   let typedPassword = false;
@@ -371,11 +370,8 @@ export async function signIn(recipeIn: Recipe, creds: LoginCredentials, driver: 
   /** The provider stayed on a page without a result for `resultMs`: the message says what the page shows (no input values). */
   async function stalled(): Promise<never> {
     const seconds = Math.round(resultMs / 1000);
-    const page = driver.describePage ? await driver.describePage(framesIn(form)).catch(() => null) : null;
-    const headings = page?.headings.map(shown).filter(Boolean).slice(0, SHOWN_HEADINGS) ?? [];
-    const list = headings.length > 0 ? headings.map((h) => `"${h}"`).join(", ") : "none";
-    const shows = page ? ` The page shows the title "${shown(page.title)}" and the headings: ${list}.` : "";
-    const text = `After the password, the provider neither signed in nor asked for a code within ${seconds} s.${shows}`;
+    const page = driver.describePage ? await driver.describePage().catch(() => null) : null;
+    const text = `After the password, the provider neither signed in nor asked for a code within ${seconds} s. ${page ? describeShown(page) : "The page could not be described."}`;
     return fail("step", text, text);
   }
 

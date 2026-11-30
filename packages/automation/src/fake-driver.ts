@@ -1,4 +1,4 @@
-import type { BrowserDriver, PageDescription, ResolvedCondition } from "./driver.js";
+import type { BrowserDriver, FrameDescription, PageDescription, ResolvedCondition } from "./driver.js";
 import { describeSelector, textPattern, type Selector } from "./selector.js";
 import { pollCondition } from "./wait.js";
 
@@ -17,12 +17,9 @@ export interface FakeDriverOptions {
   /** Attributes of elements for readAttribute, keyed `<describeSelector>@<attribute>`. */
   attributes?: Record<string, string>;
   pageText?: string[];
-  /** Title of the page for describePage. */
+  /** What describePage reports: the title and the frames (the page first). */
   title?: string;
-  /** Visible headings of the page for describePage. */
-  headings?: string[];
-  /** Visible headings per frame selector for describePage. */
-  frameHeadings?: Record<string, string[]>;
+  frames?: FrameDescription[];
   /** Files a click on the element downloads, keyed by `describeSelector`. A missing entry means: the click starts no download. */
   downloads?: Record<string, string>;
   /** Pro Aktion aufgerufen, darf den Zustand aendern oder werfen. */
@@ -38,8 +35,7 @@ export class FakeDriver implements BrowserDriver {
   readonly attributes: Map<string, string>;
   readonly pageText: Set<string>;
   title: string;
-  readonly headings: string[];
-  readonly frameHeadings: Map<string, string[]>;
+  readonly frames: FrameDescription[];
   readonly downloads: Map<string, string>;
   readonly calls: string[] = [];
   readonly filled = new Map<string, string>();
@@ -58,8 +54,7 @@ export class FakeDriver implements BrowserDriver {
     this.attributes = new Map(Object.entries(opts.attributes ?? {}));
     this.pageText = new Set(opts.pageText);
     this.title = opts.title ?? "";
-    this.headings = opts.headings ?? [];
-    this.frameHeadings = new Map(Object.entries(opts.frameHeadings ?? {}));
+    this.frames = opts.frames ?? [];
     this.downloads = new Map(Object.entries(opts.downloads ?? {}));
     this.#on = opts.on;
     this.#pollMs = opts.pollMs ?? 5;
@@ -112,8 +107,8 @@ export class FakeDriver implements BrowserDriver {
     return rx ? [...this.pageText].some((t) => rx.test(t)) : this.pageText.has(text);
   }
 
-  async describePage(frames: readonly string[]): Promise<PageDescription> {
-    return { title: this.title, headings: [...this.headings, ...frames.flatMap((f) => this.frameHeadings.get(f) ?? [])] };
+  async describePage(): Promise<PageDescription> {
+    return { title: this.title, frames: this.frames };
   }
 
   async readText(sel: Selector): Promise<string> {
