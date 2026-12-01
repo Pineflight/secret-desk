@@ -1,5 +1,7 @@
-# STATUS: NOT live-verified. Every selector below is a best guess from the documented layout of the Apple Developer portal
-# (Certificates, Identifiers & Profiles, Keys); the first real run is a supervised trial run (see docs/RECIPES.md).
+# STATUS: partly live-verified. Only the navigation link name used by the login `expect` was checked against the live page on
+# 2026-12-01 (it reads "Certificates, IDs & Profiles" and "Certificates, IDs, & Profiles"; the German UI name is not checked).
+# Everything else is NOT live-verified: every other selector below is a best guess from the documented layout of the Apple
+# Developer portal (Certificates, Identifiers & Profiles, Keys); the first real run is a supervised trial run (see docs/RECIPES.md).
 # Assumed and unchecked: the key list address, the "+" link, the registration form (key name, service checkbox), the
 # Continue and Register buttons, the confirmation page (key id, Download button) and the revoke buttons on the key page.
 # Creates an Apple Push Notifications service (APNs) key and downloads its private key (the .p8 file). Apple hands the file out ONCE: this recipe
@@ -41,11 +43,12 @@ params:
     help: "Inventory id of the entry that receives the team ID (10 characters). Must exist, same stage, with a target. Both Apple Developer key recipes may name the same entry."
 login:
   # Signed in = the developer account area (not the sign-in page, which sits on the Apple ID host or under /login) and its
-  # "Certificates, Identifiers & Profiles" entry in the navigation.
+  # "Certificates, IDs & Profiles" entry in the navigation (the live page also shows "Certificates, IDs, & Profiles"; the older
+  # "Identifiers" wording is kept as an alternative).
   expect:
     all:
       - { url: "^https://developer\\.apple\\.com/account(?!/login)" }
-      - { visible: { role: link, name: '/^(Certificates, Identifiers & Profiles|Zertifikate, Kennungen & Profile)$/i', first: true } }
+      - { visible: { role: link, name: '/^(Certificates,? (Identifiers|IDs),? (&|and) Profiles|Zertifikate,? (Kennungen|IDs),? (&|und) Profile)$/i', first: true } }
   # Guided sign-in: Apple ID, password, then the six-digit code. NOT VERIFIED against the live page (first run is supervised): every
   # selector below is a best guess from the public Apple sign-in layout (the email field, the arrow button, the password field, the
   # code boxes and the "Trust this browser" prompt). Without a verified form the human can still sign in in the browser window.

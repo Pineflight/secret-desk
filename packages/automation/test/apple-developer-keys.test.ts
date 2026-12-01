@@ -196,13 +196,23 @@ describe.each(Object.keys(SERVICES) as Service[])("recipe %s", (id) => {
     const url = new RegExp(all[0]!.url!);
     expect(url.test("https://developer.apple.com/account/resources/authkeys/list")).toBe(true);
     expect(url.test("https://developer.apple.com/account/login")).toBe(false);
-    expect(describeSelector(all[1]!.visible!)).toMatch(/Certificates, Identifiers/);
+    expect(describeSelector(all[1]!.visible!)).toMatch(/Certificates/);
     expect(recipe.allowHosts).toContain("idmsa.apple.com");
     const signedIn = new FakeDriver({ url: "about:blank", visible: [SHELL], pollMs: 2, on: (e, dd) => void (e.action === "goto" && (dd.url = e.key)) });
     expect((await checkSession(recipe, signedIn, { timeoutSeconds: 0.2, pollMs: 2 })).signedIn).toBe(true);
     expect(signedIn.calls).toContain(`goto ${LIST}`);
     const signedOut = new FakeDriver({ url: "about:blank", pollMs: 2, on: (e, dd) => void (e.action === "goto" && (dd.url = "https://developer.apple.com/account/login")) });
     expect((await checkSession(recipe, signedOut, { timeoutSeconds: 0.1, pollMs: 2 })).signedIn).toBe(false);
+  });
+
+  it("counts the navigation link 'Certificates, IDs & Profiles' as signed in, with or without the comma before '&'", async () => {
+    const recipe = await load(id);
+    for (const name of ["Certificates, IDs & Profiles", "Certificates, IDs, & Profiles"]) {
+      const d = new FakeDriver({ url: "about:blank", visible: [`link "${name}"`], pollMs: 2, on: (e, dd) => void (e.action === "goto" && (dd.url = e.key)) });
+      expect((await checkSession(recipe, d, { timeoutSeconds: 0.2, pollMs: 2 })).signedIn).toBe(true);
+    }
+    const keysOnly = new FakeDriver({ url: "about:blank", visible: ['link "Keys"'], pollMs: 2, on: (e, dd) => void (e.action === "goto" && (dd.url = e.key)) });
+    expect((await checkSession(recipe, keysOnly, { timeoutSeconds: 0.1, pollMs: 2 })).signedIn).toBe(false);
   });
 
   it("the provider routes key id and team id to the entries its parameters name", async () => {
