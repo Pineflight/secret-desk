@@ -30,8 +30,8 @@ async function setup(site: { vesselSignedIn: boolean; peechoSignedIn: string[]; 
           if (e.action !== "goto") return;
           const host = new URL(e.key).hostname;
           if (host === "appstoreconnect.apple.com") {
-            if (site.ascSignedIn) d.visible.add('link "Users and Access"');
-            else d.visible.delete('link "Users and Access"');
+            if (site.ascSignedIn) d.visible.add('link "/^(Integrations|Integrationen)$/i"');
+            else d.visible.delete('link "/^(Integrations|Integrationen)$/i"');
             d.url = site.ascSignedIn ? e.key : "https://appstoreconnect.apple.com/login";
             return;
           }
