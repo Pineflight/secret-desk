@@ -23,6 +23,18 @@ describe("AgentTokenStore.create", () => {
     expect((await stat(s.file)).mode & 0o777).toBe(0o600);
   });
 
+  it("keeps the token folders to the owner (mode 700) and reserves the name of the legacy token", async () => {
+    const { dir, store: s } = await store();
+    const created = await s.create({ name: "mode-check", tools: ["start_run"], stages: ["dev"] });
+    expect((await stat(join(dir, "agent-tokens"))).mode & 0o777).toBe(0o700);
+    expect((await stat(created.file)).mode & 0o777).toBe(0o600);
+    await expect(s.create({ name: "legacy", tools: ["start_run"], stages: ["dev"] })).rejects.toThrow(/legacy/);
+    // A new store folder is created closed, too.
+    const fresh = new AgentTokenStore(join(dir, "fresh", "inner"));
+    await fresh.create({ name: "n", tools: ["*"], stages: ["*"] });
+    expect((await stat(join(dir, "fresh", "inner"))).mode & 0o777).toBe(0o700);
+  });
+
   it("keeps only a hash and metadata in agent-tokens.json", async () => {
     const { store: s } = await store();
     await s.create({ name: "ci", tools: ["start_run", "desk_start_run"], stages: ["dev", "dev"], expires: "2032-01-01T00:00:00Z" });

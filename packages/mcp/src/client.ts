@@ -12,6 +12,8 @@ export interface DeskClientOptions {
   agentName?: string;
   /** Session id sent as x-agent-session (default: SECRET_DESK_AGENT_SESSION, else a random id per process). */
   agentSession?: string;
+  /** Allow a plain http:// URL that is not this machine (default: SECRET_DESK_ALLOW_INSECURE_HTTP=1). The token then crosses the network in clear text. */
+  allowInsecureHttp?: boolean;
 }
 
 /** Per-call context for the audit trail: item key (header x-item-key) and a short reason (header x-agent-reason). */
@@ -31,6 +33,23 @@ export class DeskApiError extends Error {
 }
 
 const PROCESS_SESSION = randomUUID();
+
+const LOOPBACK_HOSTNAME = /^(127(\.\d{1,3}){3}|localhost|\[::1\])$/i;
+
+/**
+ * A plain http:// URL to another machine would send the bearer token in clear text: refused unless the owner allows it
+ * (SECRET_DESK_ALLOW_INSECURE_HTTP=1, for a portal in a trusted network). https:// and loopback are always fine.
+ */
+export function insecureUrlProblem(baseUrl: string, allow: boolean): string | null {
+  let url: URL;
+  try {
+    url = new URL(baseUrl);
+  } catch {
+    return `SECRET_DESK_URL is not a valid URL: ${baseUrl}`;
+  }
+  if (allow || url.protocol !== "http:" || LOOPBACK_HOSTNAME.test(url.hostname)) return null;
+  return `Refusing to send the agent token over plain http to ${url.host}. Use https://, or set SECRET_DESK_ALLOW_INSECURE_HTTP=1 if the portal is in a trusted network and you accept that the token travels in clear text.`;
+}
 
 /** Header values stay printable ASCII without control characters and short. */
 export function headerSafe(value: string, max: number): string {
@@ -86,6 +105,7 @@ export class DeskClient {
   readonly #fetch: typeof fetch;
   readonly #agentName: string;
   readonly #agentSession: string;
+  readonly #allowInsecureHttp: boolean;
 
   constructor(options: DeskClientOptions = {}) {
     this.#base = (options.baseUrl ?? (process.env.SECRET_DESK_URL?.trim() || "http://127.0.0.1:4747")).replace(/\/$/, "");
@@ -93,9 +113,12 @@ export class DeskClient {
     this.#fetch = options.fetch ?? fetch;
     this.#agentName = headerSafe(options.agentName ?? process.env.SECRET_DESK_AGENT_NAME ?? "", 64) || "claude";
     this.#agentSession = headerSafe(options.agentSession ?? process.env.SECRET_DESK_AGENT_SESSION ?? "", 64) || PROCESS_SESSION;
+    this.#allowInsecureHttp = options.allowInsecureHttp ?? process.env.SECRET_DESK_ALLOW_INSECURE_HTTP === "1";
   }
 
   async request<T>(method: string, path: string, body?: unknown, meta: RequestMeta = {}): Promise<T> {
+    const insecure = insecureUrlProblem(this.#base, this.#allowInsecureHttp);
+    if (insecure) throw new DeskApiError(0, insecure);
     const token = this.#token ?? (await resolveAgentToken());
     const headers: Record<string, string> = {
       Authorization: `Bearer ${token}`,

@@ -78,7 +78,7 @@ const CASES: [string, Record<string, unknown>, Call][] = [
   ["desk_renew", { secretId: "web-key", reason: "r" }, ["POST", "/secrets/web-key/renew", { reason: "r" }]],
   ["desk_revoke", { secretId: "web-key", reviewId: "r1" }, ["POST", "/secrets/web-key/revoke", { reviewId: "r1" }]],
   ["desk_sync_to_github", { repo: "web", keys: ["A"], dryRun: false }, ["POST", "/sync", { dryRun: false, repo: "web", keys: ["A"] }]],
-  ["desk_team_pull", { resolution: "keep-local" }, ["POST", "/team/pull", { resolution: "keep-local" }]],
+  ["desk_team_pull", { resolution: "merge" }, ["POST", "/team/pull", { resolution: "merge" }]],
   ["desk_team_push", {}, ["POST", "/team/push", {}]],
   ["desk_get_evidence", { secretId: "web-key", reportId: "rep 1" }, ["GET", "/evidence/web-key/rep%201", undefined]],
 ];

@@ -524,7 +524,7 @@ All answers are metadata only. A mutating call may answer `202 pending-approval`
 | `POST secrets/:id/revoke` | `{ reviewId }` | Revokes the old value; approval in every stage |
 | `POST variables/:id/apply` | `{ reason? }` | Answers per policy (unchanged route) |
 | `POST sync` | `{ dryRun?, repo?, keys? }` | Plan lines, or the outcome per target |
-| `POST team/pull` | `{ resolution?: "merge" \| "keep-local" }` | Team file merge |
+| `POST team/pull` | `{ resolution?: "merge" }` | Team file merge |
 | `POST team/push` | none | Writes the team file |
 | `GET evidence/:secretId/:reportId` | | One review report |
 

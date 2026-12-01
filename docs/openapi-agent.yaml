@@ -226,7 +226,7 @@ paths:
     post:
       tags: [Issuance]
       summary: Ask for a new value at the provider
-      description: Never writes to GitHub. In a direct stage the value is created and verified and waits for a human to confirm; otherwise an approval is created.
+      description: Same operation as POST /runs (tool start_run). Never writes to GitHub. In a direct stage the value is created and verified and waits for a human to confirm (a browser recipe runs in the background); otherwise a pending approval is made that needs the one-time code (202).
       operationId: requestRenewal
       requestBody:
         required: true
@@ -768,7 +768,7 @@ paths:
       requestBody:
         content:
           application/json:
-            schema: { type: object, properties: { resolution: { type: string, enum: [merge, keep-local] } } }
+            schema: { type: object, properties: { resolution: { type: string, enum: [merge] } } }
       responses:
         "200": { description: Result, content: { application/json: { schema: { $ref: "#/components/schemas/ActionResult" } } } }
         "202": { description: A user approval is needed first, content: { application/json: { schema: { $ref: "#/components/schemas/PendingApproval" } } } }

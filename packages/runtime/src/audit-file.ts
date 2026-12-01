@@ -16,7 +16,7 @@ export class FileAuditSink implements AuditSink {
 
   async append(entry: AuditEntry): Promise<void> {
     if (!this.#ready) {
-      await mkdir(dirname(this.path), { recursive: true });
+      await mkdir(dirname(this.path), { recursive: true, mode: 0o700 });
       this.#ready = true;
     }
     await appendFile(this.path, `${JSON.stringify(entry)}\n`, { mode: 0o600 });

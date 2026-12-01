@@ -26,13 +26,24 @@ export interface AgentTokenScope {
   stages: readonly string[];
 }
 
-/** The scope of the legacy single agent token: every tool, every stage (the policy still applies). */
-export const FULL_AGENT_SCOPE: AgentTokenScope = Object.freeze({ name: "legacy", tools: Object.freeze(["*"]), stages: Object.freeze(["*"]) });
+/** The name of the scope of the legacy single token (no scoped token may use it). */
+export const LEGACY_TOKEN_NAME = "legacy";
 
-/** Tools that only read: allowed in every stage. `execute_approval` is among them: the approval it names carries the real check. */
-export const READ_TOOLS = ["plan_run", "run_status", "get_evidence", "list_approvals", "execute_approval", "agent_policy", "audit_log"] as const;
+/** The scope of the legacy single agent token: every tool, every stage (the policy still applies). */
+export const FULL_AGENT_SCOPE: AgentTokenScope = Object.freeze({ name: LEGACY_TOKEN_NAME, tools: Object.freeze(["*"]), stages: Object.freeze(["*"]) });
+
+/**
+ * Tools that only read: allowed in every stage. `execute_approval` is among them: the approval it names carries the real check.
+ * `read_inventory` covers the inventory reads (lists, entries, plans). `audit_all` widens `audit_log` from the caller's own entries to all
+ * of them and counts only when a token lists it by name (`*` does not).
+ */
+export const READ_TOOLS = ["plan_run", "run_status", "get_evidence", "list_approvals", "execute_approval", "agent_policy", "audit_log", "audit_all", "read_inventory"] as const;
 /** Tools that change something: direct in a direct stage, otherwise they need a user approval. */
-export const MUTATING_TOOLS = ["start_run", "renew", "cancel_run", "confirm_review", "reject_review", "write_targets", "apply_variable", "sync_to_github", "team_pull", "team_push", "revoke"] as const;
+export const MUTATING_TOOLS = [
+  "start_run", "renew", "cancel_run", "confirm_review", "reject_review", "write_targets", "apply_variable", "sync_to_github", "team_pull", "team_push", "revoke",
+  // The agent routes that predate v2 (add and change entries, export): each one is a tool of its own, so a token can list it and the policy applies.
+  "add_secret", "update_secret", "add_provider", "add_env_template", "add_env_entry", "add_variable", "update_variable", "export_env",
+] as const;
 /** Actions that need an approval in every stage, also in a direct one. */
 export const DESTRUCTIVE_TOOLS = ["revoke", "delete"] as const;
 /** Actions no agent token can grant: they stay with a human. */
@@ -65,6 +76,9 @@ export const agentIdentityOf = (actor: Pick<Actor, "name" | "session" | "itemKey
   ...(actor.itemKey ? { itemKey: actor.itemKey } : {}),
   ...(actor.tokenScope ? { token: actor.tokenScope.name } : {}),
 });
+
+/** Whether a scope is the one of the legacy single token: it names no agent, so it cannot prove which agent a caller is. */
+export const isLegacyScope = (scope: Pick<AgentTokenScope, "name"> | undefined): boolean => scope?.name === LEGACY_TOKEN_NAME;
 
 /** Whether two identities are the same agent: name, session and token all equal (an absent session or token equals an absent one). */
 export const sameAgent = (a: AgentIdentity, b: AgentIdentity): boolean => a.name === b.name && a.session === b.session && a.token === b.token;

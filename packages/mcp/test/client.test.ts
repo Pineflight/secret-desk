@@ -46,16 +46,16 @@ describe("DeskApiError", () => {
 describe("DeskClient.request", () => {
   it("sends a bearer token, a JSON body and returns parsed JSON; trailing slash of the base is dropped", async () => {
     const fetchFn = vi.fn(async () => reply(200, '{"ok":true}', { "content-type": "application/json" }));
-    const client = new DeskClient({ baseUrl: "http://portal.test/", token: TOKEN, fetch: fetchFn as unknown as typeof fetch });
+    const client = new DeskClient({ baseUrl: "https://portal.test/", token: TOKEN, fetch: fetchFn as unknown as typeof fetch });
     expect(await client.request("POST", "/x", { a: 1 })).toEqual({ ok: true });
     const [url, init] = fetchFn.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toBe("http://portal.test/api/agent/x");
+    expect(url).toBe("https://portal.test/api/agent/x");
     expect(init).toMatchObject({ method: "POST", body: '{"a":1}', headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json", "x-secret-desk-lang": "en" } });
   });
 
   it("omits body and content type for requests without body", async () => {
     const fetchFn = vi.fn(async () => reply(200, '{"ok":true}', { "content-type": "application/json" }));
-    const client = new DeskClient({ baseUrl: "http://portal.test", token: TOKEN, fetch: fetchFn as unknown as typeof fetch });
+    const client = new DeskClient({ baseUrl: "https://portal.test", token: TOKEN, fetch: fetchFn as unknown as typeof fetch });
     await client.request("GET", "/y");
     const init = (fetchFn.mock.calls[0] as unknown as [string, RequestInit])[1];
     expect(init.headers).toMatchObject({ Authorization: `Bearer ${TOKEN}` });
@@ -66,7 +66,7 @@ describe("DeskClient.request", () => {
   it("returns plain text for non-JSON responses and null for empty ones", async () => {
     const responses = [reply(200, "name: x\n", { "content-type": "text/yaml" }), reply(200, "", {}), reply(200, "raw", {})];
     const fetchFn = vi.fn(async () => responses.shift()!);
-    const client = new DeskClient({ baseUrl: "http://portal.test", token: TOKEN, fetch: fetchFn as unknown as typeof fetch });
+    const client = new DeskClient({ baseUrl: "https://portal.test", token: TOKEN, fetch: fetchFn as unknown as typeof fetch });
     expect(await client.request("GET", "/yaml")).toBe("name: x\n");
     expect(await client.request("GET", "/empty")).toBeNull();
     expect(await client.request("GET", "/no-type")).toBe("raw");
@@ -74,14 +74,14 @@ describe("DeskClient.request", () => {
 
   it("maps an error body with an error field to DeskApiError", async () => {
     const fetchFn = vi.fn(async () => reply(403, '{"error":"policy denies this"}'));
-    const client = new DeskClient({ baseUrl: "http://portal.test", token: TOKEN, fetch: fetchFn as unknown as typeof fetch });
+    const client = new DeskClient({ baseUrl: "https://portal.test", token: TOKEN, fetch: fetchFn as unknown as typeof fetch });
     await expect(client.request("GET", "/z")).rejects.toMatchObject({ status: 403, message: expect.stringContaining("policy denies this") });
   });
 
   it("falls back to the status text when the error body has no error field or is not JSON", async () => {
     const responses = [reply(500, "{}", {}, "Server Broke"), reply(502, "<html>", {}, "Bad Gateway")];
     const fetchFn = vi.fn(async () => responses.shift()!);
-    const client = new DeskClient({ baseUrl: "http://portal.test", token: TOKEN, fetch: fetchFn as unknown as typeof fetch });
+    const client = new DeskClient({ baseUrl: "https://portal.test", token: TOKEN, fetch: fetchFn as unknown as typeof fetch });
     await expect(client.request("GET", "/a")).rejects.toMatchObject({ status: 500, message: "Server Broke" });
     await expect(client.request("GET", "/b")).rejects.toMatchObject({ status: 502, message: "Bad Gateway" });
   });
@@ -90,17 +90,17 @@ describe("DeskClient.request", () => {
     const fetchFn = vi.fn(async () => {
       throw new TypeError("fetch failed");
     });
-    const client = new DeskClient({ baseUrl: "http://portal.test", token: TOKEN, fetch: fetchFn as unknown as typeof fetch });
-    await expect(client.request("GET", "/a")).rejects.toMatchObject({ status: 0, message: expect.stringContaining("http://portal.test") });
+    const client = new DeskClient({ baseUrl: "https://portal.test", token: TOKEN, fetch: fetchFn as unknown as typeof fetch });
+    await expect(client.request("GET", "/a")).rejects.toMatchObject({ status: 0, message: expect.stringContaining("https://portal.test") });
   });
 
   it("resolves the token lazily and the base URL from SECRET_DESK_URL when not given", async () => {
-    vi.stubEnv("SECRET_DESK_URL", "http://env-portal.test/");
+    vi.stubEnv("SECRET_DESK_URL", "https://env-portal.test/");
     vi.stubEnv("SECRET_DESK_AGENT_TOKEN", TOKEN);
     const fetchFn = vi.fn(async () => reply(200, "{}", { "content-type": "application/json" }));
     await new DeskClient({ fetch: fetchFn as unknown as typeof fetch }).request("GET", "/q");
     const [url, init] = fetchFn.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toBe("http://env-portal.test/api/agent/q");
+    expect(url).toBe("https://env-portal.test/api/agent/q");
     expect((init.headers as Record<string, string>).Authorization).toBe(`Bearer ${TOKEN}`);
   });
 

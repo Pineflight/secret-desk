@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { AgentFixture } from "./helpers/agent-fixture.js";
 import { LEGACY_TOKEN, agentFixture } from "./helpers/agent-fixture.js";
+import { agentLegacyRoutes, agentRuleAudit, route } from "../src/server/router.js";
 import { allowedHosts, extraHostsFromEnv } from "../src/server/security.js";
 
 // Agent actions v2 (SD-129), HTTP level: every route of the agent table, the token scope, the kill switch and the approval flow.
@@ -34,7 +35,7 @@ describe("agent authentication", () => {
     const f = await agentFixture();
     const r = await f.as("GET", "policy");
     expect(r.status).toBe(200);
-    expect(r.body).toMatchObject({ enabled: true, token: { name: "legacy", tools: ["*"], stages: ["*"] } });
+    expect(r.body).toMatchObject({ enabled: true, tokenScope: { name: "legacy", tools: ["*"], stages: ["*"] } });
     await f.as("POST", "runs", { secretId: "dev-hex" });
     expect(f.audit.entries[0]).toMatchObject({ tool: "start_run", agentName: "claude", session: "s1", itemKey: "SD-129" });
   });
@@ -51,7 +52,7 @@ describe("agent authentication", () => {
     const f = await agentFixture();
     const token = await f.scoped("ci-bot", ["plan_run", "agent_policy"], ["dev"]);
     const r = await f.as("GET", "policy", undefined, { token });
-    expect(r.body.token).toEqual({ name: "ci-bot", tools: ["plan_run", "agent_policy"], stages: ["dev"] });
+    expect(r.body.tokenScope).toEqual({ name: "ci-bot", tools: ["plan_run", "agent_policy"], stages: ["dev"] });
     expect((await f.as("GET", "policy")).status).toBe(200);
   });
 
@@ -184,10 +185,14 @@ describe("read routes", () => {
     const f = await agentFixture();
     await f.as("POST", "runs", { secretId: "dev-hex" }, { headers: { "x-item-key": "SD-1" } });
     await f.as("POST", "runs", { secretId: "dev-hex" }, { headers: { "x-item-key": "SD-2", "x-agent-name": "codex" } });
-    expect((await f.as("GET", "audit")).body).toHaveLength(2);
-    expect((await f.as("GET", "audit?item=SD-1")).body.map((e: { itemKey: string }) => e.itemKey)).toEqual(["SD-1"]);
-    expect((await f.as("GET", "audit?agent=codex")).body.map((e: { agentName: string }) => e.agentName)).toEqual(["codex"]);
-    expect((await f.as("GET", "audit?limit=1")).body).toHaveLength(1);
+    // The legacy token reads the entries of its own agent name; a token that lists audit_all reads every agent's.
+    expect((await f.as("GET", "audit")).body).toHaveLength(1);
+    const auditor = await f.scoped("auditor", ["audit_log", "audit_all"], ["*"]);
+    const all = (path: string) => f.as("GET", path, undefined, { token: auditor });
+    expect((await all("audit")).body).toHaveLength(2);
+    expect((await all("audit?item=SD-1")).body.map((e: { itemKey: string }) => e.itemKey)).toEqual(["SD-1"]);
+    expect((await all("audit?agent=codex")).body.map((e: { agentName: string }) => e.agentName)).toEqual(["codex"]);
+    expect((await all("audit?limit=1")).body).toHaveLength(1);
     expect(await f.as("GET", "audit?limit=abc")).toMatchObject({ status: 400, body: { error: "Feld ungueltig: limit" } });
     expect(await f.as("GET", "audit?x=1")).toMatchObject({ status: 400, body: { error: "Feld nicht erlaubt: x" } });
   });
@@ -412,8 +417,11 @@ describe("the one-time code stays with the human", () => {
 
   it("a response of reveal-code is not cached and refuses an approval without a code", async () => {
     const f = await agentFixture({ policy: "  agents:\n    liveApproval: portal\n" });
-    const p = await pendingProdRun(f);
-    expect((await f.ui("POST", `approvals/${p.approvalId}/reveal-code`, {})).status).toBe(403);
+    // The legacy token only ever gets the code mode, so a portal-mode approval is made with a scoped token.
+    const scopedToken = await f.scoped("portal-bot", ["*"], ["*"]);
+    const asked = await f.as("POST", "runs", { secretId: "prod-hex" }, { token: scopedToken });
+    expect(asked.body.approvalMode).toBe("portal");
+    expect((await f.ui("POST", `approvals/${asked.body.approvalId}/reveal-code`, {})).status).toBe(403);
     const f2 = await agentFixture({ policy: POLICY_CODE });
     const p2 = await pendingProdRun(f2);
     const { uiRequest } = await import("./helpers/router-fixture.js");
@@ -449,5 +457,122 @@ describe("the one-time code stays with the human", () => {
     }
     // The audit log never holds the code either.
     expect(JSON.stringify(f.audit.entries)).not.toContain(code);
+  });
+});
+
+// SD-129 security review (H1): every route an agent can reach goes through its tool, the token scope and the audit log.
+describe("the shared routes are tools too", () => {
+  const SECRET = { id: "new-secret", name: "NEW_SECRET", stage: "dev", service: "x", provider: "random-hex", expiry: "none", places: [{ repo: "acme-app", scope: "repository" }] };
+  const VARIABLE = { id: "new-var", name: "NEW_VAR", stage: "dev", value: "http://x.example", places: [{ repo: "acme-app", scope: "repository" }] };
+  const WRITES: [string, string, unknown][] = [
+    ["POST", "secrets", SECRET],
+    ["PATCH", "secrets/dev-hex", { title: "t" }],
+    ["POST", "variables", VARIABLE],
+    ["PATCH", "variables/v-dev", { description: "d" }],
+    ["POST", "providers", { id: "p1", label: "P", url: "https://example.com", steps: ["a"] }],
+    ["POST", "env-templates", { id: "t1", repo: "acme-app", stage: "dev", file: ".env", entries: [] }],
+    ["POST", "env-templates/t1/entries", { key: "A", from: { type: "default", value: "x" } }],
+    ["POST", "env-export", { repo: "acme-app", stage: "dev" }],
+    ["POST", "env/export", { repo: "acme-app", stage: "dev" }],
+    ["POST", "renewal-requests", { secretId: "dev-hex" }],
+  ];
+
+  it("a token scoped to plan_run cannot call any write route or read the inventory; each refusal is audited", async () => {
+    const f = await agentFixture();
+    const token = await f.scoped("planner", ["plan_run"], ["*"]);
+    for (const [method, path, body] of WRITES) {
+      const r = await f.as(method, path, body, { token });
+      expect(r.status, `${method} ${path}`).toBe(403);
+    }
+    expect((await f.as("GET", "secrets", undefined, { token })).status).toBe(403);
+    expect((await f.as("GET", "overview", undefined, { token })).status).toBe(403);
+    expect((await route(f.agent("GET", "team-export", undefined, { token }), f.deps)).status).toBe(403);
+    expect(f.audit.entries.filter((e) => e.outcome === "denied").length).toBe(WRITES.length + 3);
+    expect(f.audit.entries.filter((e) => e.outcome === "ok")).toEqual([]);
+    expect(f.rt.inventory.getSecret("new-secret")).toBeUndefined();
+    expect(f.rt.inventory.getVariable("new-var")).toBeUndefined();
+  });
+
+  it("a token with the named tools may use them: reads are not logged, changes are, and the stage must be in the scope", async () => {
+    const f = await agentFixture();
+    const token = await f.scoped("editor", ["read_inventory", "add_secret"], ["dev"]);
+    expect((await f.as("GET", "secrets", undefined, { token })).status).toBe(200);
+    expect((await route(f.agent("GET", "team-export", undefined, { token }), f.deps)).status).toBe(200);
+    expect((await f.as("POST", "secrets", SECRET, { token })).status).toBe(200);
+    expect(f.audit.entries.map((e) => [e.tool, e.outcome, e.stage, e.token])).toEqual([["add_secret", "ok", "dev", "editor"]]);
+    // The stage in the body is outside the scope of the token.
+    const staging = await f.as("POST", "secrets", { ...SECRET, id: "other", name: "OTHER", stage: "staging" }, { token });
+    expect(staging.status).toBe(403);
+    expect(f.rt.inventory.getSecret("other")).toBeUndefined();
+    // Another tool of the same family is not in the scope.
+    expect((await f.as("PATCH", "secrets/dev-hex", { title: "t" }, { token })).status).toBe(403);
+  });
+
+  it("a renewal request is a run: in a live stage it waits for the one-time code, and the portal click alone starts nothing", async () => {
+    const f = await agentFixture({ policy: POLICY_CODE });
+    const r = await f.as("POST", "renewal-requests", { secretId: "prod-hex", reason: "rotation" });
+    expect(r.status).toBe(202);
+    expect(r.body).toMatchObject({ status: "pending-approval", approvalMode: "code", stage: "production" });
+    expect(f.rt.approvals.get(r.body.approvalId)).toMatchObject({ approvalMode: "code", tool: "start_run" });
+    expect((await f.as("POST", `approvals/${r.body.approvalId}/execute`, {})).status).toBe(403);
+    expect(f.rt.issuances.list()).toHaveLength(0);
+    // dryRun is the plan and changes nothing.
+    expect((await f.as("POST", "renewal-requests", { secretId: "prod-hex", dryRun: true })).body).toMatchObject({ status: "dry-run" });
+    expect((await f.as("POST", "renewal-requests", { secretId: "prod-hex", dryRun: "yes" })).status).toBe(400);
+  });
+
+  it("a scope without start_run also stops the renewal request; the legacy approval path is not reachable", async () => {
+    const f = await agentFixture();
+    const token = await f.scoped("planner", ["plan_run", "read_inventory"], ["*"]);
+    expect((await f.as("POST", "renewal-requests", { secretId: "prod-hex" }, { token })).status).toBe(403);
+    expect(f.rt.approvals.list()).toEqual([]);
+  });
+
+  it("every route of the shared tables has an agent rule and every rule names a route; the rest is 404", async () => {
+    expect(agentRuleAudit()).toEqual({ unruled: [], unusedRules: [] });
+    const f = await agentFixture();
+    expect((await f.as("POST", "approvals/x/approve")).status).toBe(404);
+    expect((await f.as("GET", "automation")).status).toBe(404);
+  });
+
+  it("the stage of a route is read from the entry or template it names; a name that does not exist leaves the answer to the handler", async () => {
+    const f = await agentFixture();
+    const status = async (method: string, path: string, body?: unknown) => (await f.as(method, path, body)).status;
+    expect(await status("PATCH", "secrets/nope", { title: "t" })).toBe(400);
+    expect(await status("PATCH", "variables/nope", { description: "d" })).toBe(400);
+    expect(await status("POST", "env-templates", { id: "t1", repo: "acme-app", stage: "dev", file: ".env", entries: [{ key: "ONE", from: { type: "default", value: "1" } }] })).toBe(200);
+    expect(await status("POST", "env-templates/t1/entries", { key: "A", from: { type: "default", value: "x" } })).toBe(200);
+    expect(await status("POST", "env-templates/nope/entries", { key: "A", from: { type: "default", value: "x" } })).toBe(400);
+    // A template names its stage for the export; without a stage or a template there is nothing to check but the tool.
+    expect(await status("POST", "env-export", { repo: "acme-app", template: "t1" })).not.toBe(403);
+    expect(await status("POST", "env-export", { repo: "acme-app" })).not.toBe(403);
+    expect(f.audit.entries.filter((e) => e.outcome === "denied")).toEqual([]);
+  });
+
+  it("a route that has no agent rule is left out of the agent table and reported", () => {
+    const table: [string, RegExp, () => string][] = [["GET", /^overview$/, () => "ok"], ["POST", /^brand-new-write$/, () => "x"]];
+    const { allowed, unruled } = agentLegacyRoutes(table);
+    expect(allowed.map(([method, re]) => `${method} ${re.source}`)).toEqual(["GET ^overview$"]);
+    expect(unruled).toEqual(["POST ^brand-new-write$"]);
+  });
+
+  it("two agent names under one scoped token are one agent for the separate confirmer", async () => {
+    const f = await agentFixture({ policy: "  agents:\n    requireSeparateConfirmer: true\n" });
+    const token = await f.scoped("bot", ["*"], ["*"]);
+    const started = await f.as("POST", "runs", { secretId: "dev-hex" }, { token, headers: { "x-agent-name": "first" } });
+    const issuance = started.body.issuance as { id: string; report: { checklist: { id: string }[] } };
+    const ticks = issuance.report.checklist.map((c) => c.id);
+    const same = await f.as("POST", `reviews/${issuance.id}/confirm`, { ticks }, { token, headers: { "x-agent-name": "second" } });
+    expect(same.status).toBe(403);
+    const other = await f.scoped("other-bot", ["*"], ["*"]);
+    expect((await f.as("POST", `reviews/${issuance.id}/confirm`, { ticks }, { token: other, headers: { "x-agent-name": "third" } })).status).toBe(200);
+  });
+
+  it("the kill switch ends the open approvals of agents when the next agent request meets it", async () => {
+    const f = await agentFixture({ policy: POLICY_CODE });
+    const p = await pendingProdRun(f);
+    f.rt.config.policy.agents.enabled = false;
+    expect((await f.as("GET", "policy")).status).toBe(503);
+    expect(f.rt.approvals.get(p.approvalId)).toMatchObject({ state: "expired" });
   });
 });

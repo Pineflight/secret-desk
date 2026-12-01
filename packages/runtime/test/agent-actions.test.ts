@@ -501,8 +501,10 @@ describe("approval views and the code reveal", () => {
     const { rt, audit } = await agentWorld();
     await startRun(rt, claude, "dev-hex");
     await startRun(rt, { ...codex, itemKey: "SD-7" }, "stg-hex");
-    expect((await agentAuditLog(rt, claude)).map((e) => e.agentName)).toEqual(["codex", "claude"]);
-    expect((await agentAuditLog(rt, claude, { itemKey: "SD-7" })).map((e) => e.agentName)).toEqual(["codex"]);
+    // An agent reads its own entries only (see agent-hardening.test.ts for the token and the audit_all scope).
+    expect((await agentAuditLog(rt, claude)).map((e) => e.agentName)).toEqual(["claude"]);
+    expect((await agentAuditLog(rt, claude, { itemKey: "SD-7" }))).toEqual([]);
+    expect((await agentAuditLog(rt, { ...codex, itemKey: "SD-7" }, { itemKey: "SD-7" })).map((e) => e.agentName)).toEqual(["codex"]);
     expect((await agentAuditLog(rt, claude, { agentName: "claude" })).map((e) => e.agentName)).toEqual(["claude"]);
     const writeOnly = { append: audit.append.bind(audit) };
     (rt as { audit?: unknown }).audit = writeOnly;

@@ -16,6 +16,8 @@ describe("FileAuditSink", () => {
     const text = await readFile(sink.path, "utf8");
     expect(text.trimEnd().split("\n").map((l) => (JSON.parse(l) as AuditEntry).time)).toEqual(["t1", "t2"]);
     expect((await stat(sink.path)).mode & 0o777).toBe(0o600);
+    // The folder the log made is closed to everybody but the owner.
+    expect((await stat(join(dir, "nested"))).mode & 0o777).toBe(0o700);
   });
 
   it("tightens a file that was created with a looser mode, and never rewrites what is there", async () => {

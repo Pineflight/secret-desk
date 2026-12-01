@@ -2,13 +2,13 @@ import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DeskApiError, DeskClient, headerSafe, resolveAgentToken } from "../src/client.js";
+import { DeskApiError, DeskClient, headerSafe, insecureUrlProblem, resolveAgentToken } from "../src/client.js";
 
 const TOKEN = "made-up-agent-token";
 const json = { "content-type": "application/json" };
 const reply = (status: number, body: unknown, headers: Record<string, string> = json) => new Response(typeof body === "string" ? body : JSON.stringify(body), { status, headers });
 const headersOf = (fetchFn: ReturnType<typeof vi.fn>) => (fetchFn.mock.calls[0] as unknown as [string, RequestInit])[1].headers as Record<string, string>;
-const make = (fetchFn: ReturnType<typeof vi.fn>, options = {}) => new DeskClient({ baseUrl: "http://192.0.2.88", token: TOKEN, fetch: fetchFn as unknown as typeof fetch, ...options });
+const make = (fetchFn: ReturnType<typeof vi.fn>, options = {}) => new DeskClient({ baseUrl: "https://192.0.2.88", token: TOKEN, fetch: fetchFn as unknown as typeof fetch, ...options });
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -134,5 +134,24 @@ describe("response filter accepts what the router really sends", () => {
   it.each(answers)("%s %s", async (method, path, status, body) => {
     const fetchFn = vi.fn(async () => reply(status, body));
     await expect(make(fetchFn).request(method, path, method === "POST" ? {} : undefined)).resolves.toMatchObject(Array.isArray(body) ? [{}] : {});
+  });
+});
+
+describe("a plain http:// URL to another machine", () => {
+  it("is refused before the token is read or sent, unless the owner allows it", async () => {
+    const fetchFn = vi.fn(async () => reply(200, {}));
+    const client = new DeskClient({ baseUrl: "http://192.0.2.88:4747", token: TOKEN, fetch: fetchFn as unknown as typeof fetch });
+    await expect(client.request("GET", "/policy")).rejects.toMatchObject({ status: 0, message: expect.stringContaining("SECRET_DESK_ALLOW_INSECURE_HTTP=1") });
+    expect(fetchFn).not.toHaveBeenCalled();
+    await expect(new DeskClient({ baseUrl: "http://192.0.2.88:4747", token: TOKEN, fetch: fetchFn as unknown as typeof fetch, allowInsecureHttp: true }).request("GET", "/policy")).resolves.toEqual({});
+    vi.stubEnv("SECRET_DESK_ALLOW_INSECURE_HTTP", "1");
+    await expect(new DeskClient({ baseUrl: "http://192.0.2.88:4747", token: TOKEN, fetch: fetchFn as unknown as typeof fetch }).request("GET", "/policy")).resolves.toEqual({});
+  });
+
+  it("loopback and https are always fine; a broken URL is named", () => {
+    for (const url of ["http://127.0.0.1:4747", "http://localhost:4747", "http://[::1]:4747", "http://127.0.0.2", "https://pi.example:4747"]) expect(insecureUrlProblem(url, false)).toBeNull();
+    expect(insecureUrlProblem("http://pi.local:4747", false)).toContain("pi.local:4747");
+    expect(insecureUrlProblem("http://pi.local:4747", true)).toBeNull();
+    expect(insecureUrlProblem("not a url", false)).toContain("not a valid URL");
   });
 });

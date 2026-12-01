@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { MUTATING_TOOLS, READ_TOOLS, toolId, type AgentTokenScope } from "./agent-policy.js";
+import { LEGACY_TOKEN_NAME, MUTATING_TOOLS, READ_TOOLS, toolId, type AgentTokenScope } from "./agent-policy.js";
 import { PolicyError } from "./agent-api-core.js";
 import { constantTimeEqual } from "./approvals.js";
 
@@ -68,7 +68,7 @@ export class AgentTokenStore {
   }
 
   async #write(doc: Document): Promise<void> {
-    await mkdir(this.#dir, { recursive: true });
+    await mkdir(this.#dir, { recursive: true, mode: 0o700 });
     const tmp = `${this.file}.${randomBytes(4).toString("hex")}.tmp`;
     await writeFile(tmp, `${JSON.stringify(doc, null, 2)}\n`, { mode: 0o600 });
     await rename(tmp, this.file);
@@ -80,6 +80,7 @@ export class AgentTokenStore {
    * the file, never the secret. `tools` and `stages` default to nothing: a token that lists nothing can do nothing.
    */
   async create(input: { name: string; tools: string[]; stages: string[]; expires?: string | null }): Promise<{ name: string; file: string }> {
+    if (input.name === LEGACY_TOKEN_NAME) throw new PolicyError("Der Name legacy gehoert dem alten Einzel-Token.");
     if (!NAME.test(input.name)) throw new PolicyError("Der Name des Tokens darf nur Buchstaben, Ziffern, Punkt, Unterstrich und Bindestrich enthalten (hoechstens 40 Zeichen).");
     const tools = [...new Set(input.tools.map(toolId))];
     const unknown = tools.filter((t) => t !== "*" && !KNOWN_TOOLS.includes(t));
@@ -92,7 +93,10 @@ export class AgentTokenStore {
     if (doc.tokens.some((t) => t.name === input.name && !t.revoked)) throw new PolicyError(`Ein Token mit diesem Namen gibt es schon: ${input.name}`);
     const secret = `sdat_${randomBytes(32).toString("base64url")}`;
     const file = this.tokenFile(input.name);
-    await mkdir(join(this.#dir, "agent-tokens"), { recursive: true });
+    // Only the owner enters these folders: a process of the same user outside the owner's tools is the agent sandbox's business (docs/SECURITY-MODEL.md).
+    const tokenDir = join(this.#dir, "agent-tokens");
+    await mkdir(tokenDir, { recursive: true, mode: 0o700 });
+    await chmod(tokenDir, 0o700);
     // `wx`: an existing file (of a revoked token with the same name, or something else) is never overwritten.
     try {
       await writeFile(file, `${secret}\n`, { mode: 0o600, flag: "wx" });

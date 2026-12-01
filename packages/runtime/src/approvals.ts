@@ -1,4 +1,5 @@
 import { secretApprovalSnapshot, sha256Hex, variableApprovalSnapshot, type ActorRef, type ApprovalSnapshot, type InventoryStoreCore } from "@secret-desk/core/portable";
+import { PolicyError } from "./agent-api-core.js";
 import { sameAgent, type AgentIdentity } from "./agent-policy.js";
 
 /** stale = der Eintrag hat sich seit der Anfrage geaendert, die Freigabe wurde verworfen. */
@@ -15,12 +16,16 @@ export const APPROVAL_CODE_LENGTH = 8;
 export const APPROVAL_CODE_VALID_MS = 5 * 60_000;
 /** Wrong codes allowed before the approval is denied. */
 export const APPROVAL_CODE_MAX_ATTEMPTS = 3;
+/** Open approvals one agent may hold at a time: a loop that asks again and again cannot bury the user in requests. */
+export const MAX_PENDING_PER_AGENT = 20;
 
 /** What `ApprovalQueue.create` takes for an approval of agent actions v2. */
 export interface ApprovalV2Input {
   /** The agent tool that asked (`start_run`, `revoke`, ...): the policy is asked again with it when the approval is executed. */
   tool: string;
   stage?: string | undefined;
+  /** Every stage the action touches (the policy is asked again over all of them when the approval is executed). */
+  stages?: string[] | undefined;
   targetIds: string[];
   /** What will happen, in plain words: stage, target ids, never a value. */
   summary: string;
@@ -59,6 +64,8 @@ export interface Approval {
   decidedAt?: string;
   // ---- Agent actions v2 (all absent on an approval of the original flow). `snapshotHash` is the binding hash of the exact action.
   stage?: string;
+  /** Every stage the action touches; `stage` is the strictest of them. */
+  stages?: string[];
   targetIds?: string[];
   summary?: string;
   expiresAt?: string;
@@ -198,6 +205,9 @@ export class ApprovalQueue {
       open.result = "Der Eintrag hat sich seit der Anfrage geaendert, Freigabe verworfen.";
       this.#codes.delete(open.id);
     }
+    if (input.v2 && [...this.#items.values()].filter((a) => a.state === "pending" && a.agent !== undefined && sameAgent(a.agent, input.v2!.agent)).length >= MAX_PENDING_PER_AGENT) {
+      throw new PolicyError(`Es warten schon ${MAX_PENDING_PER_AGENT} Freigaben dieses Agenten. Erst der Nutzer entscheidet ueber die offenen.`, "too-many-approvals");
+    }
     const created = (input.now ?? this.#now()).toISOString();
     const approval: Approval = {
       id: globalThis.crypto.randomUUID(),
@@ -214,6 +224,7 @@ export class ApprovalQueue {
       ...(input.v2
         ? {
             ...(input.v2.stage !== undefined ? { stage: input.v2.stage } : {}),
+            ...(input.v2.stages !== undefined ? { stages: [...input.v2.stages] } : {}),
             targetIds: [...input.v2.targetIds],
             summary: input.v2.summary,
             expiresAt: new Date(Date.parse(created) + input.v2.ttlMs).toISOString(),
@@ -243,6 +254,21 @@ export class ApprovalQueue {
       a.state = "expired";
       a.result = "Freigabe abgelaufen.";
       this.#codes.delete(a.id);
+      out.push(a.id);
+    }
+    return out;
+  }
+
+  /** Ends every open approval of agent actions v2 (pending, or approved and not used yet), for the kill switch. Returns the ids. */
+  expireAgentApprovals(result: string): string[] {
+    const out: string[] = [];
+    for (const a of this.#items.values()) {
+      const open = a.approvalMode !== undefined && (a.state === "pending" || (a.state === "approved" && a.used !== true));
+      if (!open || this.#busy.has(a.id)) continue;
+      a.state = "expired";
+      a.result = result;
+      this.#codes.delete(a.id);
+      this.#payloads.delete(a.id);
       out.push(a.id);
     }
     return out;
@@ -319,8 +345,16 @@ export class ApprovalQueue {
     return true;
   }
 
+  /** Gives back an approval taken with `beginExecution` before anything ran (the audit entry could not be written): it can be used again. */
+  abortExecution(id: string): void {
+    const a = this.#items.get(id)!;
+    delete a.used;
+    delete a.usedAt;
+    this.#busy.delete(id);
+  }
+
   /** Ends an execution begun with `beginExecution`. The approval stays used whatever the outcome. */
-  finishExecution(id: string, state: "approved" | "failed", result: string): void {
+  finishExecution(id: string, state: "approved" | "failed" | "stale", result: string): void {
     const a = this.#items.get(id)!;
     a.state = state;
     a.result = result;

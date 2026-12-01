@@ -326,8 +326,8 @@ const NEW_TOOLS: ToolDef[] = [
   },
   {
     name: "desk_team_pull",
-    description: `Pulls the team configuration (inventory structure, no values) into the portal. resolution: "merge" combines with local entries, "keep-local" keeps local entries on conflict. Needs a user approval when a production stage holds entries. ${PENDING_RULE}`,
-    inputSchema: { resolution: z.enum(["merge", "keep-local"]).optional() },
+    description: `Pulls the team configuration (inventory structure, no values) into the portal. resolution: "merge" (the default) adds what the team file has and keeps local entries. Needs a user approval when a production stage holds entries. ${PENDING_RULE}`,
+    inputSchema: { resolution: z.enum(["merge"]).optional() },
     run: (c, i) => c.request("POST", "/team/pull", i.resolution === undefined ? {} : { resolution: i.resolution }),
   },
   {

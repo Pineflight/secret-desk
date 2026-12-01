@@ -378,6 +378,8 @@ providers:
 | `SECRET_DESK_VAULT_KEY` | portal, CLI | Vault key: 32 bytes, Base64 (`openssl rand -base64 32`). Takes precedence over the keychain. |
 | `SECRET_DESK_USER` | portal | Name shown as the acting user (default: the operating-system user). |
 | `SECRET_DESK_ALLOWED_HOSTS` | portal | Comma-separated extra `host:port` values accepted in the `Host` and `Origin` headers, for example `192.168.1.20:4747,pi.local:4747`. Default: loopback only. See [Docker](DOCKER.md). |
+| `SECRET_DESK_BEHIND_TLS` | portal | `1` says that TLS stands in front of the portal: silences the startup warning about non-loopback hosts in `SECRET_DESK_ALLOWED_HOSTS`. Default: unset (the warning is logged once). |
+| `SECRET_DESK_ALLOW_INSECURE_HTTP` | MCP server | `1` allows a plain `http://` `SECRET_DESK_URL` to a machine other than this one. Default: refused, because the agent token would cross the network in clear text. See [AI agents](AGENTS.md). |
 | `SECRET_DESK_LAUNCH_SECRET_FILE` | portal | Path of a file that keeps the launch secret across restarts. An existing file is used (mode 600 is enforced), otherwise a 256-bit secret is created there with mode 600. Unset: a new secret at every start. See [Docker](DOCKER.md#open-the-portal). |
 | `SECRET_DESK_TEAM_REPO` | portal | `owner/name` of the team repository. With the other `SECRET_DESK_TEAM_*` variables it sets up team sync at the first start without clicking (see [Docker](DOCKER.md#first-start-without-a-configuration)). Only used when `teamSync` is not configured yet. |
 | `SECRET_DESK_TEAM_PATH` | portal | Path of the team file (default `secret-desk.team.yaml`). |

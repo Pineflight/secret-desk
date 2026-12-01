@@ -107,3 +107,36 @@ export function resolvePlaces<P extends PlaceLike>(defs: readonly StageDef[], st
     return { ...p, environment: env };
   });
 }
+
+/** How strict a stage kind is for agent actions: a higher number is stricter. */
+const KIND_STRICTNESS: Readonly<Record<StageKind, number>> = { dev: 0, shared: 1, test: 2, live: 3 };
+
+interface EntryPlaceLike {
+  scope: string;
+  environment?: string | undefined;
+}
+
+/**
+ * Every stage an entry really touches: its own stage first, then the stage of each place that names an environment. A place in the
+ * GitHub environment of another stage (a dev entry with `environment: production`) touches that stage. A place that cannot be mapped
+ * to a stage (an environment no stage owns, or a Cloudflare Worker, which has no stage) counts as the live stage: the strictest
+ * treatment when in doubt. Used by the agent policy, which must not trust the stage field alone.
+ */
+export function entryStages(defs: readonly StageDef[], stageId: string, places: readonly EntryPlaceLike[]): string[] {
+  const liveId = defs.find((d) => d.kind === "live")?.id ?? "live";
+  const out = [stageId];
+  for (const p of places) {
+    let id: string | undefined;
+    if (p.scope === "cloudflare-worker") id = liveId;
+    else if (p.environment) id = defs.find((d) => stageEnvironment(d) === p.environment)?.id ?? liveId;
+    if (id !== undefined && !out.includes(id)) out.push(id);
+  }
+  return out;
+}
+
+/** The strictest of several stages (live first, then test, shared, dev; an unknown stage counts as live). The first one wins a tie. */
+export function strictestStage(defs: readonly StageDef[], stages: readonly string[]): string {
+  let best = stages[0]!;
+  for (const s of stages) if (KIND_STRICTNESS[stageKind(defs, s)] > KIND_STRICTNESS[stageKind(defs, best)]) best = s;
+  return best;
+}

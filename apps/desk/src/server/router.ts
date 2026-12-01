@@ -30,6 +30,10 @@ import {
 import {
   AutomationError,
   FULL_AGENT_SCOPE,
+  applyKillSwitch,
+  entryStagesOf,
+  gateLegacyRoute,
+  isLegacyScope,
   RunInProgressError,
   agentAuditLog,
   agentEvidence,
@@ -457,6 +461,114 @@ const agentOnly: [string, RegExp, Handler][] = [
   ["GET", /^evidence\/([^/]+)\/([^/]+)$/, (c) => agentEvidence(c.rt, c.actor, pathId(c, 0), pathId(c, 1))],
 ];
 
+// ---------------------------------------------------------------------------------------------------- Agent access to the shared routes (SD-129)
+
+/**
+ * What an agent needs to use a route of `common`: the tool id (for the token scope, the policy and the audit log) and the stages the
+ * request touches. A route of `common` that has no entry here does not exist for agents (404): no policy, no right. `own`: the handler
+ * for agents asks the policy itself (it is one of the v2 operations), so the route does not check twice.
+ */
+interface AgentRule {
+  tool: string;
+  stages?: (c: Ctx) => string[];
+  targets?: (c: Ctx) => string[];
+  agent?: Handler;
+  own?: boolean;
+}
+
+const READ_RULE: AgentRule = { tool: "read_inventory" };
+/** The stages a new entry in the request body touches (its stage and the stages its places name). Nothing validated yet: only strings count. */
+const bodyStages = (c: Ctx): string[] => entryStagesOf(c.rt, c.body);
+/** The stages of an existing secret or variable named in the path. A name that does not exist touches nothing (the handler answers 400). */
+const secretPathStages = (c: Ctx): string[] => {
+  const e = c.rt.inventory.getSecret(pathId(c));
+  return e ? entryStagesOf(c.rt, e) : [];
+};
+const variablePathStages = (c: Ctx): string[] => {
+  const e = c.rt.inventory.getVariable(pathId(c));
+  return e ? entryStagesOf(c.rt, e) : [];
+};
+const templateStages = (c: Ctx): string[] => {
+  const t = c.rt.inventory.data.envTemplates.find((x) => x.id === pathId(c));
+  return t ? [t.stage] : [];
+};
+/** `env-export` names a stage, or a template whose stage counts. */
+const exportStages = (c: Ctx): string[] => {
+  const stage = optStr(c.body, "stage");
+  if (stage) return [stage];
+  const t = c.rt.inventory.data.envTemplates.find((x) => x.id === optStr(c.body, "template"));
+  return t ? [t.stage] : [];
+};
+
+/** Keyed by method and route pattern (slashes unescaped). `agentLegacyRoutes` checks every route of `common` against it. */
+const AGENT_RULES: Record<string, AgentRule> = {
+  "GET ^overview$": READ_RULE,
+  "GET ^inventory/version$": READ_RULE,
+  "GET ^stages$": READ_RULE,
+  "GET ^normalization$": READ_RULE,
+  "GET ^about$": READ_RULE,
+  "GET ^team-sync/status$": READ_RULE,
+  "GET ^secrets$": READ_RULE,
+  "GET ^compare$": READ_RULE,
+  "POST ^compare/sync-plan$": READ_RULE,
+  "POST ^secrets$": { tool: "add_secret", stages: bodyStages },
+  "GET ^secrets/([^/]+)$": READ_RULE,
+  "PATCH ^secrets/([^/]+)$": { tool: "update_secret", stages: secretPathStages, targets: (c) => [pathId(c)] },
+  "GET ^dev-templates$": READ_RULE,
+  "GET ^providers$": READ_RULE,
+  "GET ^vendors$": READ_RULE,
+  "POST ^providers$": { tool: "add_provider" },
+  "GET ^connections$": READ_RULE,
+  "POST ^env-templates$": { tool: "add_env_template", stages: bodyStages },
+  "POST ^env-templates/([^/]+)/entries$": { tool: "add_env_entry", stages: templateStages, targets: (c) => [pathId(c)] },
+  // A renewal request is a run: it is the same operation as `start_run` (policy, approval with the one-time code, audit).
+  "POST ^renewal-requests$": {
+    tool: "start_run",
+    own: true,
+    agent: ({ rt, actor, body }) => startRun(rt, actor, required(body, "secretId"), { ...some("reason", textField(body, "reason")), ...(boolField(body, "dryRun") === true ? { dryRun: true } : {}) }),
+  },
+  "GET ^reviews$": READ_RULE,
+  "GET ^reviews/([^/]+)$": READ_RULE,
+  "GET ^evidence/([^/]+)$": READ_RULE,
+  "GET ^evidence/([^/]+)/([^/]+)$": { tool: "get_evidence" },
+  "GET ^variables$": READ_RULE,
+  "POST ^variables$": { tool: "add_variable", stages: bodyStages },
+  "GET ^variables/([^/]+)$": READ_RULE,
+  "GET ^variables/([^/]+)/status$": READ_RULE,
+  "PATCH ^variables/([^/]+)$": { tool: "update_variable", stages: variablePathStages, targets: (c) => [pathId(c)] },
+  "POST ^variables/([^/]+)/apply$": { tool: "apply_variable", own: true },
+  "GET ^approvals$": { tool: "list_approvals", own: true },
+  "GET ^approvals/([^/]+)$": { tool: "list_approvals", own: true },
+  "GET ^repos$": READ_RULE,
+  "POST ^env/export$": { tool: "export_env", stages: exportStages },
+  "POST ^env-export$": { tool: "export_env", stages: exportStages },
+  "GET ^team-export$": READ_RULE,
+};
+
+const ruleKey = (method: string, re: RegExp): string => `${method} ${re.source.replace(/\\\//g, "/")}`;
+
+/**
+ * The routes of `common` and `raw` an agent may call, each wrapped with its check (kill switch is answered before, token scope, stages,
+ * audit log). A route without a rule is left out. `unruled` lists them for the contract test.
+ */
+export function agentLegacyRoutes<T extends [string, RegExp, Handler]>(table: readonly T[]): { allowed: [string, RegExp, Handler][]; unruled: string[] } {
+  const allowed: [string, RegExp, Handler][] = [];
+  const unruled: string[] = [];
+  for (const [method, re, fn] of table) {
+    const rule = AGENT_RULES[ruleKey(method, re)];
+    if (!rule) {
+      unruled.push(ruleKey(method, re));
+      continue;
+    }
+    const run = rule.agent ?? fn;
+    allowed.push([method, re, rule.own ? run : async (c) => {
+      await gateLegacyRoute(c.rt, c.actor, rule.tool, rule.stages?.(c) ?? [], rule.targets?.(c) ?? []);
+      return run(c);
+    }]);
+  }
+  return { allowed, unruled };
+}
+
 /** Nur im Portal (Mensch): Bestaetigen, Eingeben, Freigeben, Verbindungen, Anlagen, Browser-Laeufe ansehen und abbrechen. */
 const humanOnly: [string, RegExp, Handler][] = [
   // Team-Sync: Status liest auch der Agent (common). Abfragen, Uebernehmen und Schieben macht nur ein Mensch.
@@ -640,9 +752,20 @@ const rawHuman: [string, RegExp, Raw][] = [
   }],
 ];
 
+const agentCommon = agentLegacyRoutes(common);
+const agentRaw = agentLegacyRoutes(raw);
+const AGENT_TABLE: [string, RegExp, Handler][] = [...agentOnly, ...agentCommon.allowed];
+const AGENT_RAW = agentRaw.allowed as unknown as [string, RegExp, Raw][];
+
 /** Methode und Pfadmuster aller Routen unter /api/agent (fuer den Vertragstest gegen die OpenAPI-Beschreibungen). */
 export function agentRoutes(): { method: string; pattern: RegExp }[] {
-  return [...raw, ...agentOnly, ...common].map(([method, pattern]) => ({ method, pattern }));
+  return [...AGENT_RAW, ...AGENT_TABLE].map(([method, pattern]) => ({ method, pattern }));
+}
+
+/** For the contract test: routes of the shared tables that have no agent rule (agents get 404), and rules that name no route. */
+export function agentRuleAudit(): { unruled: string[]; unusedRules: string[] } {
+  const keys = new Set([...common, ...raw].map(([method, re]) => ruleKey(method, re)));
+  return { unruled: [...agentCommon.unruled, ...agentRaw.unruled], unusedRules: Object.keys(AGENT_RULES).filter((k) => !keys.has(k)) };
 }
 
 /**
@@ -669,10 +792,16 @@ export async function route(req: Request, deps: RouterDeps): Promise<Response> {
     const tokenScope = await authenticateAgent(req, deps);
     if (!tokenScope) return err(401, "Agenten-Token fehlt oder ist falsch");
     // The kill switch answers before any route: every agent route, old and new, is off while agents are switched off.
-    if (agentsDisabled(deps.rt)) return json({ error: "Agenten sind abgeschaltet (Notschalter).", code: "agents-disabled" }, 503);
+    if (agentsDisabled(deps.rt)) {
+      // Beyond refusing: runs agents started are cancelled and open approvals end, so nothing approved earlier runs when the switch is turned back.
+      applyKillSwitch(deps.rt);
+      return json({ error: "Agenten sind abgeschaltet (Notschalter).", code: "agents-disabled" }, 503);
+    }
     const session = sanitizeAgentLabel(req.headers.get("x-agent-session"), "");
     const itemKey = sanitizeAgentLabel(req.headers.get("x-item-key"), "");
-    actor = { kind: "agent", name: sanitizeAgentName(req.headers.get("x-agent-name")), ...(session ? { session } : {}), ...(itemKey ? { itemKey } : {}), tokenScope };
+    // A scoped token is the identity of the agent: the name an agent sends is a label it can change at will. The token goes along as the
+    // principal, so "the same agent" holds for two names under one token. The legacy token names no agent and gets none.
+    actor = { kind: "agent", name: sanitizeAgentName(req.headers.get("x-agent-name")), ...(session ? { session } : {}), ...(itemKey ? { itemKey } : {}), ...(isLegacyScope(tokenScope) ? {} : { principalId: `token:${tokenScope.name}` }), tokenScope };
   } else {
     // Beleg-Bilder werden per <img> geladen und koennen keinen CSRF-Header senden: nur lesend, nur mit Cookie.
     const imageRead = req.method === "GET" && /^evidence\/[^/]+\/[^/]+\/(svg|attachments\/[^/]+)$/.test(path);
@@ -698,8 +827,8 @@ export async function route(req: Request, deps: RouterDeps): Promise<Response> {
 
   // Ids end up in the authorisation hook subject and in logs: no route has an id longer than 256 characters.
   if (path.split("/").some((segment) => segment.length > 256)) return err(404, "Nicht gefunden");
-  const tables = kind === "ui" ? [...common, ...humanOnly] : [...agentOnly, ...common];
-  const rawTables = kind === "ui" ? [...raw, ...rawHuman] : raw;
+  const tables = kind === "ui" ? [...common, ...humanOnly] : AGENT_TABLE;
+  const rawTables = kind === "ui" ? [...raw, ...rawHuman] : AGENT_RAW;
   try {
     for (const [method, re, fn] of rawTables) {
       const r = req.method === method ? re.exec(path) : null;

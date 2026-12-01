@@ -34,10 +34,11 @@ Environment variables of the MCP server:
 | `SECRET_DESK_AGENT_TOKEN_FILE` | File holding the token | `~/.secret-desk/agent-token` |
 | `SECRET_DESK_AGENT_NAME` | Name shown in approvals and the audit log (`x-agent-name`) | `claude` |
 | `SECRET_DESK_AGENT_SESSION` | Session id (`x-agent-session`) | random per process |
+| `SECRET_DESK_ALLOW_INSECURE_HTTP` | `1` allows a plain `http://` URL to a machine other than this one (the token then travels in clear text) | unset: refused |
 
 The token is never printed and never part of an error message. The server asks for English messages.
 
-**Portal on another machine (for example the Pi)** with a scoped token (no cookie, no launch secret needed; keep the traffic inside your network):
+**Portal on another machine (for example the Pi)** with a scoped token (no cookie, no launch secret needed; keep the traffic inside your network). The MCP server refuses a plain `http://` URL to any host but this machine, because the bearer token would cross the network in clear text. Use `https://` (a TLS proxy in front of the portal), or, for a portal in a network you trust, set `SECRET_DESK_ALLOW_INSECURE_HTTP=1` as in the example. The portal itself warns at startup when `SECRET_DESK_ALLOWED_HOSTS` names a host that is not loopback and `SECRET_DESK_BEHIND_TLS=1` is not set.
 
 ```json
 {
@@ -47,6 +48,7 @@ The token is never printed and never part of an error message. The server asks f
       "args": ["/PATH/TO/secret-desk/packages/mcp/dist/server.js"],
       "env": {
         "SECRET_DESK_URL": "http://192.0.2.88",
+        "SECRET_DESK_ALLOW_INSECURE_HTTP": "1",
         "SECRET_DESK_AGENT_TOKEN_FILE": "/home/alice/.secret-desk/agent-tokens/claude.token",
         "SECRET_DESK_AGENT_NAME": "claude"
       }
@@ -122,7 +124,7 @@ Every mutating tool takes optional `itemKey` (ticket key of your task tracker, s
 | Tool | Parameters | Effect |
 |---|---|---|
 | `desk_agent_policy` | none | What this token may do now: direct stages, what needs approval, mode, scope, kill switch. |
-| `desk_audit_log` | `itemKey?`, `limit?` | Audit entries of agent actions. |
+| `desk_audit_log` | `itemKey?`, `limit?` | Audit entries of this agent (same name and token), without approval ids. A token that lists `audit_all` by name reads every agent's entries. |
 | `desk_list_approvals` | none | Pending approvals of this agent (no code). |
 | `desk_get_approval` | `id` | One approval (agent view). |
 | `desk_execute_approval` | `approvalId`, `code?` | Runs the approved action. `code` is what the user told you. |
@@ -136,9 +138,11 @@ Every mutating tool takes optional `itemKey` (ticket key of your task tracker, s
 | `desk_renew` | `secretId`, `reason?` | Plan, run and review in one call where no human is needed. |
 | `desk_revoke` | `secretId`, `reviewId` | Revokes the old value; user approval in every stage. |
 | `desk_sync_to_github` | `dryRun?` (default `true`), `repo?`, `keys?` | Sync inventory targets to GitHub. |
-| `desk_team_pull` | `resolution?` (`merge`, `keep-local`) | Pull the team file. |
+| `desk_team_pull` | `resolution?` (`merge`) | Pull the team file. |
 | `desk_team_push` | none | Write the team file. |
 | `desk_get_evidence` | `secretId`, `reportId` | One review report. |
+
+Every route an agent can reach is a tool with a scope entry: the routes above map to `read_inventory` (all inventory reads), `add_secret`, `update_secret`, `add_provider`, `add_env_template`, `add_env_entry`, `add_variable`, `update_variable` and `export_env`; `desk_request_renewal` is `start_run` (policy, one-time code and audit like any run). A token lists the tools it may use (`*` covers all of them except `audit_all`); a route without a tool does not exist for agents. The inventory-editing tools are checked against the token's stages and logged, but have no approval path: their handlers keep their own limits (agents create entries only in `dev`-like stages, and no entry whose places reach another stage's environment or a Worker).
 
 `desk_apply_variable` keeps its name and now answers per policy: at once in a direct stage, `pending-approval` otherwise.
 
@@ -283,6 +287,8 @@ policy:
 
 ### Policy
 
+The stage of an entry is the strictest of its own stage and the stage of every place that names an environment (a place in the `production` environment of a `dev` entry counts as production; a Cloudflare Worker place, or an environment no stage owns, counts as live). Team pull and push are decided over every stage that holds entries. The token scope must cover all of these stages.
+
 `decideAgentAction(rt, actor, { tool, stage, destructive })` answers `allow`, `approval` or `deny` with a code and a German reason. Order: human allowed; kill switch; human-only tool; unknown tool (no policy = no right); token scope (tool, then stage); destructive; read; no stage; direct stage; otherwise approval.
 
 | Action | direct stages (dev/test/shared) | live (production) |
@@ -306,7 +312,8 @@ Confirming a review writes the value to its targets (there is no second write st
    - `code` (default): the human opens the pending approval in the portal and calls `revealApprovalCode` (human-only). It shows a fresh **8-character one-time code** (alphabet without `0 O 1 I L`), stored only as a salted hash, valid 5 minutes from that moment (never past the approval's deadline), 3 wrong tries in total (the third denies the approval; showing the code again gives a new code but not more tries), consumed on use. The code never travels on an agent route; the user passes it to the agent, which calls `executeApproval { approvalId, code }`.
    - `portal`: the human decides in the portal (`resolveApproval`, human-only). For an approval of agent actions v2 this only records the decision; the agent then calls `executeApproval { approvalId }`. A recorded human decision is valid proof in every mode.
    - `chat` (lowest assurance, opt-in): `executeApproval` without proof, only when the configuration says `liveApproval: chat`.
-4. `executeApproval` checks, in order: kill switch and token scope; that the caller is the agent that asked (name, session and token name all equal; anyone else gets "not found"); the approval is open, unexpired, unused; the policy again for the original tool; the proof; that the binding hash (the exact action: entry snapshot, review id and ticks, sync plan lines, team file sha) is unchanged (else the approval becomes `stale`). It then writes the audit entry, marks the approval used (single use, also when the action fails) and runs the action as the agent.
+   - The legacy single token names no agent (every holder is "legacy"): its approvals are always in `code` mode, whatever the configuration says. Portal and chat modes are for scoped tokens.
+4. `executeApproval` checks, in order: kill switch and token scope; that the caller is the agent that asked (name, session and token name all equal; anyone else gets "not found"); the approval is open, unexpired, unused; the policy again for the original tool; the proof; that the approval is still free. It then takes the approval (single use, also when the action fails), checks the binding hash (the exact action: entry snapshot, review id and ticks, sync plan lines, team file sha; else the approval becomes `stale`), writes the audit entry and runs the action as the agent; for the actions that need no network the binding is checked once more in the same step as the change. A failure to write the audit entry gives the approval back. One agent holds at most 20 open approvals. When the kill switch is on, the next agent request cancels the browser runs agents started and ends every open approval.
 
 Why not trust the chat message alone: the agent reads the chat, so a pasted message, a prompt injection in a page or tool result, or the agent's own claim "the user said yes" is not proof. The portal cannot see the chat. The code (or the portal decision) is the only thing that crosses from the human to the portal without passing through agent-controlled text.
 

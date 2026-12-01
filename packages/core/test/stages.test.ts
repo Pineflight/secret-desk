@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { agentDirectStageIds, agentStageIds, ConfigSchema } from "../src/config.js";
 import { InventoryError, InventoryStore } from "../src/inventory.js";
-import { contextKind, DEFAULT_STAGES, effectiveStages, resolvePlaces, stageEnvironment, stageKind, stageLabel, stageTone, StageError } from "../src/stages.js";
+import { contextKind, DEFAULT_STAGES, effectiveStages, entryStages, strictestStage, resolvePlaces, stageEnvironment, stageKind, stageLabel, stageTone, StageError } from "../src/stages.js";
 import { exportTeamBundle, mergeTeamBundle, parseTeamBundle } from "../src/team.js";
 import { INVENTORY_YAML } from "./fixtures.js";
 
@@ -151,5 +151,37 @@ describe("policy.agents (agent actions v2)", () => {
     expect(agentDirectStageIds(parse({ agentStages: undefined, agents: { directKinds: [] } }), defs)).toEqual([]);
     const explicit = parse({ agentStages: [ids[0]!, ...live] });
     expect(agentDirectStageIds(explicit, defs)).toEqual([ids[0]]);
+  });
+});
+
+describe("entryStages and strictestStage (SD-129: the stage field alone is not trusted)", () => {
+  const defs = DEFAULT_STAGES;
+
+  it("an entry without special places touches only its own stage", () => {
+    expect(entryStages(defs, "dev", [{ scope: "repository" }, { scope: "environment" }, { scope: "organization" }])).toEqual(["dev"]);
+  });
+
+  it("a dev entry with a production environment place touches production, once", () => {
+    const stages = entryStages(defs, "dev", [{ scope: "environment", environment: "production" }, { scope: "environment", environment: "production" }, { scope: "environment", environment: "staging" }]);
+    expect(stages).toEqual(["dev", "production", "staging"]);
+    expect(strictestStage(defs, stages)).toBe("production");
+  });
+
+  it("an environment no stage owns, and a Worker place, count as the live stage", () => {
+    expect(entryStages(defs, "dev", [{ scope: "environment", environment: "mystery" }])).toEqual(["dev", "production"]);
+    expect(entryStages(defs, "dev", [{ scope: "cloudflare-worker" }])).toEqual(["dev", "production"]);
+    // Without any live stage definition the id falls back to "live"; an unknown stage is live for `stageKind`.
+    const noLive = defs.filter((d) => d.kind !== "live");
+    const stages = entryStages(noLive, "dev", [{ scope: "cloudflare-worker" }]);
+    expect(stages).toEqual(["dev", "live"]);
+    expect(strictestStage(noLive, stages)).toBe("live");
+  });
+
+  it("strictestStage keeps the first of equals and ranks live over test over shared over dev", () => {
+    expect(strictestStage(defs, ["dev"])).toBe("dev");
+    expect(strictestStage(defs, ["dev", "shared"])).toBe("shared");
+    expect(strictestStage(defs, ["shared", "staging", "dev"])).toBe("staging");
+    expect(strictestStage(defs, ["dev", "dev"])).toBe("dev");
+    expect(strictestStage(defs, ["staging", "production"])).toBe("production");
   });
 });

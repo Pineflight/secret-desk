@@ -1,5 +1,6 @@
 import type { Actor } from "./agent-api-core.js";
 import { PolicyError } from "./agent-api-core.js";
+import { isLegacyScope } from "./agent-policy.js";
 import type { RuntimeCore } from "./runtime-core.js";
 
 // The audit log of agent actions (SD-129): the interface and the helper that every agent operation calls. Portable: the file that writes
@@ -16,6 +17,8 @@ export interface AuditEntry {
   agentName: string | null;
   session: string | null;
   itemKey: string | null;
+  /** Name of the scoped token the agent used (absent for the legacy token and for humans). */
+  token?: string;
   stage: string | null;
   targetIds: string[];
   approvalId?: string;
@@ -42,9 +45,12 @@ export interface AuditSink {
 export const MAX_AUDIT_LIMIT = 500;
 export const DEFAULT_AUDIT_LIMIT = 50;
 
+/** The number of entries a caller gets: 1 to 500, default 50. */
+export const clampAuditLimit = (limit: number | undefined): number => Math.min(Math.max(1, Math.trunc(limit ?? DEFAULT_AUDIT_LIMIT)), MAX_AUDIT_LIMIT);
+
 /** Applies a filter to entries in write order (oldest first) and returns them newest first. Shared by the sinks. */
 export function filterAudit(entries: readonly AuditEntry[], filter: AuditFilter = {}): AuditEntry[] {
-  const limit = Math.min(Math.max(1, Math.trunc(filter.limit ?? DEFAULT_AUDIT_LIMIT)), MAX_AUDIT_LIMIT);
+  const limit = clampAuditLimit(filter.limit);
   return entries
     .filter((e) => (filter.itemKey === undefined || e.itemKey === filter.itemKey) && (filter.agentName === undefined || e.agentName === filter.agentName))
     .slice()
@@ -78,7 +84,7 @@ export interface AuditRecord {
  * Writes one entry for an actor. Fails closed: without a sink, or when the sink throws, this throws a `PolicyError` and the caller's
  * action must not go on (an agent action that cannot be logged does not happen). The sink's own error text is not passed on.
  */
-export async function recordAudit(rt: Pick<RuntimeCore, "audit" | "now">, actor: Pick<Actor, "kind" | "name" | "session" | "itemKey">, record: AuditRecord): Promise<void> {
+export async function recordAudit(rt: Pick<RuntimeCore, "audit" | "now">, actor: Pick<Actor, "kind" | "name" | "session" | "itemKey" | "tokenScope">, record: AuditRecord): Promise<void> {
   if (!rt.audit) throw new PolicyError("Es ist kein Audit-Log eingerichtet: Agenten-Aktionen werden nicht ohne Protokoll ausgefuehrt.");
   const entry: AuditEntry = {
     time: rt.now().toISOString(),
@@ -87,6 +93,7 @@ export async function recordAudit(rt: Pick<RuntimeCore, "audit" | "now">, actor:
     agentName: actor.kind === "agent" ? actor.name : null,
     session: actor.session ?? null,
     itemKey: actor.itemKey ?? null,
+    ...(actor.kind === "agent" && actor.tokenScope && !isLegacyScope(actor.tokenScope) ? { token: actor.tokenScope.name } : {}),
     stage: record.stage ?? null,
     targetIds: [...(record.targetIds ?? [])],
     ...(record.approvalId ? { approvalId: record.approvalId } : {}),

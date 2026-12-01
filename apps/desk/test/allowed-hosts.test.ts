@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { createLocalRuntime } from "@secret-desk/runtime";
 import { describe, expect, it } from "vitest";
 import { route, type RouterDeps } from "../src/server/router.js";
-import { PortalSession, allowedHosts, checkHost, checkOrigin, extraHostsFromEnv } from "../src/server/security.js";
+import { PortalSession, allowedHosts, checkHost, checkOrigin, extraHostsFromEnv, warnOnLanHosts } from "../src/server/security.js";
 
 const LAN = "192.168.1.20:4747";
 
@@ -106,5 +106,24 @@ describe("reverse proxy on port 80 (hosts without port)", () => {
     expect(header).not.toMatch(/;\s*Secure/i);
     expect(header).toContain("HttpOnly");
     expect(header).toContain("SameSite=Strict");
+  });
+});
+
+describe("warning for a portal that answers on the LAN without TLS", () => {
+  it("warns once with the hosts and nothing secret when a non-loopback host is allowed", () => {
+    const lines: string[] = [];
+    expect(warnOnLanHosts([LAN, "localhost:4747", "pi.local:4747"], { SECRET_DESK_AGENT_TOKEN: "sdat_made_up_token" }, (m) => lines.push(m))).toBe(true);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain(`${LAN}, pi.local:4747`);
+    expect(lines[0]).not.toContain("sdat_made_up_token");
+  });
+
+  it("stays quiet for loopback hosts only, for an empty list, and when the owner says TLS is in front", () => {
+    const log = (): void => {
+      throw new Error("must not log");
+    };
+    expect(warnOnLanHosts([], {}, log)).toBe(false);
+    expect(warnOnLanHosts(["127.0.0.2:4747", "localhost:4747", "[::1]:4747", "LOCALHOST"], {}, log)).toBe(false);
+    expect(warnOnLanHosts([LAN], { SECRET_DESK_BEHIND_TLS: "1" }, log)).toBe(false);
   });
 });
