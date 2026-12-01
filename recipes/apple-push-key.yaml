@@ -1,9 +1,9 @@
-# STATUS: partly live-verified. Only the navigation link name used by the login `expect` was checked against the live page on
-# 2026-12-01 (it reads "Certificates, IDs & Profiles" and "Certificates, IDs, & Profiles"; the German UI name is not checked).
-# Everything else is NOT live-verified: every other selector below is a best guess from the documented layout of the Apple
-# Developer portal (Certificates, Identifiers & Profiles, Keys); the first real run is a supervised trial run (see docs/RECIPES.md).
-# Assumed and unchecked: the key list address, the "+" link, the registration form (key name, service checkbox), the
-# Continue and Register buttons, the confirmation page (key id, Download button) and the revoke buttons on the key page.
+# STATUS: live-verified up to and including "Continue" on the review page, on the real Apple page on 2026-12-01 (dry run through a
+# remote browser, stopped before Register): the login marker (the header "Name - TEAMID"), the key list, the "+" link, the registration
+# form, the key name rules (letters, digits and spaces only), the APNs service configured and saved (environment "all"), Continue.
+# NOT VERIFIED: Register, the download page (key id, Download button), the detection of an existing key (the key list was empty during
+# the check, so the row match is untested), the key limit notice, the revoke section and the guided sign-in (login.form: Apple ID,
+# password, six-digit code). The first real run is a supervised trial run (see docs/RECIPES.md).
 # Creates an Apple Push Notifications service (APNs) key and downloads its private key (the .p8 file). Apple hands the file out ONCE: this recipe
 # downloads it into memory (the `download` step; the browser writes the file only transiently to its private downloads folder and it is
 # deleted at once) and the portal stores it as the secret. The key id and the team id are read from the page and go to two other
@@ -25,9 +25,10 @@ params:
   - key: keyName
     label: Schluesselname
     labelEn: Key name
-    # At least one lowercase letter or hyphen: a name made of capitals and digits only could look like a key id (ten of them) to the page reader.
-    pattern: "^(?=.*[a-z-])[A-Za-z0-9][A-Za-z0-9 ._-]{0,29}$"
-    default: secret-desk-apns
+    # Live-verified: Apple accepts only letters, digits and spaces (a hyphen, underscore or @ & * ' " . is "Invalid name"). At least one
+    # lowercase letter: a name of capitals and digits only could look like a key id (ten of them) to the page reader.
+    pattern: "^(?=.*[a-z])[A-Za-z0-9][A-Za-z0-9 ]{0,29}$"
+    default: SecretDesk APNs
     help: "Name of the key at Apple. A key with this name that already exists is never replaced by a run (rotate it explicitly)."
   - key: keyIdEntry
     label: Eintrag fuer die Schluessel-ID
@@ -42,13 +43,14 @@ params:
     default: apple-developer-team-id
     help: "Inventory id of the entry that receives the team ID (10 characters). Must exist, same stage, with a target. Both Apple Developer key recipes may name the same entry."
 login:
-  # Signed in = the developer account area (not the sign-in page, which sits on the Apple ID host or under /login) and its
-  # "Certificates, IDs & Profiles" entry in the navigation (the live page also shows "Certificates, IDs, & Profiles"; the older
-  # "Identifiers" wording is kept as an alternative).
+  # Signed in = the developer account area (not the sign-in page, which sits on the Apple ID host or under /login) and the
+  # header with the account name and team id (live-verified marker, see the STATUS line).
   expect:
     all:
       - { url: "^https://developer\\.apple\\.com/account(?!/login)" }
-      - { visible: { role: link, name: '/^(Certificates,? (Identifiers|IDs),? (&|and) Profiles|Zertifikate,? (Kennungen|IDs),? (&|und) Profile)$/i', first: true } }
+      # Signed in: every page of the account area shows the name and team id in the header ("Jane Doe - ABCDE12345"). The side navigation
+      # items are not links and "Sign Out" sits in a closed menu, so neither is used.
+      - { visible: { css: 'header :text-matches("- [A-Z0-9]{10}$")', first: true } }
   # Guided sign-in: Apple ID, password, then the six-digit code. NOT VERIFIED against the live page (first run is supervised): every
   # selector below is a best guess from the public Apple sign-in layout (the email field, the arrow button, the password field, the
   # code boxes and the "Trust this browser" prompt). Without a verified form the human can still sign in in the browser window.
@@ -120,8 +122,15 @@ steps:
     unsupported: true
     when: { visible: { css: ':text-matches("(maximum number of|maximale Anzahl|Höchstanzahl)", "i")', first: true }, timeoutSeconds: 2 }
   - fill: { label: '/^(Key Name|Schlüsselname)$/i', value: "{{keyName}}", first: true }
-  # The service checkbox. APNs needs no configuration: the defaults (all environments, team-scoped) are kept.
+  # The service checkbox. Ticking it is not enough: the service is configured below (live-verified up to Continue).
   - check: { role: checkbox, name: '/^(Apple Push Notifications? service \(APNs\)|Apple Push Notification Service \(APNs\))/i', checked: true, first: true }
+  # APNs must be configured before Continue is enabled: environment "Sandbox & Production" (one key for staging and production; cannot
+  # be changed after saving) and the default key restriction "Team Scoped (All Topics)". The row is an li.
+  - click: { css: 'li:has-text("Apple Push Notifications service") button:text-matches("^(Configure|Konfigurieren)$", "i")', first: true }
+  - waitFor: { visible: { label: '/^(Environment|Umgebung)$/i', first: true }, timeoutSeconds: 30 }
+  - select: { label: '/^(Environment|Umgebung)$/i', value: "all", first: true }
+  - click: { role: button, name: '/^(Save|Sichern|Speichern)$/i', first: true }
+  - waitFor: { visible: { css: 'li:has-text("Apple Push Notifications service") button:text-matches("^(Edit|Bearbeiten)$", "i")', first: true }, timeoutSeconds: 30 }
   - screenshot: form-before
   - click: { role: button, name: '/^(Continue|Weiter)$/i', first: true }
   # Review page: Register creates the key (the step before this one only moved forward).
@@ -153,8 +162,8 @@ capture:
       entryParam: keyIdEntry
     # The team id (10 characters) shown in the header of every page of the account. Assumed: it is the only such text outside the main area.
     teamId:
-      find: { css: 'header :text-matches("^[A-Z0-9]{10}$")', first: true }
-      pattern: "^([A-Z0-9]{10})$"
+      find: { css: 'header :text-matches("- [A-Z0-9]{10}$")', first: true }
+      pattern: "- ([A-Z0-9]{10})$"
       entryParam: teamIdEntry
 revoke:
   steps:
