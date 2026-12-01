@@ -184,7 +184,8 @@ describe("Approvals page: agent actions v2", () => {
     expect(await screen.findByTestId("approval-code")).toHaveTextContent("K7M2QX9R");
     expect(portal.callsTo("POST", "approvals/ap-v2/reveal-code")).toHaveLength(1);
     expect(screen.getByText("Diesen Code nur in den Chat geben, wenn die Zusammenfassung stimmt.")).toBeInTheDocument();
-    expect(screen.getByText(t("approvals.codeValidUntil", { date: "02.01.2026, 11:05" }), { exact: false })).toBeInTheDocument();
+    // Timezone-independent: the hour depends on the machine's zone, the minutes do not.
+    expect(screen.getByText(/^Der Code gilt bis 02\.01\.2026, \d{2}:05 und nur einmal\.$/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: t("approvals.copyCode") }));
     expect(await screen.findByText(t("approvals.codeCopied"))).toBeInTheDocument();
     expect(await navigator.clipboard.readText()).toBe("K7M2QX9R");
