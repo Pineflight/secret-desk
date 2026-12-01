@@ -176,7 +176,7 @@ export async function setup(opts: SetupOptions = {}) {
   }) as unknown as typeof fetch;
   const rt = await createLocalRuntime(join(dir, "secret-desk.config.yaml"), {
     vault: null,
-    env: (opts.env ?? {}) as unknown as NodeJS.ProcessEnv,
+    env: { SECRET_DESK_LOGIN_CHECK_TIMEOUT_MS: "20", ...(opts.env ?? {}) } as unknown as NodeJS.ProcessEnv,
     fetch: recordingFetch,
     bundledRecipes: join(dir, "bundled"),
     automationDriver: opts.driver ?? (() => driverFor(world)),

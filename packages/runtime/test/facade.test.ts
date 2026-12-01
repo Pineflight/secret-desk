@@ -116,7 +116,8 @@ async function setup(opts: { outcome?: Outcome; signedIn?: boolean; landing?: st
   const key = randomBytes(32);
   const rt = await createRuntime(join(dir, "secret-desk.config.yaml"), {
     vault: vault ? new SecretVault({ file: join(dir, "vault.json"), keySource: { label: "test", key: async () => key } }) : null,
-    env: { GH_TEST: "ghp_x" } as unknown as NodeJS.ProcessEnv,
+    env: { GH_TEST: "ghp_x", SECRET_DESK_LOGIN_CHECK_TIMEOUT_MS: "20" } as unknown as NodeJS.ProcessEnv,
+    loginCheckTimeoutMs: 20,
     fetch: fetchMock,
     automationDriver: () => {
       const d = driverFor(site);

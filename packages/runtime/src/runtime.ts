@@ -42,6 +42,8 @@ export interface RuntimeOptions extends Omit<PortableRuntimeOptions, "vault" | "
   bundledRecipes?: string | null;
   /** Tests only: shortens the waits of a "Confirm access" step (GitHub Mobile, code check, tries). */
   automationAccess?: { mobileTimeoutMs?: number; submitTimeoutMs?: number; maxAttempts?: number };
+  /** Tests only: shortens the wait before a login check counts as signed out (a host reads `SECRET_DESK_LOGIN_CHECK_TIMEOUT_MS`). */
+  loginCheckTimeoutMs?: number;
 }
 
 /** Baut alles zusammen, was CLI, Portal und MCP-Server brauchen. Liest Konfiguration und Inventar, keine Werte. */
@@ -96,6 +98,7 @@ export async function createRuntime(configPath: string, options: RuntimeOptions 
           ...(bundledRecipes !== undefined ? { bundledDir: bundledRecipes } : {}),
           ...(automationAccess ? { access: automationAccess } : {}),
           ...(options.now ? { now: options.now } : {}),
+          ...(options.loginCheckTimeoutMs !== undefined ? { loginCheckTimeoutMs: options.loginCheckTimeoutMs } : {}),
         });
         await manager.load();
         return manager;

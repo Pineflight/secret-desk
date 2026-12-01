@@ -311,7 +311,7 @@ describe("confirmAccess step in a recipe run", () => {
         },
         access: { request: async () => ({ method: "mobile" }) },
       },
-      { pollMs: 2 },
+      { pollMs: 2, loginCheckTimeoutMs: 5 },
     );
     expect(hooked).toBe(1);
     expect(d.opened && d.closed).toBe(true);

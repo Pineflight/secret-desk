@@ -220,7 +220,7 @@ describe("recipe with several hosts: a run uses the host of its parameter", () =
     // Portal live, but the pages answer from the sandbox: login.expect names the live host, so the run asks for a sign-in.
     const ctl = new AbortController();
     let waited = 0;
-    const err = await runRecipe(recipe(), vars("live"), page("sandbox.acme.test"), { onWaitingForHuman: () => { waited += 1; ctl.abort(); } }, { signal: ctl.signal }).then(() => null, (x: unknown) => x);
+    const err = await runRecipe(recipe(), vars("live"), page("sandbox.acme.test"), { onWaitingForHuman: () => { waited += 1; ctl.abort(); } }, { signal: ctl.signal, loginCheckTimeoutMs: 5 }).then(() => null, (x: unknown) => x);
     expect(waited).toBe(1);
     expect((err as RecipeRunError).kind).toBe("abort");
   });

@@ -259,10 +259,10 @@ describe("a browser whose probes fail", () => {
         throw new Error("no url");
       }
     }
-    const d = new Flaky({ url: HOME, visible: ["css #signed-in"], pollMs: 1 });
+    const d = new Flaky({ url: HOME, visible: [], pollMs: 1 });
     const seen: string[] = [];
     const r = recipe([{ goto: HOME }], { login: { expect: { visible: { css: "#signed-in" } }, form: { start: "https://example.test/login", steps: [{ fill: { label: "Email", value: "{{login.username}}" } }, { fill: { label: "Password", value: "{{login.password}}" } }] } } });
-    await dryRunRecipe(r, VARS, d, { signIn: async () => undefined, onWaitingForHuman: (info) => void seen.push(info.url) });
+    await dryRunRecipe(r, VARS, d, { signIn: async () => undefined, onWaitingForHuman: (info) => { seen.push(info.url); d.visible.add("css #signed-in"); } }, { loginCheckTimeoutMs: 5 });
     expect(seen).toEqual([""]);
   });
 });
@@ -371,7 +371,7 @@ describe("sign-in", () => {
       signIn: async () => {
         throw boom;
       },
-    }).then(() => null, (e: unknown) => e);
+    }, { loginCheckTimeoutMs: 5 }).then(() => null, (e: unknown) => e);
     expect(err).toBe(boom);
   });
   it("shows the waiting address without a query, or nothing when the address is not valid", async () => {

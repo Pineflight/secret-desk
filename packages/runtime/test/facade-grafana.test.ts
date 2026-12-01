@@ -106,7 +106,8 @@ async function setup(opts: { signedIn?: boolean; apiStatus?: number } = {}) {
   }) as unknown as typeof fetch;
   const rt = await createRuntime(join(dir, "secret-desk.config.yaml"), {
     vault: null,
-    env: { GH_TEST: "ghp_x" } as unknown as NodeJS.ProcessEnv,
+    env: { GH_TEST: "ghp_x", SECRET_DESK_LOGIN_CHECK_TIMEOUT_MS: "20" } as unknown as NodeJS.ProcessEnv,
+    loginCheckTimeoutMs: 20,
     fetch: fetchMock,
     automationDriver: () => driverFor(site),
   });

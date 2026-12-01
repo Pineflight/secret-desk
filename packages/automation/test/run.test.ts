@@ -69,7 +69,7 @@ describe("runRecipe", () => {
       },
     });
     // Der "Mensch" meldet sich an, sobald der Hinweis kommt (kein Wanduhr-Timer).
-    const r = await runRecipe(sampleRecipe(), VARS, d, { onWaitingForHuman: (w) => { waits.push(w); d.url = "https://example.test/tokens"; } }, { pollMs: 5 });
+    const r = await runRecipe(sampleRecipe(), VARS, d, { onWaitingForHuman: (w) => { waits.push(w); d.url = "https://example.test/tokens"; } }, { pollMs: 5, loginCheckTimeoutMs: 5 });
     expect(r.value.reveal()).toBe(TOKEN);
     expect(waits).toEqual([{ kind: "login", reason: "Bitte anmelden", url: "https://example.test/login" }]);
     expect(gotos).toBe(2); // Zielseite nach der Anmeldung erneut geladen
@@ -77,7 +77,7 @@ describe("runRecipe", () => {
 
   it("aborts after the sign-in timeout", async () => {
     const d = formDriver({ on: (_e, dd) => void (dd.url = "https://example.test/login") });
-    const err = await runRecipe(sampleRecipe(), VARS, d, {}, { loginTimeoutMinutes: 0.0005, pollMs: 5 }).catch((e: unknown) => e);
+    const err = await runRecipe(sampleRecipe(), VARS, d, {}, { loginTimeoutMinutes: 0.0005, pollMs: 5, loginCheckTimeoutMs: 5 }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(RecipeRunError);
     expect((err as RecipeRunError).kind).toBe("timeout");
     expect((err as RecipeRunError).createdName).toBeUndefined();
@@ -87,7 +87,7 @@ describe("runRecipe", () => {
   it("respects the abort signal while waiting", async () => {
     const d = formDriver({ on: (_e, dd) => void (dd.url = "https://example.test/login") });
     const ac = new AbortController();
-    const err = await runRecipe(sampleRecipe(), VARS, d, { onWaitingForHuman: () => ac.abort() }, { signal: ac.signal, pollMs: 5 }).catch((e: unknown) => e);
+    const err = await runRecipe(sampleRecipe(), VARS, d, { onWaitingForHuman: () => ac.abort() }, { signal: ac.signal, pollMs: 5, loginCheckTimeoutMs: 5 }).catch((e: unknown) => e);
     expect((err as RecipeRunError).kind).toBe("abort");
   });
 
@@ -326,7 +326,7 @@ describe("when, optional steps, attribute capture and pause", () => {
   it("an optional click is skipped when the element does not appear", async () => {
     const d = driver();
     const r = recipe([{ click: { css: "#banner", optional: true, timeoutSeconds: 0.03 } }, { click: { css: "#a" } }]);
-    const res = await runRecipe(r, { ...VARS, mode: "sandbox" }, d, {}, { pollMs: 5 });
+    const res = await runRecipe(r, { ...VARS, mode: "sandbox" }, d, {}, { pollMs: 5, loginCheckTimeoutMs: 5 });
     expect(res.value.reveal()).toBe(TOKEN);
     expect(d.calls.some((c) => c.includes("#banner"))).toBe(false);
     expect(d.calls).toContain("click css #a");
@@ -334,7 +334,7 @@ describe("when, optional steps, attribute capture and pause", () => {
 
   it("an optional click is made when the element is there", async () => {
     const d = driver({ visible: ["css #banner", "css #a", ...FORM_VISIBLE] });
-    await runRecipe(recipe([{ click: { css: "#banner", optional: true, timeoutSeconds: 0.5 } }]), { ...VARS, mode: "sandbox" }, d, {}, { pollMs: 5 });
+    await runRecipe(recipe([{ click: { css: "#banner", optional: true, timeoutSeconds: 0.5 } }]), { ...VARS, mode: "sandbox" }, d, {}, { pollMs: 5, loginCheckTimeoutMs: 5 });
     expect(d.calls).toContain("click css #banner");
   });
 
@@ -365,7 +365,7 @@ describe("when, optional steps, attribute capture and pause", () => {
     const d = driver();
     const r = recipe([{ pause: { human: "Passwort bestaetigen", until: { hidden: { css: "#pw" } } } }]);
     d.visible.add("css #pw");
-    await runRecipe(r, { ...VARS, mode: "live" }, d, { onWaitingForHuman: (w) => { waits.push(w); d.visible.delete("css #pw"); } }, { pollMs: 5 });
+    await runRecipe(r, { ...VARS, mode: "live" }, d, { onWaitingForHuman: (w) => { waits.push(w); d.visible.delete("css #pw"); } }, { pollMs: 5, loginCheckTimeoutMs: 5 });
     expect(waits).toEqual([{ kind: "pause", reason: "Passwort bestaetigen", url: "https://example.test/start" }]);
   });
 });
@@ -378,7 +378,7 @@ describe("runRecipe: signed out where nobody sees the window", () => {
   it("ends at once with the kind signin when no hook is registered, naming no query and no value", async () => {
     const waits: HumanWait[] = [];
     const d = signedOut();
-    const err = (await runRecipe(withForm(), VARS, d, { onWaitingForHuman: (w) => void waits.push(w) }, { signInOutsideWindow: true, pollMs: 5 }).catch((e: unknown) => e)) as RecipeRunError;
+    const err = (await runRecipe(withForm(), VARS, d, { onWaitingForHuman: (w) => void waits.push(w) }, { signInOutsideWindow: true, pollMs: 5, loginCheckTimeoutMs: 5 }).catch((e: unknown) => e)) as RecipeRunError;
     expect(err).toBeInstanceOf(RecipeRunError);
     expect(err.kind).toBe("signin");
     expect(err.createdName).toBeUndefined();
@@ -412,24 +412,83 @@ describe("runRecipe: signed out where nobody sees the window", () => {
           (drv as FakeDriver).url = "https://example.test/tokens";
         },
       },
-      { signInOutsideWindow: true, pollMs: 5 },
+      { signInOutsideWindow: true, pollMs: 5, loginCheckTimeoutMs: 5 },
     );
     expect(called).toBe(1);
     expect(r.value.reveal()).toBe(TOKEN);
   });
 
   it("a hook that leaves the browser signed out still ends with signin, not a wait", async () => {
-    const err = (await runRecipe(withForm(), VARS, signedOut(), { signIn: async () => undefined }, { signInOutsideWindow: true, pollMs: 5 }).catch((e: unknown) => e)) as RecipeRunError;
+    const err = (await runRecipe(withForm(), VARS, signedOut(), { signIn: async () => undefined }, { signInOutsideWindow: true, pollMs: 5, loginCheckTimeoutMs: 5 }).catch((e: unknown) => e)) as RecipeRunError;
     expect(err.kind).toBe("signin");
   });
 
   it("a recipe without a guided sign-in keeps waiting for the human in the window", async () => {
-    const err = (await runRecipe(sampleRecipe(), VARS, signedOut(), {}, { signInOutsideWindow: true, loginTimeoutMinutes: 0.0005, pollMs: 5 }).catch((e: unknown) => e)) as RecipeRunError;
+    const err = (await runRecipe(sampleRecipe(), VARS, signedOut(), {}, { signInOutsideWindow: true, loginTimeoutMinutes: 0.0005, pollMs: 5, loginCheckTimeoutMs: 5 }).catch((e: unknown) => e)) as RecipeRunError;
     expect(err.kind).toBe("timeout");
   });
 
   it("without the option (a local window) it still waits", async () => {
-    const err = (await runRecipe(withForm(), VARS, signedOut(), {}, { loginTimeoutMinutes: 0.0005, pollMs: 5 }).catch((e: unknown) => e)) as RecipeRunError;
+    const err = (await runRecipe(withForm(), VARS, signedOut(), {}, { loginTimeoutMinutes: 0.0005, pollMs: 5, loginCheckTimeoutMs: 5 }).catch((e: unknown) => e)) as RecipeRunError;
+    expect(err.kind).toBe("timeout");
+  });
+});
+
+describe("runRecipe: the signed-in decision waits for a slow page", () => {
+  const FORM = { form: { start: "https://example.test/login", steps: [{ fill: { label: "Email", value: "{{login.username}}" } }, { fill: { label: "Password", value: "{{login.password}}" } }] } };
+  const withForm = () => sampleRecipe({ login: { expect: { url: "^https://example\\.test/tokens" }, message: "Bitte anmelden", ...FORM } });
+
+  it("continues as signed in when the login condition holds after 200 ms, without calling the sign-in hook", async () => {
+    let flipped = false;
+    const d = formDriver({
+      on: (e, dd) => {
+        // The account page is still loading: the first check sees no session, the session shows up 200 ms later.
+        if (e.action === "goto" && !flipped) {
+          dd.url = "https://example.test/loading";
+          flipped = true;
+          setTimeout(() => void (dd.url = TOKENS_URL), 200);
+        }
+        if (e.action === "click") {
+          dd.visible.add("css #tok");
+          dd.texts.set("css #tok", TOKEN);
+        }
+      },
+    });
+    let hookCalls = 0;
+    const r = await runRecipe(
+      withForm(),
+      VARS,
+      d,
+      { signIn: async () => void hookCalls++ },
+      { signInOutsideWindow: true, pollMs: 5, loginCheckTimeoutMs: 2000 },
+    );
+    expect(hookCalls).toBe(0);
+    expect(r.value.reveal()).toBe(TOKEN);
+  });
+
+  it("fails with the typed kind signin after the timeout when the login condition never holds", async () => {
+    const d = formDriver({ on: (_e, dd) => void (dd.url = "https://example.test/login?token=geheim") });
+    const started = Date.now();
+    const err = (await runRecipe(withForm(), VARS, d, {}, { signInOutsideWindow: true, pollMs: 5, loginCheckTimeoutMs: 50 }).catch((e: unknown) => e)) as RecipeRunError;
+    expect(err).toBeInstanceOf(RecipeRunError);
+    expect(err.kind).toBe("signin");
+    expect(err.message).toContain("example.test");
+    expect(err.message).not.toContain("geheim");
+    expect(Date.now() - started).toBeGreaterThanOrEqual(45);
+    expect(d.closed).toBe(true);
+  });
+});
+
+describe("runRecipe: a probe that throws counts as not signed in", () => {
+  it("waits for the human and ends with the timeout kind when every login probe throws", async () => {
+    class Broken extends FakeDriver {
+      override async isVisible(): Promise<boolean> {
+        throw new Error("probe failed");
+      }
+    }
+    const d = new Broken({ url: "https://example.test/tokens/new", visible: [], pollMs: 1 });
+    const err = (await runRecipe(sampleRecipe({ login: { expect: { visible: { css: "#signed-in" } }, message: "Bitte anmelden" } }), VARS, d, {}, { loginTimeoutMinutes: 0.0005, pollMs: 5, loginCheckTimeoutMs: 5 }).catch((e: unknown) => e)) as RecipeRunError;
+    expect(err).toBeInstanceOf(RecipeRunError);
     expect(err.kind).toBe("timeout");
   });
 });

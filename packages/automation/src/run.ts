@@ -40,6 +40,11 @@ export interface RunOptions {
   /** Abstand der Pruefungen beim Warten, Standard 250 ms. */
   pollMs?: number;
   /**
+   * How long the login condition may take to hold before the browser counts as signed out (a slow page loads late). Default 15000 ms.
+   * Tests shorten it.
+   */
+  loginCheckTimeoutMs?: number;
+  /**
    * Nobody watches the browser window (a remote browser). A signed-out browser at a recipe with a guided sign-in (`login.form`)
    * and no `signIn` hook then ends at once with the error kind `signin` instead of waiting for a window nobody sees; the portal
    * offers its own sign-in. Without it the run waits for the human in the window (a local browser).
@@ -462,8 +467,7 @@ class Runner {
     // Only called when the recipe has a login (the run starts logged in otherwise).
     const login = this.recipe.login!;
     const cond = resolveCondition(login.expect, this.vars);
-    const met = (): Promise<boolean> => conditionMet(this.driver, cond).catch(() => false);
-    if (!(await met())) {
+    if (!(await this.#signedIn(cond))) {
       if (this.hooks.signIn && login.form) {
         try {
           await this.hooks.signIn(this.driver);
@@ -472,11 +476,26 @@ class Runner {
         }
       }
       // Nobody sees the window (remote browser) and the portal has a sign-in for this recipe: end promptly and typed.
-      if (login.form && this.options.signInOutsideWindow && !(await met())) this.fail("signin", `Not signed in at ${this.recipe.host}. Sign in through the portal first, then run again.`);
+      if (login.form && this.options.signInOutsideWindow && !(await this.#signedIn(cond))) this.fail("signin", `Not signed in at ${this.recipe.host}. Sign in through the portal first, then run again.`);
       // Still signed out (no portal sign-in, or it left the browser elsewhere): the human does it in the browser window.
-      if (!(await met())) await this.#waitForHuman("login", login.message ?? "Bitte im Browserfenster anmelden (Passwort, 2FA, Bestaetigungen).", cond);
+      if (!(await this.#signedIn(cond))) await this.#waitForHuman("login", login.message ?? "Bitte im Browserfenster anmelden (Passwort, 2FA, Bestaetigungen).", cond);
     }
     this.#loggedIn = true;
+  }
+
+  /**
+   * Decides "signed in" tolerantly: a slow page (a Raspberry Pi) may still be loading the account page, so the login condition
+   * is polled for up to `loginCheckTimeoutMs` before the run concludes it is signed out. Resolves true as soon as it holds.
+   */
+  async #signedIn(cond: ResolvedCondition): Promise<boolean> {
+    const deadline = Date.now() + (this.options.loginCheckTimeoutMs ?? 15_000);
+    for (;;) {
+      this.#aborted();
+      if (await conditionMet(this.driver, cond).catch(() => false)) return true;
+      const left = deadline - Date.now();
+      if (left <= 0) return false;
+      await new Promise((r) => setTimeout(r, Math.min(500, left)));
+    }
   }
 
   /** A confirmation the provider may ask for (for example GitHub "Confirm access" or an identity verification): answered in the portal, or by the human in the browser window. */

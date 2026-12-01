@@ -421,7 +421,7 @@ async function revokeReplaced(rt: Runtime, recipe: Recipe, vars: Record<string, 
         onWaitingForHuman: () => rt.automation.update(RUN_KEY, { status: "waiting-human", text: "Waiting at GitHub." }),
         onResumed: () => rt.automation.update(RUN_KEY, { status: "running", needs: null, text: "Continuing." }),
       },
-      { loginTimeoutMinutes: rt.automation.loginTimeoutMinutes, signal, access: rt.automation.accessTiming },
+      { loginTimeoutMinutes: rt.automation.loginTimeoutMinutes, loginCheckTimeoutMs: rt.automation.loginCheckTimeoutMs, signal, access: rt.automation.accessTiming },
     );
     return { done: true };
   } catch (err) {
@@ -462,7 +462,7 @@ async function runTeamToken(rt: Runtime, recipe: Recipe, req: TeamTokenRequest, 
           else rt.automation.update(RUN_KEY, { step: { index: p.index, total: p.total } });
         },
       },
-      { loginTimeoutMinutes: rt.automation.loginTimeoutMinutes, signal, access: rt.automation.accessTiming },
+      { loginTimeoutMinutes: rt.automation.loginTimeoutMinutes, loginCheckTimeoutMs: rt.automation.loginCheckTimeoutMs, signal, access: rt.automation.accessTiming },
     );
     value = result.value;
     expires = result.expiresAt ?? new Date(now.getTime() + TEAM_TOKEN_DAYS * 86_400_000).toISOString().slice(0, 10);
