@@ -15,8 +15,11 @@ const DASHES = "-".repeat(5);
 const BODY_LINES = ["MIGTAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBHkwdwIBAQQgmadeUpFakeBodyLine", "AQID"];
 const PEM = `${DASHES}BEGIN PRIVATE KEY${DASHES}\n${BODY_LINES.join("\n")}\n${DASHES}END PRIVATE KEY${DASHES}\n`;
 
-/** The navigation entry that shows the App Store Connect shell is signed in. */
-const SHELL = 'link "Users and Access"';
+/** The side-navigation link that shows the App Store Connect shell is signed in (every page of Users and Access shows it). */
+const SHELL = 'link "/^(Integrations|Integrationen)$/i"';
+/** The Access dropdown (a token field, not a native select) and its menu items. */
+const ROLES_INPUT = 'css input[name="roles"]';
+const ROLE_NAMES = ["Admin", "App Manager", "Developer", "Finance", "Sales and Reports", "Customer Support", "Marketing"];
 const ROW = `css table tr:has-text("${NAME}")`;
 const DOWNLOAD_LINK = `${ROW} :is(a, button):text-matches("^(Download API Key|API-Schlüssel laden|API-Schlüssel herunterladen)$", "i")`;
 const KEY_ID_CELL = `${ROW} :text-matches("^[A-Z0-9]{10}$")`;
@@ -48,12 +51,12 @@ const vars = (over: Record<string, string> = {}) => ({
 interface Words {
   generate: string;
   field: string;
-  access: string;
+  roles: string[];
   submit: string;
   download: string;
 }
-const EN: Words = { generate: "Generate API Key", field: "Name", access: "Access", submit: "Generate", download: "Download" };
-const DE: Words = { generate: "API-Schlüssel generieren", field: "Name", access: "Zugriff", submit: "Generieren", download: "Herunterladen" };
+const EN: Words = { generate: "Generate API Key", field: "Name", roles: ROLE_NAMES, submit: "Generate", download: "Download" };
+const DE: Words = { generate: "API-Schlüssel generieren", field: "Name", roles: ROLE_NAMES.map((r) => r.replace("App Manager", "App-Manager")), submit: "Generieren", download: "Herunterladen" };
 
 /** A fake Integrations page: the key list, the generate dialog, the new row, and the download dialog. */
 function page(words: Words = EN, extra: Partial<ConstructorParameters<typeof FakeDriver>[0]> = {}, files: Record<string, string> = { [`button "${words.download}"`]: PEM }): FakeDriver {
@@ -64,7 +67,8 @@ function page(words: Words = EN, extra: Partial<ConstructorParameters<typeof Fak
     texts: { [KEY_ID_CELL]: KEY_ID, [ISSUER_CELL]: ISSUER },
     on: (e, d) => {
       if (e.action === "goto") d.url = e.key;
-      if (e.action === "click" && e.key === `button "${words.generate}"`) for (const v of [`Feld "${words.field}"`, `Feld "${words.access}"`, `button "${words.submit}"`]) d.visible.add(v);
+      if (e.action === "click" && e.key === `button "${words.generate}"`) for (const v of [`Feld "${words.field}"`, ROLES_INPUT, `button "${words.submit}"`]) d.visible.add(v);
+      if (e.action === "click" && e.key === ROLES_INPUT) for (const r of words.roles) d.visible.add(`menuitem "${r}"`);
       if (e.action === "click" && e.key === `button "${words.submit}"`) for (const v of [ROW, DOWNLOAD_LINK, KEY_ID_CELL, ISSUER_CELL]) d.visible.add(v);
       if (e.action === "click" && e.key === DOWNLOAD_LINK) d.visible.add(`button "${words.download}"`);
     },
@@ -89,7 +93,8 @@ describe("recipe app-store-connect-team-key", () => {
     ]);
     expect(d.calls).toContain(`goto ${LIST}`);
     expect(d.filled.get('Feld "Name"')).toBe(NAME);
-    expect(d.selected.get('Feld "Access"')).toBe("App Manager");
+    expect(d.calls).toContain(`click ${ROLES_INPUT}`);
+    expect(d.calls).toContain('click menuitem "App Manager"');
     expect(d.calls.indexOf(SUBMIT)).toBeGreaterThan(0);
     expect(d.calls.indexOf(SUBMIT)).toBeLessThan(d.calls.indexOf(`click ${DOWNLOAD_LINK}`));
     expect(r.screenshots.map((s) => s.name)).toEqual(["form-before", "nach-erzeugen"]);
@@ -102,16 +107,28 @@ describe("recipe app-store-connect-team-key", () => {
     const d = page(DE);
     const r = await runRecipe(recipe, vars({ access: "App-Manager" }), d);
     expect(r.value.reveal()).toBe(PEM.trim());
-    expect(d.selected.get('Feld "Zugriff"')).toBe("App-Manager");
+    expect(d.calls).toContain(`click ${ROLES_INPUT}`);
+    expect(d.calls).toContain('click menuitem "App-Manager"');
     expect(d.calls).toContain(SUBMIT);
   });
 
-  it("clicks the Team Keys tab when the page shows it", async () => {
+  it("clicks the Team Keys link when the page shows it (it is a link, not a tab)", async () => {
     const recipe = await load();
     const d = page(EN);
-    d.visible.add('tab "Team Keys"');
+    d.visible.add('link "/^(Team Keys|Teamschlüssel)$/i"');
     await runRecipe(recipe, vars(), d);
-    expect(d.calls.some((c) => c.startsWith("click tab"))).toBe(true);
+    expect(d.calls.some((c) => c.startsWith('click link "/^(Team Keys|Teamschlüssel)$/i"'))).toBe(true);
+  });
+
+  it("the access step opens the roles dropdown and clicks the menu item named like the access parameter", async () => {
+    const recipe = await load();
+    expect(recipeParamVars(recipe, { keyName: NAME }).access).toBe("App Manager");
+    const d = page(EN);
+    await runRecipe(recipe, vars({ access: "Developer" }), d);
+    const open = d.calls.indexOf(`click ${ROLES_INPUT}`);
+    expect(open).toBeGreaterThan(0);
+    expect(d.calls.indexOf('click menuitem "Developer"')).toBeGreaterThan(open);
+    expect(d.calls.some((c) => c === 'click menuitem "App Manager"')).toBe(false);
   });
 
   it("the dry run stops before the generate dialog submit and downloads nothing", async () => {
@@ -213,7 +230,8 @@ describe("recipe app-store-connect-team-key", () => {
     const d = page(EN, {
       on: (e, dd) => {
         if (e.action === "goto") dd.url = e.key;
-        if (e.action === "click" && e.key === 'button "Generate API Key"') for (const v of ['Feld "Name"', 'Feld "Access"', 'button "Generate"']) dd.visible.add(v);
+        if (e.action === "click" && e.key === 'button "Generate API Key"') for (const v of ['Feld "Name"', ROLES_INPUT, 'button "Generate"']) dd.visible.add(v);
+        if (e.action === "click" && e.key === ROLES_INPUT) for (const r of ROLE_NAMES) dd.visible.add(`menuitem "${r}"`);
         if (e.action === "click" && e.key === 'button "Generate"') dd.visible.add(ROW);
       },
     });
@@ -250,7 +268,7 @@ describe("recipe app-store-connect-team-key", () => {
     const url = new RegExp(all[0]!.url!);
     expect(url.test("https://appstoreconnect.apple.com/apps")).toBe(true);
     expect(url.test("https://appstoreconnect.apple.com/login")).toBe(false);
-    expect(describeSelector(all[1]!.visible!)).toMatch(/Users and Access/);
+    expect(describeSelector(all[1]!.visible!)).toBe('link "/^(Integrations|Integrationen)$/i"');
     expect(recipe.allowHosts).toContain("idmsa.apple.com");
   });
 
@@ -295,6 +313,11 @@ describe("sign-in check of app-store-connect-team-key", () => {
     expect(r.signedIn).toBe(true);
     expect(d.calls).toContain(`goto ${LIST}`);
     expect(d.calls.some((c) => c.startsWith("fill") || c.startsWith("click"))).toBe(false);
+  });
+  it("the signed-in check passes on the Integrations link alone (no Users and Access link exists on the live page)", async () => {
+    const recipe = await load();
+    const d = new FakeDriver({ url: "about:blank", visible: ['link "/^(Integrations|Integrationen)$/i"'], pollMs: 2, on: (e, dd) => void (e.action === "goto" && (dd.url = e.key)) });
+    expect((await checkSession(recipe, d, { timeoutSeconds: 0.2, pollMs: 2 })).signedIn).toBe(true);
   });
   it("reports signed out on the sign-in page", async () => {
     const recipe = await load();
