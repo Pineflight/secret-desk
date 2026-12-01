@@ -156,7 +156,7 @@ export function createBrowserProvider(opts: BrowserProviderOptions): BrowserProv
           const companions: CompanionValue[] = target !== "" && other ? [{ entryId: target, value: other }] : [];
           return { value: result.value, expiresAt: null, ...(companions.length ? { companions } : {}) };
         }
-        const created: CompanionValue[] = (result.companions ?? []).map((c) => ({ entryId: vars[c.entryParam]!.trim(), value: c.value })).filter((c) => c.entryId !== "");
+        const created: CompanionValue[] = (result.companions ?? []).map((c) => ({ entryId: vars[c.entryParam]!.trim(), value: c.value, ...(c.kind ? { kind: c.kind } : {}) })).filter((c) => c.entryId !== "");
         return { value: result.value, ...(result.externalId ? { externalId: result.externalId } : {}), ...(created.length ? { companions: created } : {}), expiresAt: result.expiresAt ?? null };
       } catch (err) {
         shots.delete(secretId);

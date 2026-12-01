@@ -62,6 +62,10 @@ const withSelector = <T extends z.ZodRawShape>(extra: T) =>
 /** Schritt fuer jeden Eintrag einer Liste, zum Beispiel jedes Repository. */
 const Each = z.enum(["repos"]).optional();
 
+
+/** A step after which something exists at the provider: a click marked createsToken, or a download whose click creates the key. */
+export const isCreating = (s: { [k: string]: unknown }): boolean => ("click" in s && (s["click"] as { createsToken?: boolean }).createsToken === true) || ("download" in s && (s["download"] as { createsToken?: boolean }).createsToken === true);
+
 const WhenVar = z
   .object({ var: z.string().min(1), equals: z.string().optional(), notEquals: z.string().optional() })
   .strict()
@@ -209,7 +213,21 @@ const stepVariants = {
    * `capture.externalId` says otherwise). A value that equals a recipe parameter (the key name) ends the run.
    */
   readId: z.object({ readId: withSelector({ pattern: Regex, timeoutSeconds: z.number().positive().max(120).optional() }), when: When }).strict(),
-  download: z.object({ download: withSelector({ pattern: Regex, timeoutSeconds: z.number().positive().max(120).optional() }), when: When }).strict(),
+  download: z
+    .object({
+      download: withSelector({
+        pattern: Regex,
+        timeoutSeconds: z.number().positive().max(120).optional(),
+        /** The click itself creates the key and starts the download (a dialog whose Create button hands out the file): it is the createsToken point. */
+        createsToken: z.boolean().optional(),
+        /** Only with createsToken: the name shown to the human when the run fails after this click (default: the variable `name`). */
+        createdName: z.string().min(1).optional(),
+      }).superRefine((v, ctx) => {
+        if (v.createdName !== undefined && !v.createsToken) ctx.addIssue({ code: "custom", message: "createdName belongs to createsToken: true only" });
+      }),
+      when: When,
+    })
+    .strict(),
   /**
    * Ends the run with this message (a variant the recipe does not support). Put it before the click that creates anything.
    * `unsupported: true`: the account or page cannot do what the recipe needs (not a broken recipe); the run ends as "unsupported".
@@ -413,6 +431,8 @@ const CaptureCompanionSchema = z
     pattern: Regex,
     /** The recipe parameter (declared under `params`) that holds the inventory id of the receiving entry. */
     entryParam: ParamKey,
+    /** `variable` for a public value (an e-mail address, a key id) that goes to a variable entry; default `secret`. */
+    kind: z.enum(["secret", "variable"]).optional(),
     timeoutSeconds: z.number().positive().max(600).default(30),
   })
   .strict();
@@ -541,7 +561,7 @@ export const RecipeSchema = z
     if (r.login?.methods) loginMethodProblems(r.login.methods, r.login.form !== undefined).forEach((p) => ctx.addIssue({ code: "custom", path: ["login", "methods", ...p.path], message: p.message }));
     if (r.capture.fallback) check(r.capture.fallback.steps, "fallback");
     if (r.kind === "create") {
-      const creates = r.steps.some((s) => "click" in s && s.click.createsToken === true);
+      const creates = r.steps.some(isCreating);
       if (!creates) ctx.addIssue({ code: "custom", path: ["steps"], message: "Ein click-Schritt braucht createsToken: true (der Punkt, ab dem beim Anbieter etwas entsteht)" });
       if (!r.capture.token) ctx.addIssue({ code: "custom", path: ["capture", "token"], message: "capture.token is required (kind create)" });
       for (const k of ["values", "pick", "companion", "fallback"] as const) {
@@ -553,7 +573,7 @@ export const RecipeSchema = z
         if (!r.params.some((p) => p.key === c.entryParam)) ctx.addIssue({ code: "custom", path: ["capture", "companions", name, "entryParam"], message: `capture.companions.${name} names the parameter ${c.entryParam}, which is not declared under params` });
       }
       // A download (and a key id read) belongs to a key that exists: after the click that creates it, never before; never in a revoke.
-      const firstCreate = r.steps.findIndex((s) => "click" in s && s.click.createsToken === true);
+      const firstCreate = r.steps.findIndex(isCreating);
       r.steps.forEach((s, i) => {
         if (("download" in s || "readId" in s) && i < firstCreate) ctx.addIssue({ code: "custom", path: ["steps", i], message: "A download or readId step must come after the createsToken click" });
       });
@@ -586,7 +606,7 @@ function readProblems(r: {
   if (c.externalId !== undefined) add(["capture", "externalId"], "A read recipe creates nothing, so there is no externalId");
   if (c.expires !== undefined) add(["capture", "expires"], "A read recipe has no expiry: the keys it reads do not expire through this recipe");
   if (r.revoke) add(["revoke"], "A read recipe has nothing to revoke");
-  const creating = (steps: Step[]): boolean => steps.some((s) => "click" in s && s.click.createsToken === true);
+  const creating = (steps: Step[]): boolean => steps.some(isCreating);
   if (creating(r.steps)) add(["steps"], "A read recipe must not create anything (no createsToken)");
   if (c.fallback && creating(c.fallback.steps)) add(["capture", "fallback", "steps"], "A read recipe must not create anything (no createsToken)");
   const stopping = (steps: Step[]): boolean => steps.some((s) => "click" in s && s.click.stopsDryRun === true);
