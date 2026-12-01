@@ -13,13 +13,13 @@ const VALIDITY_YEARS = 30;
 const entryParam = (key: string, label: string, labelEn: string, help: string, helpEn: string): ParamSpec => ({ key, label, labelEn, type: "string", required: true, pattern: ENTRY, help, helpEn });
 
 const specs: ParamSpec[] = [
-  entryParam("storePasswordEntry", "Eintrag fuer das Keystore-Passwort", "Entry for the keystore password", "Inventar-Id des Secrets, das das Keystore-Passwort bekommt.", "Inventory id of the secret that receives the keystore password."),
-  entryParam("keyAliasEntry", "Eintrag fuer den Schluessel-Alias", "Entry for the key alias", "Inventar-Id des Secrets, das den Alias bekommt.", "Inventory id of the secret that receives the key alias."),
-  entryParam("keyPasswordEntry", "Eintrag fuer das Schluessel-Passwort", "Entry for the key password", "Inventar-Id des Secrets, das das Schluessel-Passwort bekommt.", "Inventory id of the secret that receives the key password."),
+  entryParam("storePasswordSecret", "Eintrag fuer das Keystore-Passwort", "Entry for the keystore password", "Inventar-Id des Secrets, das das Keystore-Passwort bekommt.", "Inventory id of the secret that receives the keystore password."),
+  entryParam("keyAliasSecret", "Eintrag fuer den Schluessel-Alias", "Entry for the key alias", "Inventar-Id des Secrets, das den Alias bekommt.", "Inventory id of the secret that receives the key alias."),
+  entryParam("keyPasswordSecret", "Eintrag fuer das Schluessel-Passwort", "Entry for the key password", "Inventar-Id des Secrets, das das Schluessel-Passwort bekommt.", "Inventory id of the secret that receives the key password."),
   entryParam("sha256Variable", "Variable fuer den SHA-256-Fingerabdruck", "Variable for the SHA-256 fingerprint", "Inventar-Id der Variable fuer den Zertifikat-Fingerabdruck (SHA-256, nicht geheim).", "Inventory id of the variable for the certificate fingerprint (SHA-256, not secret)."),
   entryParam("sha1Variable", "Variable fuer den SHA-1-Fingerabdruck", "Variable for the SHA-1 fingerprint", "Inventar-Id der Variable fuer den Zertifikat-Fingerabdruck (SHA-1, nicht geheim).", "Inventory id of the variable for the certificate fingerprint (SHA-1, not secret)."),
   { key: "alias", label: "Schluessel-Alias", labelEn: "Key alias", type: "string", required: false, pattern: "^[a-z][a-z0-9-]{1,30}$", help: "Alias des Schluessels im Keystore, Standard upload.", helpEn: "Alias of the key in the keystore, default upload." },
-  { key: "organization", label: "Organisation im Zertifikat", labelEn: "Organization in the certificate", type: "string", required: false, pattern: "^[A-Za-z0-9][A-Za-z0-9 .-]{0,40}$", help: "Standard Pineflight.", helpEn: "Default Pineflight." },
+  { key: "organization", label: "Organisation im Zertifikat", labelEn: "Organization in the certificate", type: "string", required: false, pattern: "^[A-Za-z0-9][A-Za-z0-9 .-]{0,40}$", help: "Standard Example Org.", helpEn: "Default Example Org." },
   { key: "rotate", label: "Rotation bestaetigt", labelEn: "Rotation confirmed", type: "string", required: false, pattern: "^confirmed$", help: "Nur mit dem Wert confirmed erlaubt, einen vorhandenen Upload-Schluessel zu ersetzen. Ein Upload-Schluessel laesst sich nur ueber den Google-Play-Support zuruecksetzen.", helpEn: "Only the value confirmed allows replacing an existing upload key. An upload key can only be reset through Google Play support." },
 ];
 
@@ -85,9 +85,9 @@ export function assertDescribes(ks: GeneratedKeystore, seen: { aliases: string[]
 }
 
 const entries = (p: Record<string, unknown>) => ({
-  storePassword: requireString(ID, p, "storePasswordEntry"),
-  keyAlias: requireString(ID, p, "keyAliasEntry"),
-  keyPassword: requireString(ID, p, "keyPasswordEntry"),
+  storePassword: requireString(ID, p, "storePasswordSecret"),
+  keyAlias: requireString(ID, p, "keyAliasSecret"),
+  keyPassword: requireString(ID, p, "keyPasswordSecret"),
   sha256: requireString(ID, p, "sha256Variable"),
   sha1: requireString(ID, p, "sha1Variable"),
 });
@@ -97,7 +97,7 @@ export const androidKeystoreProvider: Provider = {
   label: "Android upload keystore (generated locally, nobody sees it)",
   kind: "automatic",
   params: specs,
-  companionParams: ["storePasswordEntry", "keyAliasEntry", "keyPasswordEntry", "sha256Variable", "sha1Variable"],
+  companionParams: ["storePasswordSecret", "keyAliasSecret", "keyPasswordSecret", "sha256Variable", "sha1Variable"],
   async issue(ctx) {
     const target = entries(ctx.params);
     // An upload key cannot be replaced by the app owner: Google Play support has to reset it. An entry that already recorded a
@@ -106,7 +106,7 @@ export const androidKeystoreProvider: Provider = {
       throw new ProviderError(ID, null, "A keystore was already issued for this entry. An upload key can only be reset through Google Play support: set the parameter rotate to confirmed only after that reset was agreed.");
     }
     const alias = optionalString(ID, ctx.params, "alias") ?? "upload";
-    const organization = optionalString(ID, ctx.params, "organization") ?? "Pineflight";
+    const organization = optionalString(ID, ctx.params, "organization") ?? "Example Org";
     const ks = generateKeystore({ alias, organization, now: ctx.now });
     // Checked before anything is shown: the keystore opens with its password and carries the alias and the fingerprint we report.
     const seen = inspectKeystore(ks.keystoreBase64, ks.password);

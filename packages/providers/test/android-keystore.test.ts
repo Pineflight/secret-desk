@@ -8,7 +8,7 @@ import { androidKeystoreProvider as p, assertDescribes, generateKeystore, inspec
 import { ProviderError } from "../src/http.js";
 import { issueCtx, mockFetch, secretEntry, verifyCtx } from "./helpers.js";
 
-const params = { storePasswordEntry: "android-store-password", keyAliasEntry: "android-key-alias", keyPasswordEntry: "android-key-password", sha256Variable: "android-sha256", sha1Variable: "android-sha1" };
+const params = { storePasswordSecret: "android-store-password", keyAliasSecret: "android-key-alias", keyPasswordSecret: "android-key-password", sha256Variable: "android-sha256", sha1Variable: "android-sha1" };
 const ctxWith = (extra: Record<string, unknown>, secret: Record<string, unknown> = {}) => ({ ...issueCtx(mockFetch().fetch, { ...params, ...extra }), secret: secretEntry(secret) });
 
 describe("android-upload-keystore", () => {
@@ -54,7 +54,7 @@ describe("android-upload-keystore", () => {
   });
   it("the keystore opens with keytool when Java is installed", async (t) => {
     if (spawnSync("keytool", ["-help"], { stdio: "ignore" }).status !== 0) return t.skip();
-    const ks = generateKeystore({ alias: "upload", organization: "Pineflight", now: new Date() });
+    const ks = generateKeystore({ alias: "upload", organization: "Example Org", now: new Date() });
     const dir = mkdtempSync(join(tmpdir(), "ks-"));
     try {
       writeFileSync(join(dir, "k.p12"), Buffer.from(ks.keystoreBase64, "base64"));
@@ -67,7 +67,7 @@ describe("android-upload-keystore", () => {
     }
   });
   it("inspect rejects a wrong password and a keystore without a key", () => {
-    const ks = generateKeystore({ alias: "upload", organization: "Pineflight", now: new Date() });
+    const ks = generateKeystore({ alias: "upload", organization: "Example Org", now: new Date() });
     expect(() => inspectKeystore(ks.keystoreBase64, "wrong")).toThrow();
     const keys = forge.pki.rsa.generateKeyPair(512);
     const cert = forge.pki.createCertificate();
@@ -85,7 +85,7 @@ describe("android-upload-keystore", () => {
     expect(inspectKeystore(Buffer.from(der, "binary").toString("base64"), "pw").aliases).toEqual([""]);
   });
   it("assertDescribes rejects another fingerprint or alias", () => {
-    const ks = generateKeystore({ alias: "upload", organization: "Pineflight", now: new Date() });
+    const ks = generateKeystore({ alias: "upload", organization: "Example Org", now: new Date() });
     expect(() => assertDescribes(ks, { aliases: ["upload"], sha256: ks.sha256 })).not.toThrow();
     expect(() => assertDescribes(ks, { aliases: ["upload"], sha256: "00" })).toThrow(ProviderError);
     expect(() => assertDescribes(ks, { aliases: ["other"], sha256: ks.sha256 })).toThrow(ProviderError);
@@ -96,7 +96,7 @@ describe("android-upload-keystore", () => {
     expect(randomPassword()).not.toBe(randomPassword());
   });
   it("verify flags a malformed value and always warns about the reset rule", async () => {
-    const ks = generateKeystore({ alias: "upload", organization: "Pineflight", now: new Date() });
+    const ks = generateKeystore({ alias: "upload", organization: "Example Org", now: new Date() });
     const good = await p.verify!(verifyCtx(mockFetch().fetch, params, { value: ks.keystoreBase64 }));
     expect(good.find((c) => c.id === "shape")!.status).toBe("pass");
     const bad = await p.verify!(verifyCtx(mockFetch().fetch, params, { value: "not base64!" }));
