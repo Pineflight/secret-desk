@@ -19,6 +19,7 @@ import {
   TeamBundleError,
   TeamSyncError,
   VariableError,
+  VariableAgentPatchSchema,
   VariablePatchSchema,
   deleteConnectionLabel,
   mergeTeamBundle,
@@ -312,7 +313,8 @@ const common: [string, RegExp, Handler][] = [
   ["GET", /^variables\/([^/]+)\/status$/, ({ rt, params }) => inspectVariableLive(rt, params[0]!)],
   // Strikt: nur Sollwert und Beschreibung. stage, places, id, name sind keine Felder dieser Route (400 statt stillem Ignorieren).
   ["PATCH", /^variables\/([^/]+)$/, ({ rt, actor, params, body }) => {
-    const { acknowledgedPublic, ...patch } = parseInput(VariablePatchSchema, body);
+    // An agent may not change the load source (`from`): its schema does not have the field.
+    const { acknowledgedPublic, ...patch } = parseInput(actor.kind === "agent" ? VariableAgentPatchSchema : VariablePatchSchema, body);
     return updateVariable(rt, actor, params[0]!, patch as never, { acknowledgedPublic: acknowledgedPublic === true });
   }],
   ["POST", /^variables\/([^/]+)\/apply$/, ({ rt, actor, params, body }) => requestApplyVariable(rt, actor, params[0]!, { ...(optStr(body, "reason") ? { reason: optStr(body, "reason")! } : {}), acknowledgedPublic: body.acknowledgedPublic === true })],
@@ -492,12 +494,14 @@ const templateStages = (c: Ctx): string[] => {
   const t = c.rt.inventory.data.envTemplates.find((x) => x.id === pathId(c));
   return t ? [t.stage] : [];
 };
-/** `env-export` names a stage, or a template whose stage counts. */
+/**
+ * `env-export` touches the stage it names, or the default dev stage when it names none (that is the stage the export runs with), and
+ * the stage of the template it names: all of them are checked against the token scope and the policy.
+ */
 const exportStages = (c: Ctx): string[] => {
-  const stage = optStr(c.body, "stage");
-  if (stage) return [stage];
+  const stage = optStr(c.body, "stage") ?? c.rt.inventory.stages.find((d) => d.kind === "dev")?.id ?? "dev";
   const t = c.rt.inventory.data.envTemplates.find((x) => x.id === optStr(c.body, "template"));
-  return t ? [t.stage] : [];
+  return [...new Set([stage, ...(t ? [t.stage] : [])])];
 };
 
 /** Keyed by method and route pattern (slashes unescaped). `agentLegacyRoutes` checks every route of `common` against it. */
@@ -801,7 +805,7 @@ export async function route(req: Request, deps: RouterDeps): Promise<Response> {
     const itemKey = sanitizeAgentLabel(req.headers.get("x-item-key"), "");
     // A scoped token is the identity of the agent: the name an agent sends is a label it can change at will. The token goes along as the
     // principal, so "the same agent" holds for two names under one token. The legacy token names no agent and gets none.
-    actor = { kind: "agent", name: sanitizeAgentName(req.headers.get("x-agent-name")), ...(session ? { session } : {}), ...(itemKey ? { itemKey } : {}), ...(isLegacyScope(tokenScope) ? {} : { principalId: `token:${tokenScope.name}` }), tokenScope };
+    actor = { kind: "agent", name: sanitizeAgentName(req.headers.get("x-agent-name")), ...(session ? { session } : {}), ...(itemKey ? { itemKey } : {}), ...(isLegacyScope(tokenScope) ? {} : { principalId: `token:${tokenScope.id ?? tokenScope.name}` }), tokenScope };
   } else {
     // Beleg-Bilder werden per <img> geladen und koennen keinen CSRF-Header senden: nur lesend, nur mit Cookie.
     const imageRead = req.method === "GET" && /^evidence\/[^/]+\/[^/]+\/(svg|attachments\/[^/]+)$/.test(path);

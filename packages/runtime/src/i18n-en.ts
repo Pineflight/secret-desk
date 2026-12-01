@@ -892,6 +892,8 @@ const EXACT_ENTRIES: ReadonlyArray<readonly [string, string]> = [
   ["Eine gewaehlte Zeile gibt es im Plan nicht oder sie wird uebersprungen.", "A chosen line is not in the plan or is skipped."],
   ["Im Team-Repository gibt es keine Team-Datei.", "There is no team file in the team repository."],
   ["Team-Datei aus dem Repository in das Inventar uebernehmen (nur Hinzufuegen)", "Take the team file of the repository into the inventory (add only)"],
+  ["Team-Datei aus dem Repository in das Inventar uebernehmen (nur Hinzufuegen). Die Datei bringt Neues mit, das ein Agent nicht selbst anlegen darf: neue Stages, Live-Ziele, Adressen in params oder neue Anbieter.", "Take the team file of the repository into the inventory (add only). The file brings in something an agent may not create itself: new stages, live targets, addresses in params or new providers."],
+  ["Die Quelle einer Variablen (from) aendert nur ein Mensch im Portal.", "Only a human changes the source (from) of a variable, in the portal."],
   ["Inventar (ohne Werte) als Team-Datei ins Repository schieben", "Push the inventory (without values) to the repository as the team file"],
   ["Den Freigabe-Code zeigt nur ein Mensch im Portal.", "Only a human shows the approval code, in the portal."],
   ["Fuer diese Anfrage gibt es keinen Code.", "This request has no code."],
@@ -951,6 +953,9 @@ const PATTERN_ENTRIES: ReadonlyArray<PatternEntry> = [
   [/^Stage (\S+) braucht eine Freigabe des Nutzers\.$/, "Stage $1 needs the user's approval."],
   [/^Agenten legen keine Eintraege an, deren Ziele in anderen Stages liegen \((.+)\)\.$/, "Agents do not create entries whose targets lie in other stages ($1)."],
   [/^Agenten legen keine Variablen an, deren Ziele in einer Live-Stage liegen \((.+)\)\.$/, "Agents do not create variables whose targets lie in a live stage ($1)."],
+  [/^Stage (\S+): Aenderungen an Eintraegen dieser Stage macht ein Mensch im Portal, ein Agent darf sie nicht vornehmen\.$/, "Stage $1: changes to entries of this stage are made by a human in the portal; an agent may not make them."],
+  [/^Es warten schon (\d+) Freigaben dieses Tokens\. Erst der Nutzer entscheidet ueber die offenen\.$/, "$1 approvals of this token are already waiting. The user decides on the open ones first."],
+  [/^Es warten schon (\d+) Freigaben von Agenten\. Erst der Nutzer entscheidet ueber die offenen\.$/, "$1 approvals of agents are already waiting. The user decides on the open ones first."],
   [/^Es warten schon (\d+) Freigaben dieses Agenten\. Erst der Nutzer entscheidet ueber die offenen\.$/, "$1 approvals of this agent are already waiting. The user decides on the open ones first."],
   // Stripe pro Konto und Modus
   [/^Antwort ohne Wert: bei Cloudflare koennte ein verwaister Token bestehen \(Kennung (\S+)\)\. Im Dashboard pruefen und widerrufen\.$/, "Answer without a value: an orphaned token may exist at Cloudflare (id $1). Check the dashboard and revoke it."],

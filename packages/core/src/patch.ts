@@ -50,17 +50,21 @@ export const SecretAgentCreateSchema = z.strictObject(agentCreateShape);
 
 export const VariableAgentCreateSchema = z.strictObject(VariableSchema.shape);
 
-/** Aenderung einer Variablen (Mensch und Agent gleich): nur Sollwert und Beschreibung, nie Stage oder Ziele. */
-export const VariablePatchSchema = z.strictObject({
+const variablePatchShape = {
   value: z.string().max(1000).nullable().optional(),
   description: z.string().max(500).nullable().optional(),
   owner: z.string().max(80).nullable().optional(),
   link: WebUrl.nullable().optional(),
   tags: z.array(Tag).max(12).nullable().optional(),
-  from: VariableSourceSchema.nullable().optional(),
   acknowledgedPublic: z.boolean().optional(),
-});
+} as const;
+
+/** Change of a variable by a human: expected value, description and the load source, never stage or places. */
+export const VariablePatchSchema = z.strictObject({ ...variablePatchShape, from: VariableSourceSchema.nullable().optional() });
 export type VariablePatch = z.infer<typeof VariablePatchSchema>;
+
+/** Change of a variable by an agent: the same without `from` (an agent never changes where a value is loaded from). */
+export const VariableAgentPatchSchema = z.strictObject(variablePatchShape);
 
 /** Wie parse, aber als InventoryError mit deutscher Meldung. Unbekannte Felder werden benannt. */
 export function parseInput<S extends z.ZodType>(schema: S, input: unknown): z.output<S> {

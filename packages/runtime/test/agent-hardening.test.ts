@@ -1,3 +1,4 @@
+import { parseTeamBundle } from "@secret-desk/core";
 import { describe, expect, it, vi } from "vitest";
 import { PolicyError, addSecret, addVariable, requestApplyVariable, requestIssuance, resolveApproval, type Actor } from "../src/agent-api-core.js";
 import {
@@ -25,6 +26,7 @@ import { INVENTORY, agentWorld, claude, codex, human } from "./helpers/agent-wor
 vi.mock("../src/team-sync.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../src/team-sync.js")>()),
   checkTeamSync: vi.fn(),
+  readTeamBundle: vi.fn(),
   applyTeamSync: vi.fn(),
   planTeamPush: vi.fn(),
   pushTeamSync: vi.fn(),
@@ -48,6 +50,12 @@ variables:
 const pending = (r: unknown): PendingApprovalResult => {
   expect(r).toMatchObject({ status: "pending-approval" });
   return r as PendingApprovalResult;
+};
+
+/** The repository holds a team file with this sha and content: what a pull reads and what the binding checks later. */
+const mockRemote = (sha: string, bundle = parseTeamBundle("version: 1\n")): void => {
+  vi.mocked(team.checkTeamSync).mockResolvedValue({ state: "remote-new", remoteSha: sha, diff: null, checkedAt: "2031-01-01T10:00:00.000Z" } as never);
+  vi.mocked(team.readTeamBundle).mockResolvedValue({ sha, bundle });
 };
 
 const token = (name: string, tools: string[] = ["*"], stages: string[] = ["*"]): Actor => ({ ...claude, tokenScope: { name, tools, stages } });
@@ -133,7 +141,7 @@ describe("H2: the stage an action touches is the strictest of the entry and its 
 describe("M1: team pull and push look at every stage in use", () => {
   it("a token scope that does not cover a stage in use refuses, even when no live stage holds entries", async () => {
     const { rt } = await agentWorld({ inventory: "version: 1\nsecrets:\n  - { id: stg-hex, name: STG_HEX, stage: staging, service: x, provider: random-hex, expiry: none, places: [{ repo: acme-app, scope: repository }] }\n  - { id: dev-hex, name: DEV_HEX, stage: dev, service: x, provider: random-hex, expiry: none, places: [{ repo: acme-app, scope: repository }] }\n" });
-    vi.mocked(team.checkTeamSync).mockResolvedValue({ state: "remote-new", remoteSha: "sha-1", diff: null, checkedAt: "2031-01-01T10:00:00.000Z" } as never);
+    mockRemote("sha-1");
     vi.mocked(team.planTeamPush).mockResolvedValue({ diff: { empty: false }, remoteSha: "remote-1", localHash: "local-1", strategy: "direct", targetBranch: "main" } as never);
     const narrow = token("dev-only", ["team_pull", "team_push"], ["dev"]);
     await expect(teamPull(rt, narrow)).rejects.toMatchObject({ code: "scope-stage" });
@@ -230,7 +238,7 @@ describe("lows", () => {
 
   it("team actions on an inventory without entries touch no stage and run directly", async () => {
     const { rt } = await agentWorld({ inventory: "version: 1\n" });
-    vi.mocked(team.checkTeamSync).mockResolvedValue({ state: "remote-new", remoteSha: "sha-1", diff: null, checkedAt: "2031-01-01T10:00:00.000Z" } as never);
+    mockRemote("sha-1");
     vi.mocked(team.planTeamPush).mockResolvedValue({ diff: { empty: false }, remoteSha: "remote-1", localHash: "local-1", strategy: "direct", targetBranch: "main" } as never);
     vi.mocked(team.applyTeamSync).mockResolvedValue({ added: [], skipped: [], resolution: "merge" } as never);
     vi.mocked(team.pushTeamSync).mockResolvedValue({ pushed: true } as never);
@@ -281,10 +289,10 @@ describe("lows", () => {
     expect(audit.entries.map((e) => [e.tool, e.outcome, e.stage, e.targetIds])).toEqual([["add_secret", "ok", "dev", ["x"]]]);
     await gateLegacyRoute(rt, human, "add_secret", ["production"]);
     await expect(gateLegacyRoute(rt, token("r", ["plan_run"]), "read_inventory")).rejects.toMatchObject({ code: "scope-tool" });
-    // The stage rule "direct or approval" does not apply to these routes (they only edit the inventory); the scope does.
-    await gateLegacyRoute(rt, claude, "update_secret", ["production"], ["y"]);
+    // These routes only edit the inventory and have no approval: an edit in a stage that needs one is refused (SD-129 review 2, HIGH-1).
+    await expect(gateLegacyRoute(rt, claude, "update_secret", ["production"], ["y"])).rejects.toMatchObject({ code: "approval-stage" });
     await expect(gateLegacyRoute(rt, token("narrow", ["update_secret"], ["dev"]), "update_secret", ["production"], ["z"])).rejects.toMatchObject({ code: "scope-stage" });
     await expect(gateLegacyRoute(rt, claude, "delete_all")).rejects.toBeInstanceOf(PolicyError);
-    expect(audit.entries.map((e) => [e.tool, e.outcome])).toEqual([["add_secret", "ok"], ["read_inventory", "denied"], ["update_secret", "ok"], ["update_secret", "denied"], ["delete_all", "denied"]]);
+    expect(audit.entries.map((e) => [e.tool, e.outcome])).toEqual([["add_secret", "ok"], ["read_inventory", "denied"], ["update_secret", "denied"], ["update_secret", "denied"], ["delete_all", "denied"]]);
   });
 });

@@ -16,6 +16,8 @@ const KNOWN_TOOLS: readonly string[] = [...READ_TOOLS, ...MUTATING_TOOLS];
 /** What the store keeps about a token (the hash is never shown by `list`). */
 export interface AgentTokenRecord {
   name: string;
+  /** Unique per creation: the principal id of the agent identity. Absent in files written before it existed (the name stands in). */
+  id?: string;
   /** Tool ids without the `desk_` prefix, or `*`. */
   tools: string[];
   /** Stage ids, or `*`. */
@@ -69,6 +71,8 @@ export class AgentTokenStore {
 
   async #write(doc: Document): Promise<void> {
     await mkdir(this.#dir, { recursive: true, mode: 0o700 });
+    // A folder made earlier (or by something else) may be looser than 700: tightened, best effort (it may belong to somebody else).
+    await chmod(this.#dir, 0o700).catch(() => undefined);
     const tmp = `${this.file}.${randomBytes(4).toString("hex")}.tmp`;
     await writeFile(tmp, `${JSON.stringify(doc, null, 2)}\n`, { mode: 0o600 });
     await rename(tmp, this.file);
@@ -96,7 +100,7 @@ export class AgentTokenStore {
     // Only the owner enters these folders: a process of the same user outside the owner's tools is the agent sandbox's business (docs/SECURITY-MODEL.md).
     const tokenDir = join(this.#dir, "agent-tokens");
     await mkdir(tokenDir, { recursive: true, mode: 0o700 });
-    await chmod(tokenDir, 0o700);
+    await chmod(tokenDir, 0o700).catch(() => undefined);
     // `wx`: an existing file (of a revoked token with the same name, or something else) is never overwritten.
     try {
       await writeFile(file, `${secret}\n`, { mode: 0o600, flag: "wx" });
@@ -104,7 +108,7 @@ export class AgentTokenStore {
       throw new PolicyError(`Die Token-Datei gibt es schon: ${file}`);
     }
     doc.tokens = doc.tokens.filter((t) => t.name !== input.name);
-    doc.tokens.push({ name: input.name, tools, stages, expires, createdAt: this.#now().toISOString(), revoked: false, hash: sha256(secret) });
+    doc.tokens.push({ name: input.name, id: randomBytes(8).toString("hex"), tools, stages, expires, createdAt: this.#now().toISOString(), revoked: false, hash: sha256(secret) });
     await this.#write(doc);
     return { name: input.name, file };
   }
@@ -120,7 +124,7 @@ export class AgentTokenStore {
     for (const t of (await this.#read()).tokens) {
       if (constantTimeEqual(wanted, t.hash) && !t.revoked && (t.expires === null || Date.parse(t.expires) > nowMs)) found = t;
     }
-    return found ? { name: found.name, tools: [...found.tools], stages: [...found.stages] } : null;
+    return found ? { name: found.name, ...(found.id ? { id: found.id } : {}), tools: [...found.tools], stages: [...found.stages] } : null;
   }
 
   /** Every token without its hash. */

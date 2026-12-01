@@ -22,6 +22,7 @@ import {
   writeTeamSyncState,
   type BundleDiff,
   type ConnectionHost,
+  type Inventory,
   type TeamSyncConfig,
 } from "@secret-desk/core";
 import { authorizeSystem } from "./agent-api.js";
@@ -268,6 +269,15 @@ export async function checkTeamSync(rt: Runtime, now: Date = new Date()): Promis
     }
     rt.teamSyncMemo.lastCheck = check;
     return check;
+  });
+}
+
+/** The team file of the repository, parsed (read only, nothing is applied): its sha and the inventory it describes. Null when there is no file. */
+export async function readTeamBundle(rt: Runtime): Promise<{ sha: string; bundle: Inventory } | null> {
+  const c = requireConfig(rt);
+  return guarded(rt, async () => {
+    const remote = await fetchRemote(c, await openSession(rt, c));
+    return remote ? { sha: remote.sha, bundle: parseTeamBundle(remote.text) } : null;
   });
 }
 

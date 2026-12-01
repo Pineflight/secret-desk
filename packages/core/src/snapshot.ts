@@ -44,5 +44,6 @@ export function secretApprovalSnapshot(secret: SecretEntry): ApprovalSnapshot {
 
 export function variableApprovalSnapshot(v: VariableEntry): ApprovalSnapshot {
   const view = { variable: v.id, name: v.name, value: v.value, stage: v.stage, places: v.places.map(placeLabel) };
-  return { hash: hashOf({ view, places: v.places }), view };
+  // The load source is part of the binding (not of the view): a change of `from` after the approval makes the approval stale.
+  return { hash: hashOf({ view, places: v.places, from: v.from ?? null }), view };
 }

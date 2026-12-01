@@ -1,4 +1,4 @@
-import { InventoryError } from "@secret-desk/core";
+import { InventoryError, parseTeamBundle } from "@secret-desk/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   IssuanceGoneError,
@@ -40,6 +40,7 @@ import { INVENTORY_NO_LIVE, agentWorld, claude, codex, human } from "./helpers/a
 vi.mock("../src/team-sync.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../src/team-sync.js")>()),
   checkTeamSync: vi.fn(),
+  readTeamBundle: vi.fn(),
   applyTeamSync: vi.fn(),
   planTeamPush: vi.fn(),
   pushTeamSync: vi.fn(),
@@ -49,6 +50,7 @@ const team = await import("../src/team-sync.js");
 afterEach(() => {
   vi.restoreAllMocks();
   vi.mocked(team.checkTeamSync).mockReset();
+  vi.mocked(team.readTeamBundle).mockReset();
   vi.mocked(team.applyTeamSync).mockReset();
   vi.mocked(team.planTeamPush).mockReset();
   vi.mocked(team.pushTeamSync).mockReset();
@@ -338,12 +340,16 @@ describe("executeApproval: code mode", () => {
     const { code } = await revealApprovalCode(rt, human, req.approvalId);
     rt.config.policy.agents.enabled = false;
     await expect(executeApproval(rt, claude, { approvalId: req.approvalId, code })).rejects.toThrow(/abgeschaltet/);
+    // The switch also ended the approval: it does not come back when the switch is turned on again (SD-129 review 2, MEDIUM-3).
+    expect(rt.approvals.get(req.approvalId)).toMatchObject({ state: "expired" });
     rt.config.policy.agents.enabled = true;
-    const scoped: Actor = { ...claude };
-    const narrow = { ...scoped, tokenScope: { name: "n", tools: ["execute_approval"], stages: ["*"] } } as Actor;
-    // The approval belongs to the unscoped identity, so a scoped token is another agent; use the same identity with a scope-less actor and a narrowed config instead.
-    await expect(executeApproval(rt, narrow, { approvalId: req.approvalId, code })).rejects.toThrow(/nicht gefunden/);
-    expect(await executeApproval(rt, claude, { approvalId: req.approvalId, code })).toMatchObject({ status: "executed" });
+    await expect(executeApproval(rt, claude, { approvalId: req.approvalId, code })).rejects.toThrow(/abgelaufen/);
+    const second = pending(await startRun(rt, claude, "prod-hex"));
+    const secondCode = (await revealApprovalCode(rt, human, second.approvalId)).code;
+    const narrow = { ...claude, tokenScope: { name: "n", tools: ["execute_approval"], stages: ["*"] } } as Actor;
+    // The approval belongs to the unscoped identity, so a scoped token is another agent.
+    await expect(executeApproval(rt, narrow, { approvalId: second.approvalId, code: secondCode })).rejects.toThrow(/nicht gefunden/);
+    expect(await executeApproval(rt, claude, { approvalId: second.approvalId, code: secondCode })).toMatchObject({ status: "executed" });
   });
 
   it("a scoped token that asked keeps its scope: executing needs the original tool in the scope, too", async () => {
@@ -779,10 +785,15 @@ describe("syncToGitHub", () => {
 describe("team pull and push", () => {
   const remote = { state: "remote-new", remoteSha: "sha-1", diff: null, checkedAt: "2031-01-01T10:00:00.000Z" };
   const plan = { diff: { empty: false }, remoteSha: "remote-1", localHash: "local-1", strategy: "direct", targetBranch: "main" };
+  /** The repository holds a team file with this sha (null: none) and this content: what the pull reads and what the binding checks later. */
+  const mockRemote = (sha: string | null, bundle = parseTeamBundle("version: 1\n")): void => {
+    vi.mocked(team.checkTeamSync).mockResolvedValue({ ...remote, remoteSha: sha } as never);
+    vi.mocked(team.readTeamBundle).mockResolvedValue(sha === null ? null : { sha, bundle });
+  };
 
   it("teamPull merges the team file now when no live stage holds entries; the hook is asked", async () => {
     const { rt, audit } = await agentWorld({ inventory: INVENTORY_NO_LIVE });
-    vi.mocked(team.checkTeamSync).mockResolvedValue(remote as never);
+    mockRemote("sha-1");
     vi.mocked(team.applyTeamSync).mockResolvedValue({ added: ["x"], skipped: [], resolution: "merge" } as never);
     const seen: string[] = [];
     rt.authorize = (request) => void seen.push(`${request.action}:${request.subject?.mode ?? ""}`);
@@ -798,14 +809,14 @@ describe("team pull and push", () => {
     await expect(teamPull(rt, claude, { resolution: "replace" })).rejects.toThrow(/nur ein Mensch im Portal/);
     await expect(teamPull(rt, human, { resolution: "replace" })).rejects.toThrow(/nur ein Mensch im Portal/);
     expect(audit.entries.map((e) => [e.tool, e.outcome, e.actorKind])).toEqual([["team_pull", "denied", "agent"], ["team_pull", "denied", "human"]]);
-    expect(vi.mocked(team.checkTeamSync)).not.toHaveBeenCalled();
-    vi.mocked(team.checkTeamSync).mockResolvedValue({ ...remote, remoteSha: null } as never);
+    expect(vi.mocked(team.readTeamBundle)).not.toHaveBeenCalled();
+    mockRemote(null);
     await expect(teamPull(rt, claude)).rejects.toThrow(/keine Team-Datei/);
   });
 
   it("with entries in a live stage the pull needs the approval; executing re-reads the repository and merges only when it is unchanged", async () => {
     const { rt } = await agentWorld();
-    vi.mocked(team.checkTeamSync).mockResolvedValue(remote as never);
+    mockRemote("sha-1");
     vi.mocked(team.applyTeamSync).mockResolvedValue({ added: [], skipped: [], resolution: "merge" } as never);
     const req = pending(await teamPull(rt, claude));
     expect(req).toMatchObject({ stage: "production", targets: [] });
@@ -826,7 +837,7 @@ describe("team pull and push", () => {
     // The team file is gone.
     const third = pending(await teamPull(rt, claude));
     const gone = await revealApprovalCode(rt, human, third.approvalId);
-    vi.mocked(team.checkTeamSync).mockResolvedValue({ ...remote, remoteSha: null } as never);
+    mockRemote(null);
     await expect(executeApproval(rt, claude, { approvalId: third.approvalId, code: gone.code })).rejects.toThrow(/verfallen/);
   });
 

@@ -12,7 +12,7 @@ export interface AgentIdentity {
   name: string;
   session?: string;
   itemKey?: string;
-  /** Name of the scoped token the agent used, when it used one. */
+  /** Unique id of the scoped token the agent used (its name for a token without an id), when it used one. */
   token?: string;
 }
 
@@ -20,6 +20,8 @@ export interface AgentIdentity {
 export interface AgentTokenScope {
   /** Name of the token (not the agent name). */
   name: string;
+  /** Unique id of this token, made when it was created (a new token with the name of a revoked one gets another id). Absent: the legacy token. */
+  id?: string;
   /** Tool ids without the `desk_` prefix. */
   tools: readonly string[];
   /** Stage ids. */
@@ -74,7 +76,8 @@ export const agentIdentityOf = (actor: Pick<Actor, "name" | "session" | "itemKey
   name: actor.name,
   ...(actor.session ? { session: actor.session } : {}),
   ...(actor.itemKey ? { itemKey: actor.itemKey } : {}),
-  ...(actor.tokenScope ? { token: actor.tokenScope.name } : {}),
+  // The unique id of the token when it has one: a new token with the name of a revoked one is not the same agent.
+  ...(actor.tokenScope ? { token: actor.tokenScope.id ?? actor.tokenScope.name } : {}),
 });
 
 /** Whether a scope is the one of the legacy single token: it names no agent, so it cannot prove which agent a caller is. */

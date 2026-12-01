@@ -513,6 +513,9 @@ export const agentMayWriteEnvFile = (path: string): boolean => AGENT_ENV_FILENAM
 /** Parameter-Namen, ueber die ein Anbieter ein Netzwerkziel bekommen koennte. Agenten setzen sie nie; ein Mensch im Portal. */
 const NETWORK_PARAM_KEYS: ReadonlySet<string> = new Set(["baseurl", "url", "endpoint", "host", "hostname", "origin", "webhookurl", "server"]);
 
+/** The keys of `params` that name a network target (an agent never sets them). */
+export const networkParamKeys = (params: Readonly<Record<string, unknown>>): string[] => Object.keys(params).filter((k) => NETWORK_PARAM_KEYS.has(k.toLowerCase()));
+
 const agentStages = (rt: RuntimeCore): string[] => agentStageIds(rt.config, rt.inventory.stages);
 
 /**
@@ -527,7 +530,7 @@ export async function addSecret(rt: RuntimeCore, actor: Actor, entry: unknown): 
     const touched = entryStages(rt.inventory.stages, e.stage, e.places).filter((st) => !agentStages(rt).includes(st));
     if (touched.length > 0) throw new PolicyError(`Agenten legen keine Eintraege an, deren Ziele in anderen Stages liegen (${touched.join(", ")}).`);
     if (e.provider !== "manual" && !rt.providers.get(e.provider)) throw new InventoryError(`Unbekannter Anbieter: ${e.provider}`);
-    const bad = Object.keys(e.params).filter((k) => NETWORK_PARAM_KEYS.has(k.toLowerCase()));
+    const bad = networkParamKeys(e.params);
     if (bad.length > 0) throw new PolicyError(`Agenten setzen keine Adressen in params (${bad.join(", ")}). Das macht ein Mensch im Portal.`);
   }
   // Parameter schon beim Anlegen gegen die Spezifikation pruefen (mit Standardwerten der Integration als Fallback).
@@ -1013,9 +1016,11 @@ export async function addVariable(rt: RuntimeCore, actor: Actor, entry: z.input<
   return variableView(created);
 }
 
-export async function updateVariable(rt: RuntimeCore, actor: Actor, id: string, patch: { value?: string | null; description?: string | null; owner?: string | null; link?: string | null; tags?: string[] | null }, options: { acknowledgedPublic?: boolean } = {}): Promise<VariableView> {
+export async function updateVariable(rt: RuntimeCore, actor: Actor, id: string, patch: Parameters<RuntimeCore["inventory"]["patchVariable"]>[1], options: { acknowledgedPublic?: boolean } = {}): Promise<VariableView> {
   const current = rt.inventory.getVariable(id);
   if (!current) throw new InventoryError(`Variable nicht gefunden: ${id}`);
+  // Where a value is loaded from decides what ends up in GitHub: an agent never changes it (a human does, in the portal).
+  if (actor.kind === "agent" && "from" in patch) throw new PolicyError("Die Quelle einer Variablen (from) aendert nur ein Mensch im Portal.");
   if (typeof patch.value === "string") assertPublicValue(current.name, patch.value, actor.kind === "human" && Boolean(options.acknowledgedPublic));
   await authorize(rt, { actor, action: "inventory.edit", subject: { variableId: id, stage: current.stage } });
   const updated = rt.inventory.patchVariable(id, patch);

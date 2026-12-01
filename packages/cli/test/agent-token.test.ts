@@ -30,7 +30,7 @@ describe("secret-desk agent-token", () => {
     expect(r.out).not.toContain(secret);
     expect(r.err).not.toContain(secret);
     expect((await stat(file)).mode & 0o777).toBe(0o600);
-    expect(await new AgentTokenStore(dir).verify(secret)).toEqual({ name: "ci-bot", tools: ["plan_run", "run_status"], stages: ["dev", "staging"] });
+    expect(await new AgentTokenStore(dir).verify(secret)).toEqual({ name: "ci-bot", id: expect.any(String), tools: ["plan_run", "run_status"], stages: ["dev", "staging"] });
   });
 
   it("create without an expiry never expires; * stands for everything", async () => {

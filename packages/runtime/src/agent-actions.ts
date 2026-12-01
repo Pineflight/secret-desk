@@ -1,4 +1,4 @@
-import { InventoryError, applyVariable, entryStages, hashOf, secretApprovalSnapshot, strictestStage, variableApprovalSnapshot, type ApprovalSnapshot, type CommitResult, type DiscardResult, type SyncLine, type SyncResult, type VerificationReport } from "@secret-desk/core";
+import { InventoryError, applyVariable, entryStages, hashOf, secretApprovalSnapshot, stageKind, strictestStage, variableApprovalSnapshot, type Inventory, type ApprovalSnapshot, type CommitResult, type DiscardResult, type SyncLine, type SyncResult, type VerificationReport } from "@secret-desk/core";
 import {
   IssuanceGoneError,
   PolicyError,
@@ -7,6 +7,7 @@ import {
   confirmIssuanceAs,
   getEvidence,
   issueWithApproval,
+  networkParamKeys,
   rejectIssuanceAs,
   requestApplyVariable,
   requestIssuance,
@@ -14,18 +15,19 @@ import {
   type IssuanceRequestResult,
   type IssuanceView,
 } from "./agent-api-core.js";
-import { READ_TOOLS, agentDirectStages, agentIdentityOf, agentsDisabled, decideAgentAction, isLegacyScope, sameAgent, separateConfirmerRequired, toolId, type AgentDecision } from "./agent-policy.js";
+import { READ_TOOLS, agentDirectStages, agentIdentityOf, agentsDisabled, decideAgentAction, isLegacyScope, sameAgent, isLiveStage, separateConfirmerRequired, toolId, type AgentDecision } from "./agent-policy.js";
 import {
   agentApprovalView,
   type AgentApprovalView,
   type Approval,
   type ApprovalAction,
   type ApprovalMode,
+  KILL_SWITCH_RESULT,
 } from "./approvals.js";
 import { MAX_AUDIT_LIMIT, clampAuditLimit, recordAudit, type AuditEntry, type AuditFilter, type AuditOutcome } from "./audit.js";
-import { applyGitHubSync, planGitHubSync } from "./github-sync.js";
+import { applyGitHubSync, planGitHubSync, secretValueSource } from "./github-sync.js";
 import type { Runtime } from "./runtime.js";
-import { applyTeamSync, checkTeamSync, planTeamPush, pushTeamSync } from "./team-sync.js";
+import { applyTeamSync, checkTeamSync, planTeamPush, pushTeamSync, readTeamBundle } from "./team-sync.js";
 
 // Agent actions v2 (SD-129): the operations an agent calls through the MCP server, with the policy of `agent-policy.ts` applied to each.
 // Every mutating operation either runs now (the stage is one the agent works on directly), or turns into a pending approval that the user
@@ -102,6 +104,8 @@ interface Spec<T> {
   run: () => Promise<T>;
   /** What to ask the user to approve. Absent: the action never needs an approval (cancel). */
   request?: () => Promise<ApprovalRequest>;
+  /** Content the stage rule does not see (for example what a team file would add): when set, an allowed action needs an approval anyway. */
+  forceApproval?: boolean;
 }
 
 // ---------------------------------------------------------------------------------------------------- Plumbing
@@ -153,7 +157,16 @@ export async function gateLegacyRoute(rt: Runtime, actor: Actor, tool: string, s
     await auditDenied(rt, actor, tool, stage, targetIds, decision.reason);
     throw new PolicyError(decision.reason, decision.code);
   }
-  if (!(READ_TOOLS as readonly string[]).includes(toolId(tool))) await recordAudit(rt, actor, { tool, stage, targetIds, outcome: "ok" });
+  const reads = (READ_TOOLS as readonly string[]).includes(toolId(tool));
+  // These routes only edit the inventory and have no approval of their own. An edit of an entry that touches a live stage (its own, or the
+  // one of a place) must not pass: an approved sync or apply would carry the new content on to production. A human does it in the portal.
+  // (For the other stages the binding of the approval covers a change after the approval: it makes the approval stale.)
+  if (decision.decision === "approval" && !reads && stages.some((st) => isLiveStage(rt, st))) {
+    const message = `Stage ${String(stage)}: Aenderungen an Eintraegen dieser Stage macht ein Mensch im Portal, ein Agent darf sie nicht vornehmen.`;
+    await auditDenied(rt, actor, tool, stage, targetIds, message);
+    throw new PolicyError(message, decision.code);
+  }
+  if (!reads) await recordAudit(rt, actor, { tool, stage, targetIds, outcome: "ok" });
 }
 
 /**
@@ -165,7 +178,7 @@ export function applyKillSwitch(rt: Runtime): void {
     rt.automation.cancel(secretId);
     rt.instance.agentRuns.delete(secretId);
   }
-  rt.approvals.expireAgentApprovals("Agenten abgeschaltet (Notschalter), Freigabe beendet.");
+  rt.approvals.expireAgentApprovals(KILL_SWITCH_RESULT);
 }
 
 /** Combines the decisions for several stages: a denial wins, then an approval, else allow. */
@@ -221,7 +234,7 @@ async function perform<T>(rt: Runtime, actor: Actor, spec: Spec<T>): Promise<T |
     await auditDenied(rt, actor, spec.tool, spec.stage, spec.targetIds, decision.reason);
     throw new PolicyError(decision.reason, decision.code);
   }
-  if (decision.decision === "approval") return requestApproval(rt, actor, spec, await spec.request!());
+  if (decision.decision === "approval" || (spec.forceApproval === true && spec.request)) return requestApproval(rt, actor, spec, await spec.request!());
   await recordAudit(rt, actor, { tool: spec.tool, stage: spec.stage, targetIds: spec.targetIds, outcome: "ok" });
   try {
     return await spec.run();
@@ -559,16 +572,20 @@ export async function teamPull(rt: Runtime, actor: Actor, options: { resolution?
     throw new PolicyError(message);
   }
   await gate(rt, actor, "team_pull");
-  const check = await checkTeamSync(rt);
-  if (!check.remoteSha) throw new PolicyError("Im Team-Repository gibt es keine Team-Datei.");
-  const expectSha = check.remoteSha;
-  const stages = stagesInUse(rt);
-  const stage = stages.length > 0 ? strictest(rt, stages) : undefined;
+  const remote = await readTeamBundle(rt);
+  if (!remote) throw new PolicyError("Im Team-Repository gibt es keine Team-Datei.");
+  const expectSha = remote.sha;
+  // The merge adds what the file holds: its stages, entries (with the stages of their places), providers and templates. The decision looks at
+  // those too, not only at the inventory as it is now.
+  const incoming = incomingScope(rt, remote.bundle);
+  const stages = [...new Set([...stagesInUse(rt), ...incoming.stages])];
+  const stage = stages.length > 0 ? strictestStage(incoming.defs, stages) : undefined;
   return perform(rt, actor, {
     tool: "team_pull",
     stage,
     stages,
     targetIds: [],
+    forceApproval: incoming.reasons.length > 0,
     run: async () => {
       await authorize(rt, { actor, action: "team.sync.apply", subject: { mode: "merge" } });
       return applyTeamSync(rt, { expectSha, resolution: "merge" });
@@ -576,9 +593,33 @@ export async function teamPull(rt: Runtime, actor: Actor, options: { resolution?
     request: async () => {
       const payload: ApprovalPayload = { expectSha };
       const snapshot = (await bindingFor(rt, "team-pull", "team-sync", payload))!;
-      return { action: "team-pull", targetId: "team-sync", snapshot, payload, summary: summarize("Team-Datei aus dem Repository in das Inventar uebernehmen (nur Hinzufuegen)", stage!, []) };
+      const text = incoming.reasons.length > 0 ? "Team-Datei aus dem Repository in das Inventar uebernehmen (nur Hinzufuegen). Die Datei bringt Neues mit, das ein Agent nicht selbst anlegen darf: neue Stages, Live-Ziele, Adressen in params oder neue Anbieter." : "Team-Datei aus dem Repository in das Inventar uebernehmen (nur Hinzufuegen)";
+      return { action: "team-pull", targetId: "team-sync", snapshot, payload, summary: summarize(text, stage!, []) };
     },
   });
+}
+
+/**
+ * What merging a team file would bring in that an agent could not create directly: the stages the new entries touch (their own and the
+ * ones their places name, judged with the stage definitions after the merge), new stage definitions, live stages, network targets in
+ * params, new providers. `reasons` (new-stages, live-targets, network-params, new-providers) is empty when there is nothing of that kind.
+ */
+export function incomingScope(rt: Runtime, bundle: Inventory): { stages: string[]; defs: Runtime["inventory"]["stages"]; reasons: string[] } {
+  const known = new Set(rt.inventory.stages.map((d) => d.id));
+  const newStages = bundle.stages.filter((d) => !known.has(d.id));
+  const defs = [...rt.inventory.stages, ...newStages];
+  const secrets = bundle.secrets.filter((s) => !rt.inventory.getSecret(s.id));
+  const variables = bundle.variables.filter((v) => !rt.inventory.getVariable(v.id));
+  const templates = bundle.envTemplates.filter((t) => !rt.inventory.data.envTemplates.some((x) => x.id === t.id));
+  const stages = new Set<string>(newStages.map((d) => d.id));
+  for (const e of [...secrets, ...variables]) for (const st of entryStages(defs, e.stage, e.places)) stages.add(st);
+  for (const t of templates) stages.add(t.stage);
+  const reasons: string[] = [];
+  if (newStages.length > 0) reasons.push("new-stages");
+  if ([...stages].some((st) => stageKind(defs, st) === "live")) reasons.push("live-targets");
+  if (secrets.some((s) => networkParamKeys(s.params).length > 0)) reasons.push("network-params");
+  if (bundle.providers.some((p) => !rt.inventory.data.providers.some((x) => x.id === p.id))) reasons.push("new-providers");
+  return { stages: [...stages], defs, reasons };
 }
 
 /** Pushes the inventory (names, no values) as the team file. */
@@ -606,6 +647,24 @@ export async function teamPush(rt: Runtime, actor: Actor) {
 
 // ---------------------------------------------------------------------------------------------------- Binding
 
+/** Per process: the hashes of line contents inside a binding cannot be compared with a hash computed anywhere else. */
+const BINDING_SALT = globalThis.crypto.randomUUID();
+
+/**
+ * What a line of a sync writes, as a salted hash: for a variable its expected value, its load source and its places; for a secret its
+ * settings and the fingerprint of the stored value. A change after the approval changes the hash. Null: the entry is gone. Never the value.
+ */
+export async function lineContentBinding(rt: Runtime, line: SyncLine): Promise<string | null> {
+  if (line.kind === "variable") {
+    const v = rt.inventory.getVariable(line.entryId);
+    return v ? hashOf({ salt: BINDING_SALT, value: v.value ?? null, from: v.from ?? null, places: v.places, stage: v.stage }) : null;
+  }
+  const secret = rt.inventory.getSecret(line.entryId);
+  if (!secret) return null;
+  const stored = await secretValueSource(rt)?.info(line.entryId);
+  return hashOf({ salt: BINDING_SALT, entry: secretApprovalSnapshot(secret).hash, fingerprint: stored?.fingerprint ?? null });
+}
+
 /**
  * What an approval is bound to, for each action: a hash that changes when anything the action depends on changes. Computed when the
  * approval is made and again when it is executed; a difference makes the approval stale. Null: what it was for is gone.
@@ -619,7 +678,9 @@ export async function bindingFor(rt: Runtime, action: ApprovalAction, targetId: 
       const lines = (payload.keys!).map((k) => plan.lines.find((l) => l.key === k));
       if (lines.some((l) => !l || l.action === "skip")) return null;
       const chosen = lines as SyncLine[];
-      return { hash: hashOf(chosen.map((l) => [l.key, l.action, l.reason, l.stage, l.production])), view: { lines: chosen.length, stages: [...new Set(chosen.map((l) => l.stage))] } };
+      const contents = await Promise.all(chosen.map((l) => lineContentBinding(rt, l)));
+      if (contents.includes(null)) return null;
+      return { hash: hashOf(chosen.map((l, i) => [l.key, l.action, l.reason, l.stage, l.production, contents[i]])), view: { lines: chosen.length, stages: [...new Set(chosen.map((l) => l.stage))] } };
     }
     case "team-pull": {
       const check = await checkTeamSync(rt);
@@ -738,14 +799,22 @@ export async function executeApproval(rt: Runtime, actor: Actor, input: { approv
     throw new PolicyError(message, code);
   };
   const first = decideAgentAction(rt, actor, { tool: "execute_approval" });
-  if (first.decision === "deny") return deny(first.reason, undefined, first.code);
+  if (first.decision === "deny") {
+    // An approval must not survive the switch: it ends now, not only when an agent route meets the switch.
+    if (first.code === "kill-switch") applyKillSwitch(rt);
+    return deny(first.reason, undefined, first.code);
+  }
   rt.approvals.expireDue();
   const a = rt.approvals.get(input.approvalId);
   if (!a || a.approvalMode === undefined || !a.agent || !sameAgent(a.agent, agentIdentityOf(actor))) return deny(`Anfrage nicht gefunden: ${input.approvalId}`, undefined, "approval-not-found");
   if (a.used) return deny("Die Freigabe wurde schon benutzt.", a);
   if (a.state !== "pending" && a.state !== "approved") return deny(NOT_USABLE[a.state]!, a);
   const again = decideStages(rt, actor, a.tool!, a.stages!);
-  if (again.decision === "deny") return deny(again.reason, a, again.code);
+  if (again.decision === "deny") {
+    // The switch can flip between the first look and this one: the approval ends then, too.
+    if (again.code === "kill-switch") applyKillSwitch(rt);
+    return deny(again.reason, a, again.code);
+  }
   if (a.state === "pending") {
     // The legacy token names no agent: a decision without the one-time code is not enough for it, whatever mode the approval was made in.
     if (isLegacyScope(actor.tokenScope) && a.approvalMode !== "code") return deny("Der Token laesst nur die Freigabe mit Code zu.", a);

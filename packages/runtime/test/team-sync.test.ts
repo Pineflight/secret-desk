@@ -11,6 +11,7 @@ import {
   checkTeamSync,
   dismissTeamSetup,
   planTeamPush,
+  readTeamBundle,
   previewTeamText,
   pushTeamSync,
   setupTeamSync,
@@ -148,6 +149,21 @@ describe("teamSync schema", () => {
   });
   it("is optional in the configuration", () => {
     expect(ConfigSchema.parse({ inventory: "i.yaml", github: { owner: "a", auth: { type: "pat" } } }).teamSync).toBeUndefined();
+  });
+});
+
+describe("pull: read the team file without applying it", () => {
+  it("returns the sha and the parsed inventory; null when there is no file; not configured is an error", async () => {
+    const { rt, gh } = await setup();
+    expect(await readTeamBundle(rt)).toBeNull();
+    gh.setMain(REMOTE_OTHER);
+    const read = await readTeamBundle(rt);
+    expect(read!.sha).toBe(gh.main()!.sha);
+    expect(read!.bundle.secrets.map((x) => x.id)).toEqual(["hmac-app", "api-key"]);
+    // Nothing was applied.
+    expect(rt.inventory.data.secrets.map((x) => x.id)).toEqual(["hmac-app"]);
+    const { rt: bare } = await setup({ teamSync: "" });
+    await expect(readTeamBundle(bare)).rejects.toMatchObject({ code: "not-configured" });
   });
 });
 

@@ -17,6 +17,8 @@ export class FileAuditSink implements AuditSink {
   async append(entry: AuditEntry): Promise<void> {
     if (!this.#ready) {
       await mkdir(dirname(this.path), { recursive: true, mode: 0o700 });
+      // A folder made earlier may be looser than 700: tightened, best effort (it may be a shared folder that belongs to somebody else).
+      await chmod(dirname(this.path), 0o700).catch(() => undefined);
       this.#ready = true;
     }
     await appendFile(this.path, `${JSON.stringify(entry)}\n`, { mode: 0o600 });

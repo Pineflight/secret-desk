@@ -18,6 +18,25 @@ export const APPROVAL_CODE_VALID_MS = 5 * 60_000;
 export const APPROVAL_CODE_MAX_ATTEMPTS = 3;
 /** Open approvals one agent may hold at a time: a loop that asks again and again cannot bury the user in requests. */
 export const MAX_PENDING_PER_AGENT = 20;
+/** Open approvals one token (principal) may hold: the agent name and session are free labels, so several identities under one token share this cap. */
+export const MAX_PENDING_PER_PRINCIPAL = 20;
+/** Open approvals of all agents together. */
+export const MAX_PENDING_TOTAL = 100;
+/** Finished approvals (denied, failed, stale, expired, used) stay this long for the portal list, then they are forgotten. */
+export const TERMINAL_RETAIN_MS = 60 * 60_000;
+/** At most this many finished approvals are kept, newest first. */
+export const MAX_TERMINAL_RETAINED = 200;
+
+/** Limits and hooks of an `ApprovalQueue`. */
+export interface ApprovalQueueOptions {
+  /** Whether the agent kill switch is on: while it is, every open approval of an agent ends on the next look at the queue. */
+  killed?: () => boolean;
+  maxPerPrincipal?: number;
+  maxTotal?: number;
+}
+
+/** The text of an approval ended by the kill switch. */
+export const KILL_SWITCH_RESULT = "Agenten abgeschaltet (Notschalter), Freigabe beendet.";
 
 /** What `ApprovalQueue.create` takes for an approval of agent actions v2. */
 export interface ApprovalV2Input {
@@ -161,10 +180,31 @@ export class ApprovalQueue {
   readonly #now: () => Date;
   readonly #codes = new Map<string, CodeRecord>();
   readonly #payloads = new Map<string, unknown>();
+  readonly #killed: () => boolean;
+  readonly #maxPerPrincipal: number;
+  readonly #maxTotal: number;
 
   /** `now` is the clock that stamps `createdAt` and `decidedAt` (default: the system clock). The runtime passes its own, so every time in a runtime comes from one clock. */
-  constructor(now: () => Date = () => new Date()) {
+  constructor(now: () => Date = () => new Date(), options: ApprovalQueueOptions = {}) {
     this.#now = now;
+    this.#killed = options.killed ?? ((): boolean => false);
+    this.#maxPerPrincipal = options.maxPerPrincipal ?? MAX_PENDING_PER_PRINCIPAL;
+    this.#maxTotal = options.maxTotal ?? MAX_PENDING_TOTAL;
+  }
+
+  /** Forgets finished approvals that are old, and the oldest ones beyond the count kept, with their codes and payloads. */
+  #prune(): void {
+    const nowMs = this.#now().getTime();
+    const finished = [...this.#items.values()]
+      .filter((a) => !this.#busy.has(a.id) && a.state !== "pending" && !(a.state === "approved" && a.approvalMode !== undefined && a.used !== true))
+      .map((a) => ({ a, at: Date.parse(a.usedAt ?? a.decidedAt ?? a.expiresAt ?? a.createdAt) }))
+      .sort((x, y) => y.at - x.at);
+    finished.forEach(({ a, at }, index) => {
+      if (index < MAX_TERMINAL_RETAINED && nowMs - at <= TERMINAL_RETAIN_MS) return;
+      this.#items.delete(a.id);
+      this.#codes.delete(a.id);
+      this.#payloads.delete(a.id);
+    });
   }
 
   /** Markiert eine offene Anfrage atomar als "in Bearbeitung". false, wenn sie nicht offen oder schon in Bearbeitung ist. */
@@ -205,8 +245,20 @@ export class ApprovalQueue {
       open.result = "Der Eintrag hat sich seit der Anfrage geaendert, Freigabe verworfen.";
       this.#codes.delete(open.id);
     }
-    if (input.v2 && [...this.#items.values()].filter((a) => a.state === "pending" && a.agent !== undefined && sameAgent(a.agent, input.v2!.agent)).length >= MAX_PENDING_PER_AGENT) {
-      throw new PolicyError(`Es warten schon ${MAX_PENDING_PER_AGENT} Freigaben dieses Agenten. Erst der Nutzer entscheidet ueber die offenen.`, "too-many-approvals");
+    this.#prune();
+    if (input.v2) {
+      const pending = [...this.#items.values()].filter((a) => a.state === "pending" && a.agent !== undefined);
+      if (pending.filter((a) => sameAgent(a.agent!, input.v2!.agent)).length >= MAX_PENDING_PER_AGENT) {
+        throw new PolicyError(`Es warten schon ${MAX_PENDING_PER_AGENT} Freigaben dieses Agenten. Erst der Nutzer entscheidet ueber die offenen.`, "too-many-approvals");
+      }
+      // The name and the session of an agent are free labels: the token (its principal) is the identity that counts for the cap.
+      const principalId = input.requestedByRef?.principalId;
+      if (principalId !== undefined && pending.filter((a) => a.requestedByRef.principalId === principalId).length >= this.#maxPerPrincipal) {
+        throw new PolicyError(`Es warten schon ${this.#maxPerPrincipal} Freigaben dieses Tokens. Erst der Nutzer entscheidet ueber die offenen.`, "too-many-approvals");
+      }
+      if (pending.length >= this.#maxTotal) {
+        throw new PolicyError(`Es warten schon ${this.#maxTotal} Freigaben von Agenten. Erst der Nutzer entscheidet ueber die offenen.`, "too-many-approvals");
+      }
     }
     const created = (input.now ?? this.#now()).toISOString();
     const approval: Approval = {
@@ -247,7 +299,8 @@ export class ApprovalQueue {
   /** Marks every open approval of agent actions v2 whose deadline passed as expired (and forgets its code). Returns the ids. */
   expireDue(): string[] {
     const nowMs = this.#now().getTime();
-    const out: string[] = [];
+    // While the kill switch is on, nothing an agent asked for stays open: an approval cannot outlive an off/on toggle that nobody looked at.
+    const out: string[] = this.#killed() ? this.expireAgentApprovals(KILL_SWITCH_RESULT) : [];
     for (const a of this.#items.values()) {
       const open = a.state === "pending" || (a.state === "approved" && a.used !== true);
       if (!open || !a.expiresAt || this.#busy.has(a.id) || Date.parse(a.expiresAt) > nowMs) continue;

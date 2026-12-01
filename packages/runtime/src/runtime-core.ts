@@ -22,6 +22,7 @@ import {
 } from "@secret-desk/core/portable";
 import { createPortableRegistry } from "@secret-desk/providers/portable";
 import type { Authorize, AuthorizeFault } from "./agent-api-core.js";
+import { agentsDisabled } from "./agent-policy.js";
 import { ApprovalQueue } from "./approvals.js";
 import type { AuditSink } from "./audit.js";
 import { noAutomation, noAutomationFor, type AutomationPort } from "./automation-port.js";
@@ -305,7 +306,7 @@ export async function buildRuntime<I extends InventoryStoreCore, A extends Autom
   const now = options.now ?? ((): Date => new Date());
   const automation = (options.automation ? await options.automation({ config, providers, inventory, evidence, host, now }) : (options.now ? noAutomationFor(now) : noAutomation)) as A;
 
-  const approvals = new ApprovalQueue(now);
+  const approvals = new ApprovalQueue(now, { killed: () => agentsDisabled({ config, host }) });
   const teamSyncMemo: RuntimeCore["teamSyncMemo"] = { lastCheck: null, lastError: null };
   // The inventory follows its file. When it was changed from outside, state derived from the old content is dropped:
   // open approvals whose entry changed become stale, and the cached team-sync comparison is no longer valid.

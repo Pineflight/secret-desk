@@ -41,7 +41,7 @@ describe("AgentTokenStore.create", () => {
     const secret = await secretOf(s, "ci");
     const text = await readFile(s.file, "utf8");
     expect(text).not.toContain(secret);
-    expect(JSON.parse(text)).toEqual({ version: 1, tokens: [{ name: "ci", tools: ["start_run"], stages: ["dev"], expires: "2032-01-01T00:00:00Z", createdAt: "2031-01-01T10:00:00.000Z", revoked: false, hash: expect.stringMatching(/^[0-9a-f]{64}$/) }] });
+    expect(JSON.parse(text)).toEqual({ version: 1, tokens: [{ name: "ci", id: expect.stringMatching(/^[0-9a-f]{16}$/), tools: ["start_run"], stages: ["dev"], expires: "2032-01-01T00:00:00Z", createdAt: "2031-01-01T10:00:00.000Z", revoked: false, hash: expect.stringMatching(/^[0-9a-f]{64}$/) }] });
   });
 
   it("refuses a bad name, unknown or human-only tools, an empty scope, a bad date and a duplicate", async () => {
@@ -61,7 +61,7 @@ describe("AgentTokenStore.create", () => {
   it("accepts * for all tools and all stages", async () => {
     const { store: s } = await store();
     await s.create({ name: "all", tools: ["*"], stages: ["*"] });
-    expect(await s.verify(await secretOf(s, "all"))).toEqual({ name: "all", tools: ["*"], stages: ["*"] });
+    expect(await s.verify(await secretOf(s, "all"))).toEqual({ name: "all", id: expect.any(String), tools: ["*"], stages: ["*"] });
   });
 
   it("never overwrites an existing token file, also of a revoked token with the same name", async () => {
@@ -79,8 +79,8 @@ describe("AgentTokenStore.verify", () => {
     const { store: s } = await store();
     await s.create({ name: "a", tools: ["plan_run"], stages: ["dev"] });
     await s.create({ name: "b", tools: ["start_run"], stages: ["staging"] });
-    expect(await s.verify(await secretOf(s, "a"))).toEqual({ name: "a", tools: ["plan_run"], stages: ["dev"] });
-    expect(await s.verify(`${await secretOf(s, "b")}\n`)).toEqual({ name: "b", tools: ["start_run"], stages: ["staging"] });
+    expect(await s.verify(await secretOf(s, "a"))).toEqual({ name: "a", id: expect.any(String), tools: ["plan_run"], stages: ["dev"] });
+    expect(await s.verify(`${await secretOf(s, "b")}\n`)).toEqual({ name: "b", id: expect.any(String), tools: ["start_run"], stages: ["staging"] });
     expect(await s.verify("sdat_wrong")).toBeNull();
     expect(await s.verify("")).toBeNull();
   });
@@ -115,7 +115,7 @@ describe("AgentTokenStore.list and revoke", () => {
     expect(await s.list()).toEqual([]);
     await s.create({ name: "a", tools: ["plan_run"], stages: ["dev"] });
     const listed = await s.list();
-    expect(listed).toEqual([{ name: "a", tools: ["plan_run"], stages: ["dev"], expires: null, createdAt: "2031-01-01T10:00:00.000Z", revoked: false }]);
+    expect(listed).toEqual([{ name: "a", id: expect.any(String), tools: ["plan_run"], stages: ["dev"], expires: null, createdAt: "2031-01-01T10:00:00.000Z", revoked: false }]);
     expect(JSON.stringify(listed)).not.toMatch(/hash/);
     expect(await s.revoke("a")).toBe(true);
     expect(await s.revoke("a")).toBe(false);

@@ -7,7 +7,7 @@ import { ConnectionStore } from "../src/connections.js";
 import { FileEvidenceStore } from "../src/evidence-file-store.js";
 import { buildEnvFile, formatEnvValue } from "../src/env-export.js";
 import { InventoryError, InventoryStore, PATCHABLE_SECRET_KEYS } from "../src/inventory.js";
-import { SECRET_PATCH_KEYS, SecretAgentCreateSchema, SecretAgentPatchSchema, SecretHumanPatchSchema, VariablePatchSchema, parseInput } from "../src/patch.js";
+import { SECRET_PATCH_KEYS, SecretAgentCreateSchema, SecretAgentPatchSchema, SecretHumanPatchSchema, VariableAgentPatchSchema, VariablePatchSchema, parseInput } from "../src/patch.js";
 import { ProviderRegistry } from "../src/provider.js";
 import { secretApprovalSnapshot, variableApprovalSnapshot } from "../src/snapshot.js";
 import { EnvEntrySchema, EnvTemplateSchema, ProviderDefSchema } from "../src/types.js";
@@ -43,6 +43,19 @@ describe("F2: strict patch schemas (mass assignment)", () => {
   it("variable patch: target value and description only, never stage or targets", () => {
     expect(parseInput(VariablePatchSchema, { value: "x", acknowledgedPublic: true })).toMatchObject({ value: "x" });
     for (const bad of [{ stage: "production" }, { places: [] }, { id: "a" }, { name: "A" }]) expect(() => parseInput(VariablePatchSchema, bad)).toThrow(/Feld nicht erlaubt/);
+  });
+  it("variable patch of an agent: the same without the load source (from); a human keeps it", () => {
+    const from = { connection: "supabase", kind: "supabase.project", resource: "abc", field: "ref" };
+    expect(parseInput(VariablePatchSchema, { from })).toMatchObject({ from });
+    expect(() => parseInput(VariableAgentPatchSchema, { from })).toThrow(/Feld nicht erlaubt: from/);
+    expect(parseInput(VariableAgentPatchSchema, { value: "x", description: "d" })).toEqual({ value: "x", description: "d" });
+  });
+  it("the approval binding of a variable moves with its load source, the shown view does not carry it", () => {
+    const v = { id: "v1", name: "SITE_URL", value: "https://a.example", stage: "dev", places: [{ repo: "web", scope: "repository" }] } as never;
+    const plain = variableApprovalSnapshot(v);
+    const sourced = variableApprovalSnapshot({ ...(v as object), from: { connection: "supabase", kind: "supabase.project", resource: "abc", field: "ref" } } as never);
+    expect(sourced.hash).not.toBe(plain.hash);
+    expect(sourced.view).toEqual(plain.view);
   });
 });
 

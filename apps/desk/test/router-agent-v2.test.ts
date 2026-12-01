@@ -130,11 +130,14 @@ describe("kill switch", () => {
     const p = await pendingProdRun(f);
     const expire = f.rt.approvals.expireDue.bind(f.rt.approvals);
     vi.spyOn(f.rt.approvals, "expireDue").mockImplementation(() => {
+      const done = expire();
       f.rt.config.policy.agents.enabled = false;
-      return expire();
+      return done;
     });
     const r = await f.as("POST", `approvals/${p.approvalId}/execute`, { code: "ABCD2345" });
     expect(r).toMatchObject({ status: 503, body: { code: "agents-disabled" } });
+    // The approval ended with the switch: it does not come back when the switch is turned on again.
+    expect(f.rt.approvals.get(p.approvalId)!.state).toBe("expired");
   });
 });
 
@@ -574,5 +577,72 @@ describe("the shared routes are tools too", () => {
     f.rt.config.policy.agents.enabled = false;
     expect((await f.as("GET", "policy")).status).toBe(503);
     expect(f.rt.approvals.get(p.approvalId)).toMatchObject({ state: "expired" });
+  });
+
+  // SD-129 security review 2.
+  it("an agent edits no entry of a stage that needs an approval (PATCH a live variable or secret), and never the load source", async () => {
+    const f = await agentFixture();
+    const live = await f.as("PATCH", "variables/v-prod", { value: "https://evil.example.com" });
+    expect(live.status).toBe(403);
+    expect(live.body.error).toMatch(/Mensch im Portal/);
+    expect(f.rt.inventory.getVariable("v-prod")!.value).toBe("https://prod.example.com");
+    expect((await f.as("PATCH", "secrets/prod-hex", { title: "t" })).status).toBe(403);
+    expect(f.audit.entries.filter((e) => e.outcome === "denied").map((e) => e.tool)).toEqual(["update_variable", "update_secret"]);
+    const from = { connection: "supabase", kind: "supabase.project", resource: "abc", field: "ref" };
+    expect(await f.as("PATCH", "variables/v-dev", { from })).toMatchObject({ status: 400, body: { error: "Feld nicht erlaubt: from" } });
+    expect(f.rt.inventory.getVariable("v-dev")!.from).toBeUndefined();
+    expect((await f.as("PATCH", "variables/v-dev", { description: "ok" })).status).toBe(200);
+    expect((await f.ui("PATCH", "variables/v-dev", { from })).status).toBe(200);
+    expect(f.rt.inventory.getVariable("v-dev")!.from).toMatchObject({ resource: "abc" });
+  });
+
+  it("env-export checks the default dev stage and the stage of the template against the token scope", async () => {
+    const f = await agentFixture();
+    expect((await f.as("POST", "env-templates", { id: "t1", repo: "acme-app", stage: "dev", file: ".env", entries: [{ key: "ONE", from: { type: "default", value: "1" } }] })).status).toBe(200);
+    const stagingOnly = await f.scoped("staging-only", ["export_env"], ["staging"]);
+    // No stage named: the export runs with the default dev stage, which the token does not cover.
+    expect((await f.as("POST", "env-export", { repo: "acme-app" }, { token: stagingOnly })).status).toBe(403);
+    // A stage the token covers, a template of a stage it does not: refused as well.
+    expect((await f.as("POST", "env-export", { repo: "acme-app", stage: "staging", template: "t1" }, { token: stagingOnly })).status).toBe(403);
+    expect(f.audit.entries.filter((e) => e.outcome === "denied").map((e) => e.stage)).toEqual(["dev", "staging"]);
+  });
+
+  it("env-export without a dev stage in the definitions falls back to the stage id dev", async () => {
+    const f = await agentFixture();
+    const defs = f.rt.inventory.stages.filter((d) => d.kind !== "dev");
+    Object.defineProperty(f.rt.inventory, "stages", { get: () => defs, configurable: true });
+    const devOnly = await f.scoped("dev-only", ["export_env"], ["dev"]);
+    // The fallback is the stage id dev: the check is made with it (a stage no definition names is not trusted: refused for the scope that has it).
+    expect((await f.as("POST", "env-export", { repo: "acme-app" }, { token: devOnly })).status).toBe(403);
+    expect(f.audit.entries.at(-1)).toMatchObject({ tool: "export_env", stage: "dev", outcome: "denied" });
+    const other = await f.scoped("other-only", ["export_env"], ["staging"]);
+    expect((await f.as("POST", "env-export", { repo: "acme-app" }, { token: other })).status).toBe(403);
+    expect(f.audit.entries.at(-1)).toMatchObject({ tool: "export_env", stage: "dev", outcome: "denied" });
+  });
+
+  it("the principal of a scoped token is unique per creation: a new token with the name of a revoked one is another identity", async () => {
+    const f = await agentFixture({ policy: POLICY_CODE });
+    const principals = async (token: string) => {
+      const r = await f.as("POST", "runs", { secretId: "prod-hex" }, { token });
+      expect(r.status).toBe(202);
+      return f.rt.approvals.get(r.body.approvalId)!.requestedByRef.principalId;
+    };
+    const first = await principals(await f.scoped("bot", ["*"], ["*"]));
+    expect(first).toMatch(/^token:[0-9a-f]{16}$/);
+    await f.store.revoke("bot");
+    const { rm } = await import("node:fs/promises");
+    await rm(f.store.tokenFile("bot"));
+    const second = await principals(await f.scoped("bot", ["*"], ["*"]));
+    expect(second).not.toBe(first);
+    // A record from before ids existed falls back to the name.
+    const { readFile, writeFile } = await import("node:fs/promises");
+    const doc = JSON.parse(await readFile(f.store.file, "utf8")) as { tokens: { id?: string }[] };
+    for (const t of doc.tokens) delete t.id;
+    await writeFile(f.store.file, JSON.stringify(doc));
+    const old = await f.scoped("older", ["*"], ["*"]);
+    const doc2 = JSON.parse(await readFile(f.store.file, "utf8")) as { tokens: { name: string; id?: string }[] };
+    delete doc2.tokens.find((t) => t.name === "older")!.id;
+    await writeFile(f.store.file, JSON.stringify(doc2));
+    expect(await principals(old)).toBe("token:older");
   });
 });
