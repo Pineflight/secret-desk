@@ -10,6 +10,7 @@ import {
   recipeParamVars,
   resolveRecipe,
   runRecipe,
+  runStamp,
   signIn,
   type LoginCredentials,
   type LoginEvent,
@@ -594,6 +595,7 @@ async function runConnectSteps(rt: Runtime, actor: Actor, d: FacadeDescriptor, r
     // The expiry the recipe asks the provider for. `days` is a base variable, not a recipe parameter, so it is set here.
     days: String(d.keyExpiryDays ?? 0),
     date: now.toISOString().slice(0, 10),
+    stamp: runStamp(now),
     description: "",
     repos: "",
     permissions: "",

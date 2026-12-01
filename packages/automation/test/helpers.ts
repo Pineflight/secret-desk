@@ -37,6 +37,7 @@ export const VARS = {
   permissionsQuery: "",
   stage: "dev",
   secretId: "demo",
+  stamp: "20261027 0930",
 };
 
 export const FORM_VISIBLE = ['Feld "Name"', 'Platzhalter "Repo suchen"', 'button "Create"'];

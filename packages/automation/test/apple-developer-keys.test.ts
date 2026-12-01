@@ -7,6 +7,8 @@ import { VARS } from "./helpers.js";
 
 const DIR = resolve(import.meta.dirname, "../../../recipes");
 const NAME = "My App Key";
+/** The name typed into Apple: the key name plus the run stamp (`{{keyName}} {{stamp}}`). */
+const FULL = `${NAME} ${VARS.stamp}`;
 const KEY_ID = "ABCDE12345";
 const TEAM_ID = "ZYXWV98765";
 const LIST = "https://developer.apple.com/account/resources/authkeys/list";
@@ -17,7 +19,7 @@ const PEM = `${DASHES}BEGIN PRIVATE KEY${DASHES}\nMIGTAgEAMBMGByqGSM49AgEGCCqGSM
 
 // The signed-in marker of both recipes: the header with the account name and the team id (live-verified 2026-12-01).
 const SHELL = 'css header :text-matches("- [A-Z0-9]{10}$")';
-const ROW = `css table tr:has-text("${NAME}")`;
+const ROW = `css table tr:has-text("${FULL}")`;
 const ADD = 'css a[href*="authkeys/add"], :is(a, button):text-matches("^(Add|Hinzufügen|Create a key|Schlüssel erstellen)$", "i")';
 const LIMIT = 'css :text-matches("(maximum number of|maximale Anzahl|Höchstanzahl)", "i")';
 const KEY_ID_CELL = 'css main :text-matches("^[A-Z0-9]{10}$")';
@@ -26,7 +28,7 @@ const NAME_FIELD = 'Feld "/^(Key Name|Schlüsselname)$/i"';
 
 const SERVICES = {
   "apple-push-key": { recipeParams: {}, checkbox: 'checkbox "Apple Push Notifications service (APNs)"', defaultName: "SecretDesk APNs", keyEntry: "apple-apns-key-id" },
-  "apple-sign-in-key": { recipeParams: { appId: "Example App" }, checkbox: 'checkbox "Sign in with Apple"', defaultName: "SecretDesk Sign In", keyEntry: "apple-sign-in-key-id" },
+  "apple-sign-in-key": { recipeParams: { appId: "Example App" }, checkbox: 'checkbox "Sign in with Apple"', defaultName: "SecretDesk SIWA", keyEntry: "apple-sign-in-key-id" },
 } as const;
 type Service = keyof typeof SERVICES;
 
@@ -89,13 +91,13 @@ describe.each(Object.keys(SERVICES) as Service[])("recipe %s", (id) => {
     expect(labels.findIndex((l) => l.startsWith("readId"))).toBeGreaterThan(0);
     expect(labels.findIndex((l) => l.startsWith("readId"))).toBeLessThan(labels.findIndex((l) => l.startsWith("download")));
     expect(r.externalId).toBe(KEY_ID);
-    expect(r.createdName).toBe(NAME);
+    expect(r.createdName).toBe(FULL);
     expect(r.companions?.map((c) => [c.name, c.entryParam, c.value.reveal()])).toEqual([
       ["keyId", "keyIdEntry", KEY_ID],
       ["teamId", "teamIdEntry", TEAM_ID],
     ]);
     expect(d.calls).toContain(`goto ${LIST}`);
-    expect(d.filled.get(NAME_FIELD)).toBe(NAME);
+    expect(d.filled.get(NAME_FIELD)).toBe(FULL);
     expect(d.calls.filter((c) => c.startsWith("check checkbox")).map((c) => /Apple Push|Sign in with Apple/.test(c))).toEqual([true]);
     // Register comes before the download.
     expect(d.calls.indexOf('click button "/^(Register|Registrieren)$/i"')).toBeLessThan(d.calls.findIndex((c) => c.includes("Download")));
@@ -143,7 +145,7 @@ describe.each(Object.keys(SERVICES) as Service[])("recipe %s", (id) => {
     const d = page(await load(id), {});
     const err = (await runRecipe(await load(id), vars(id), d).catch((e: unknown) => e)) as RecipeRunError;
     expect(err.kind).toBe("capture");
-    expect(err.createdName).toBe(NAME);
+    expect(err.createdName).toBe(FULL);
     expect(err.externalId).toBe(KEY_ID);
     expect(err.message).toContain(`Seine Kennung: "${KEY_ID}"`);
     expect(err.message).toMatch(/revoke it at the provider/);
@@ -222,8 +224,11 @@ describe.each(Object.keys(SERVICES) as Service[])("recipe %s", (id) => {
   it("a key name is letters, digits and spaces only, with a lowercase letter (live-verified Apple rule)", async () => {
     const recipe = await load(id);
     const accept = (keyName: string) => recipeParamVars(recipe, { keyName, ...SERVICES[id].recipeParams }).keyName;
-    expect(accept("Acme APNs Staging")).toBe("Acme APNs Staging");
+    expect(accept("Acme APNs")).toBe("Acme APNs");
     expect(accept("SecretDesk APNs")).toBe("SecretDesk APNs");
+    // Fifteen characters at most: the run appends " {{stamp}}" (14 characters), Apple allows 30.
+    expect(() => accept("SecretDesk APNs1")).toThrow(/keyName/);
+    expect(() => accept("Acme APNs Staging")).toThrow(/keyName/);
     expect(() => accept("acme-apns")).toThrow(/keyName/);
     expect(() => accept("a_b")).toThrow(/keyName/);
     expect(() => accept("Key @ Home")).toThrow(/keyName/);
