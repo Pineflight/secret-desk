@@ -1,4 +1,5 @@
 import { ProviderRegistry } from "@secret-desk/core";
+import { androidKeystoreProviders } from "./android-keystore.js";
 import { cloudflareAccessProviders } from "./cloudflare-access.js";
 import { cloudflareR2Providers } from "./cloudflare-r2.js";
 import { cloudflareProviders } from "./cloudflare.js";
@@ -26,6 +27,7 @@ export * from "./openai.js";
 export * from "./anthropic.js";
 export * from "./grafana.js";
 export * from "./vapid.js";
+export * from "./android-keystore.js";
 export * from "./manual.js";
 
 export function createDefaultRegistry(): ProviderRegistry {
@@ -42,6 +44,7 @@ export function createDefaultRegistry(): ProviderRegistry {
     ...openaiProviders,
     ...grafanaProviders,
     ...vapidProviders,
+    ...androidKeystoreProviders,
     ...manualProviders,
   ]) {
     registry.register(p);

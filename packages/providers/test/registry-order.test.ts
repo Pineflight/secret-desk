@@ -15,6 +15,7 @@ const DEFAULT_ORDER = [
   "openai",
   "grafana-service-account-token", "grafana-access-policy-token",
   "vapid-keypair",
+  "android-upload-keystore",
   "stripe-restricted-key", "supabase-access-token", "github-fine-grained-token", "telegram-bot",
 ];
 const PORTABLE_ORDER = [
@@ -41,6 +42,6 @@ describe("registry order", () => {
 
   it("the portable registry has no provider that needs Node APIs", () => {
     const ids = createPortableRegistry().list().map((p) => p.id);
-    for (const id of ["random-hex", "random-base64", "random-uuid", "cloudflare-r2-credentials", "supabase-api-key", "supabase-service-role", "supabase-db-password", "vapid-keypair"]) expect(ids).not.toContain(id);
+    for (const id of ["random-hex", "random-base64", "random-uuid", "cloudflare-r2-credentials", "supabase-api-key", "supabase-service-role", "supabase-db-password", "vapid-keypair", "android-upload-keystore"]) expect(ids).not.toContain(id);
   });
 });
