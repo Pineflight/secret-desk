@@ -22,6 +22,20 @@ export function extraHostsFromEnv(env: Record<string, string | undefined> = proc
     .filter((h) => h !== "");
 }
 
+const LOOPBACK_HOST = /^(127(\.\d{1,3}){3}|localhost|\[::1\])(:\d+)?$/i;
+
+/**
+ * Warns once at startup when the portal also answers on a name or address that is not this machine and nothing says that TLS stands in
+ * front of it (SECRET_DESK_BEHIND_TLS=1): the bearer tokens and the portal session then cross the network in clear text. The text names
+ * the hosts and never a token. Returns whether it warned.
+ */
+export function warnOnLanHosts(extra: readonly string[], settings: Record<string, string | undefined>, log: (message: string) => void): boolean {
+  const remote = extra.filter((h) => !LOOPBACK_HOST.test(h));
+  if (remote.length === 0 || settings["SECRET_DESK_BEHIND_TLS"] === "1") return false;
+  log(`secret-desk: Warnung: Das Portal antwortet auch unter ${remote.join(", ")} (SECRET_DESK_ALLOWED_HOSTS), aber ohne TLS davor. Agenten-Tokens und die Portal-Sitzung gehen dann im Klartext ueber das Netz. Nur in einem vertrauenswuerdigen Netz nutzen oder TLS davorschalten (dann SECRET_DESK_BEHIND_TLS=1 setzen).`);
+  return true;
+}
+
 export function checkHost(req: Request, hosts: Set<string>): boolean {
   const host = req.headers.get("host") ?? new URL(req.url).host;
   return hosts.has(host);
@@ -115,6 +129,14 @@ export class PortalSession {
 export function agentTokenPath(home: string | undefined): string {
   if (!home) throw new Error("The agent token needs a home folder, but the host of this runtime reports none.");
   return join(home, ".secret-desk", "agent-token");
+}
+
+/**
+ * The folder of the scoped agent tokens (`agent-tokens.json` and the `agent-tokens/<name>.token` files, see `AgentTokenStore`):
+ * the value of `SECRET_DESK_AGENT_TOKENS_DIR`, else the folder of the legacy token file (`~/.secret-desk`; in Docker `$HOME` is `/data`).
+ */
+export function agentTokensDir(legacyTokenFile: string, env: Record<string, string | undefined> = process.env): string {
+  return env["SECRET_DESK_AGENT_TOKENS_DIR"]?.trim() || dirname(legacyTokenFile);
 }
 
 /**

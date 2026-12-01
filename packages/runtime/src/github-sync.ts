@@ -1,4 +1,4 @@
-import { buildSyncPlan, runSync, type SecretValueSource, type SyncPlan, type SyncResult } from "@secret-desk/core";
+import { buildSyncPlan, runSync, type Inventory, type SecretValueSource, type SyncPlan, type SyncResult } from "@secret-desk/core";
 import { authorize, requireHuman, type Actor } from "./agent-api.js";
 import type { Runtime } from "./runtime.js";
 
@@ -18,11 +18,11 @@ export function secretValueSource(rt: Runtime): SecretValueSource | undefined {
   };
 }
 
-const planDeps = (rt: Runtime, repo?: string) => ({
+const planDeps = (rt: Runtime, repo?: string, inventory: Inventory = rt.inventory.data) => ({
   github: rt.github,
   workers: rt.workers,
   owner: rt.owner,
-  inventory: rt.inventory.data,
+  inventory,
   ignoreRepos: rt.config.compare.ignoreRepos,
   canIssue: (id: string) => rt.providers.get(id)?.kind === "automatic",
   ...(secretValueSource(rt) ? { values: secretValueSource(rt)! } : {}),
@@ -30,8 +30,8 @@ const planDeps = (rt: Runtime, repo?: string) => ({
 });
 
 /** Read-only: what a sync to GitHub would do. Names, places and reasons, never a value. Agents may read it. */
-export function planGitHubSync(rt: Runtime, _actor: Actor, options: { repo?: string } = {}): Promise<SyncPlan> {
-  return buildSyncPlan(planDeps(rt, options.repo));
+export function planGitHubSync(rt: Runtime, _actor: Actor, options: { repo?: string; inventory?: Inventory } = {}): Promise<SyncPlan> {
+  return buildSyncPlan(planDeps(rt, options.repo, options.inventory));
 }
 
 export interface GitHubSyncRequest {
@@ -39,6 +39,11 @@ export interface GitHubSyncRequest {
   confirmProduction?: boolean;
   repo?: string;
   onProgress?: (done: number, total: number) => void;
+  /**
+   * Agent runs: the plan is built from, and the lines are written with, ONE copy of the inventory taken now, and `verify` looks at that
+   * copy and the plan before anything is written (it throws to stop). A parallel change of an entry cannot slip in after the check.
+   */
+  frozen?: { verify: (plan: SyncPlan, inventory: Inventory) => Promise<void> | void };
   /** Tests only. */
   sleep?: (ms: number) => Promise<void>;
   batchSize?: number;
@@ -50,11 +55,18 @@ export interface GitHubSyncRequest {
  */
 export async function runGitHubSync(rt: Runtime, actor: Actor, request: GitHubSyncRequest): Promise<SyncResult> {
   requireHuman(actor, "Alles nach GitHub schreiben");
+  return applyGitHubSync(rt, actor, request);
+}
+
+/** The same without the human check, for the callers that did their own check (agent actions v2: the policy and the approval of `agent-actions.ts`). */
+export async function applyGitHubSync(rt: Runtime, actor: Actor, request: GitHubSyncRequest): Promise<SyncResult> {
   await authorize(rt, { actor, action: "github.sync" });
-  const plan = await buildSyncPlan(planDeps(rt, request.repo));
+  const inventory = request.frozen ? structuredClone(rt.inventory.data) : rt.inventory.data;
+  const plan = await buildSyncPlan(planDeps(rt, request.repo, inventory));
+  if (request.frozen) await request.frozen.verify(plan, inventory);
   const values = secretValueSource(rt);
   return runSync(
-    { github: rt.github, workers: rt.workers, owner: rt.owner, plan, inventory: rt.inventory.data, ...(values ? { values } : {}) },
+    { github: rt.github, workers: rt.workers, owner: rt.owner, plan, inventory, ...(values ? { values } : {}) },
     { keys: request.keys, ...(request.confirmProduction !== undefined ? { confirmProduction: request.confirmProduction } : {}), ...(request.onProgress ? { onProgress: request.onProgress } : {}), ...(request.sleep ? { sleep: request.sleep } : {}), ...(request.batchSize ? { batchSize: request.batchSize } : {}) },
   );
 }

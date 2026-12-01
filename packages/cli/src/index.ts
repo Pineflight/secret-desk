@@ -40,6 +40,7 @@ import {
   type IssuanceView,
 } from "@secret-desk/runtime";
 
+import { agentTokenCmd } from "./agent-token.js";
 import { browserCmd } from "./browser.js";
 import { doctorExitCode, runDoctor } from "./doctor.js";
 import { liveCheckCmd } from "./live-check.js";
@@ -89,6 +90,10 @@ Aufruf: secret-desk <befehl> [optionen]
                    --config <datei>   [--apply all|<id>,<id>...]   [--yes]   (aendert nur das Inventar, nie GitHub)
   live-check     Letzten Live-Check ausgeben (alle Integrationen und Browser-Rezepte gegen die echten Konten, legt nichts an), Exit 1 bei Fehler, ohne Bericht oder aelter als das Doppelte von automation.liveCheckDays
                    --config <datei>   [--json]   [--run] [--strict] (Rezepte, die eine Anmeldung brauchen, gelten dann als Fehler) (vorher einen Lauf in diesem Prozess starten)
+  agent-token    Begrenzte Agenten-Token (Werkzeuge, Stages, Ablauf); der Token steht nur in einer Datei (Modus 600), nie auf dem Terminal
+                   create --name <n> --tools a,b|* --stages s1,s2|* [--expires JJJJ-MM-TT] [--dir <pfad>]   (gibt Dateipfad und Umfang aus)
+                   list [--dir <pfad>]   (Namen, Umfang, Ablauf, widerrufen)      revoke --name <n> [--dir <pfad>]
+                   Ordner: --dir, sonst SECRET_DESK_AGENT_TOKENS_DIR, sonst ~/.secret-desk
   vapid          Neues VAPID-Schluesselpaar ausgeben
   about          Version, Lizenz und Herkunft ausgeben (auch --version)
 `;
@@ -149,6 +154,8 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
         return await browserCmd(rest, io);
       case "live-check":
         return await liveCheckCmd(rest, io);
+      case "agent-token":
+        return await agentTokenCmd(rest, io);
       case "vapid": {
         const keys = generateVapidKeys();
         io.out(`VAPID_PUBLIC_KEY=${keys.publicKey}`);

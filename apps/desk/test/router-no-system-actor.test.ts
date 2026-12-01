@@ -73,8 +73,11 @@ for (const prefix of ["ui", "agent"] as const) {
       const res = await route(request(deps, prefix, "PATCH", `secrets/stage-secret${FORGED_QUERY}`, { notes: "n" }, FORGED_HEADERS), deps);
       expect(res.status).toBe(200);
       expect(seen).toHaveLength(1);
-      expect(seen[0]!.actor).toEqual({ kind: prefix === "ui" ? "human" : "agent", name: expect.any(String) });
-      expect(seen[0]!.actor.principalId).toBeUndefined();
+      expect(seen[0]!.actor).toMatchObject({ kind: prefix === "ui" ? "human" : "agent", name: expect.any(String) });
+      // An agent actor also carries the scope of its token and, for the legacy token, the fixed principal "legacy"; nothing a header or
+      // query says changes the kind or the principal.
+      expect(Object.keys(seen[0]!.actor).filter((k) => k !== "tokenScope").sort()).toEqual(prefix === "agent" ? ["kind", "name", "principalId"] : ["kind", "name"]);
+      expect(seen[0]!.actor.principalId).toBe(prefix === "agent" ? "legacy" : undefined);
     });
 
     it("a display name of system does not make a system actor: the kind stays human or agent", async () => {

@@ -76,7 +76,8 @@ describe("one gate for revoking a newly issued value", () => {
   it("another provider's revoke is used only at the listed places in the providers and the automation package, and nowhere in the CLI and MCP server", async () => {
     expect(await usesByFile([PROVIDERS_SRC, AUTOMATION_SRC])).toEqual(Object.fromEntries(Object.entries(PROVIDER_PACKAGE_CALLERS).map(([name, o]) => [name, o.uses])));
     for (const o of Object.values(PROVIDER_PACKAGE_CALLERS)) expect(o.why.length).toBeGreaterThan(20);
-    expect(await usesByFile([CLI_SRC, MCP_SRC])).toEqual({});
+    // The CLI revokes a scoped agent TOKEN (`AgentTokenStore.revoke`, SD-129): not a provider's revoke, no value at a provider is touched.
+    expect(await usesByFile([CLI_SRC, MCP_SRC])).toEqual({ "agent-token.ts": 1 });
   });
 
   it("inside issuance.ts exactly one call sits in the gate, and none in discard, the sweep or the queue", async () => {

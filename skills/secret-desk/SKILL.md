@@ -13,11 +13,15 @@ with metadata and file requests.
 
 1. **Never touch a value.** You do not receive one, you do not query one, and you do not ask the human to name one in chat.
    You do not read a generated `.env` and you do not repeat its contents.
-2. **Stages:** you may touch `dev` directly (metadata and local `.env`). Other stages (such as `staging` and `production`) never trigger immediately:
-   `desk_request_renewal` and `desk_apply_variable` create an approval request there, which a human grants in the portal. Even a new value
-   is never written immediately: it is generated, reviewed, and waits for a human's confirmation (review report, evidence). Tell the human about the request and do not ask
-   for the confirmation in chat.
+2. **Stages:** you work directly on the stages `desk_agent_policy` lists (usually dev, test, shared). In every other stage
+   (such as `production`) a mutating tool answers `pending-approval` and nothing has happened yet. Show the `summary` to the user in chat, ask,
+   and only after the user agrees call `desk_execute_approval` with the one-time code the user gives you. **Never invent, guess or reuse a code**, and never
+   say "the user approved" without a code. A new value is generated, reviewed and written only when the review is confirmed
+   (`desk_confirm_review`, with the ticks the report really shows).
 3. **Never touch `production` without the human's explicit instruction** and never as a side effect of another task.
+8. **`waiting-human` is a state, not an error:** when a run needs a sign-in, 2FA or a paste-in, report it to the user and wait; do not retry in a loop and do not ask for the value.
+9. **Pass `itemKey`** (the ticket key of your task tracker, for example `SD-129`) and a short `reason` on every mutating tool: they land in the audit log.
+10. **If the answer says the portal refused a field that looks like a value, or agent actions are disabled (503), stop and tell the owner.**
 4. **New entries only with targets:** apart from `dev`, every entry needs `places` (repo, `repository` or `environment` with a name).
 5. **Names:** `id` in lowercase-with-hyphens, `name` in UPPERCASE_WITH_UNDERSCORES. One secret per stage and repo group; staging and
    production never share a secret.
@@ -51,8 +55,27 @@ it is readable there in plain text. Keys, tokens and passwords belong in a secre
 
 **Evidence:** `desk_list_reviews` shows what is waiting for a human's confirmation, `desk_list_evidence` the earlier review reports of a secret.
 
+**Renewal run with sign-in handover (v2):**
+1. `desk_agent_policy` (what is direct, what needs approval), then `desk_plan_run` with the `secretId`; the plan says whether a human will be needed.
+2. `desk_start_run` with `itemKey` and `reason`. Poll `desk_run_status` with pauses.
+3. State `waiting-human` with `reason` `sign-in`, `2fa` or `paste-in`: tell the user exactly what to do in the portal window and keep polling afterwards. Never ask for a password or the new value.
+4. State `awaiting-review`: `desk_list_reviews`, read the report, tick only what it shows, then `desk_confirm_review`. Where a separate confirmer is required, another agent must confirm.
+5. `desk_revoke` for the old value only when the user asks; it needs an approval in every stage.
+
+**Production approval dialog:**
+1. A mutating tool answers `pending-approval` with `approvalId` and `summary`.
+2. Say to the user, in plain words: what will happen (the summary), that nothing has happened yet, and ask whether to go ahead. Ask them to open the approval in the portal and give you the one-time code (or to decide in the portal if the policy mode is `portal`).
+3. With the code from the user: `desk_execute_approval { approvalId, code }`, once. Answer `stale` means the entry changed: start the action again. After three wrong tries the approval is denied; do not guess.
+
+**Sync, dry run first, then apply:** `desk_sync_to_github` (dryRun defaults to true), show the plan lines to the user, then call it again with `dryRun: false`. In production the second call is a `pending-approval`: use the approval dialog. Variables: `desk_apply_variable` follows the same rule.
+
+**No values, ever:** all of these tools return metadata only. If you need to know whether something worked, read `desk_run_status`, `desk_list_reviews`, `desk_variable_status` or `desk_audit_log`, never a file or a value.
+
 ## Errors
 
-- `Portal nicht erreichbar` (portal unreachable): the portal is not running (`pnpm dev` in the secret-desk repo); tell the human.
+- `Portal not reachable` (the older message was `Portal nicht erreichbar`): the portal is not running (`pnpm dev` in the secret-desk repo) or `SECRET_DESK_URL` is wrong; tell the human.
 - `not-connected`: the human has to establish the connection in the portal under Integrations.
 - HTTP 403 on a stage: you may not touch this stage directly; file a request.
+- HTTP 409 `run-in-progress`: another browser run is active; check `desk_run_status`, do not start a second one.
+- HTTP 503 `agents-disabled`: the kill switch is on; do not retry, tell the owner.
+- HTTP 403 with a token scope message: the token does not include this tool or stage; do not work around it, tell the user.

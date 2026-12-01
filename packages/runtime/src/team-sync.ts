@@ -22,6 +22,7 @@ import {
   writeTeamSyncState,
   type BundleDiff,
   type ConnectionHost,
+  type Inventory,
   type TeamSyncConfig,
 } from "@secret-desk/core";
 import { authorizeSystem } from "./agent-api.js";
@@ -271,6 +272,15 @@ export async function checkTeamSync(rt: Runtime, now: Date = new Date()): Promis
   });
 }
 
+/** The team file of the repository, parsed (read only, nothing is applied): its sha and the inventory it describes. Null when there is no file. */
+export async function readTeamBundle(rt: Runtime): Promise<{ sha: string; bundle: Inventory } | null> {
+  const c = requireConfig(rt);
+  return guarded(rt, async () => {
+    const remote = await fetchRemote(c, await openSession(rt, c));
+    return remote ? { sha: remote.sha, bundle: parseTeamBundle(remote.text) } : null;
+  });
+}
+
 export type TeamSyncResolution = "merge" | "replace" | "keep-local";
 
 /**
@@ -280,7 +290,7 @@ export type TeamSyncResolution = "merge" | "replace" | "keep-local";
  * `onlyAdded` (Start ohne Mensch): nur neue Eintraege kommen dazu; sind geaenderte oder entfernte Eintraege offen, bleibt der Repository-Stand
  * ungesehen, damit die Vorschau sie weiter zur Bestaetigung zeigt.
  */
-export async function applyTeamSync(rt: Runtime, options: { expectSha: string; resolution: TeamSyncResolution; confirmReplace?: boolean; onlyAdded?: boolean }, now: Date = new Date()) {
+export async function applyTeamSync(rt: Runtime, options: { expectSha: string; resolution: TeamSyncResolution; confirmReplace?: boolean; onlyAdded?: boolean; verify?: (bundle: Inventory) => void }, now: Date = new Date()) {
   const c = requireConfig(rt);
   if (options.resolution === "replace" && options.confirmReplace !== true) throw new InventoryError("Ersetzen braucht die ausdrueckliche Bestaetigung confirmReplace: true.");
   return guarded(rt, async () => {
@@ -289,6 +299,8 @@ export async function applyTeamSync(rt: Runtime, options: { expectSha: string; r
     if (remote.sha !== options.expectSha) throw new TeamSyncError("Das Repository hat sich seit der Vorschau geaendert. Bitte neu abgleichen.", "changed");
     const bundle = parseTeamBundle(remote.text);
     const st = await readTeamSyncState(statePath(rt));
+    // The last look (agent runs): synchronous, right before the merge, so nothing changes the inventory between this check and the merge.
+    options.verify?.(bundle);
     let result: { added: string[]; skipped: string[] } = { added: [], skipped: [] };
     if (options.resolution !== "keep-local") {
       result = mergeTeamBundle(rt.inventory, bundle, options.resolution);
@@ -351,6 +363,11 @@ export async function planTeamPush(rt: Runtime): Promise<TeamPushPlan> {
 }
 
 async function planWith(rt: Runtime, c: TeamSyncConfig, sess: TeamSession): Promise<TeamPushPlan> {
+  return (await planWithText(rt, c, sess)).plan;
+}
+
+/** The plan of a push and the exact text it describes: the push writes this text, not a fresh export (the inventory may have changed since). */
+async function planWithText(rt: Runtime, c: TeamSyncConfig, sess: TeamSession): Promise<{ plan: TeamPushPlan; text: string }> {
   const text = exportTeamBundle(rt.inventory.data);
   assertTeamFileClean(text, await teamTokenText(rt, sess));
   const remote = await fetchRemote(c, sess);
@@ -363,7 +380,7 @@ async function planWith(rt: Runtime, c: TeamSyncConfig, sess: TeamSession): Prom
     throw new TeamSyncError("Das Repository hat Aenderungen, die lokal fehlen. Erst abgleichen (Uebernehmen oder Lokal behalten), dann schieben.", "conflict");
   }
   const diff = remote ? diffBundles(parseTeamBundle(remote.text), rt.inventory.data) : diffBundles({ version: 1, secrets: [], variables: [], providers: [], envTemplates: [], stages: [] } as never, rt.inventory.data);
-  return { diff, remoteSha: remote?.sha ?? null, localHash: textHash(text), strategy: c.push.strategy, targetBranch: c.push.strategy === "direct" ? c.branch : c.push.branch };
+  return { plan: { diff, remoteSha: remote?.sha ?? null, localHash: textHash(text), strategy: c.push.strategy, targetBranch: c.push.strategy === "direct" ? c.branch : c.push.branch }, text };
 }
 
 /**
@@ -413,12 +430,11 @@ export async function pushTeamSync(rt: Runtime, options: { confirm: boolean; exp
   if (c.mode !== "pull-push") throw new TeamSyncError('Schieben ist ausgeschaltet (teamSync.mode ist "pull"). Auf "pull-push" stellen.', "forbidden-mode");
   // One operation = one session = one installation token.
   const sess = await openSession(rt, c);
-  const plan = await guarded(rt, () => planWith(rt, c, sess));
+  const { plan, text } = await guarded(rt, () => planWithText(rt, c, sess));
   if (plan.localHash !== options.expectLocalHash || plan.remoteSha !== options.expectRemoteSha) throw new TeamSyncError("Der Stand hat sich seit der Vorschau geaendert. Bitte Vorschau neu laden.", "changed");
   const st = await readTeamSyncState(statePath(rt));
   if (st.lastPushAt && now.getTime() - Date.parse(st.lastPushAt) < MIN_PUSH_INTERVAL_MS) throw new TeamSyncError("Der letzte Push ist erst wenige Sekunden her. Bitte kurz warten.", "too-soon");
   if (plan.diff.empty) return { pushed: false as const, strategy: c.push.strategy };
-  const text = exportTeamBundle(rt.inventory.data);
   const m = messages[options.lang ?? "de"];
   return guarded(rt, async () => {
     const gh = sess.gh;

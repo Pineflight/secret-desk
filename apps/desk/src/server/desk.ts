@@ -1,13 +1,15 @@
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { ensureConfigFile, exportTeamBundle } from "@secret-desk/core";
-import { createLocalRuntime, hostHome, startLiveCheckScheduler, startSignInScheduler, startupTeamSync, type Runtime } from "@secret-desk/runtime";
-import { PortalSession, agentTokenPath, allowedHosts, extraHostsFromEnv, loadOrCreateAgentToken, loadOrCreateLaunchSecret } from "./security";
+import { AgentTokenStore, createLocalRuntime, hostHome, startLiveCheckScheduler, startSignInScheduler, startupTeamSync, type Runtime } from "@secret-desk/runtime";
+import { PortalSession, agentTokenPath, agentTokensDir, allowedHosts, extraHostsFromEnv, loadOrCreateAgentToken, loadOrCreateLaunchSecret, warnOnLanHosts } from "./security";
 
 export interface Desk {
   rt: Runtime;
   session: PortalSession;
   agentToken: string;
+  /** Scoped agent tokens (`secret-desk agent-token create`), next to the legacy token. */
+  agentTokens: AgentTokenStore;
   hosts: Set<string>;
   demo: boolean;
 }
@@ -48,11 +50,15 @@ async function init(): Promise<Desk> {
   void startupTeamSync(rt);
   // Demo: erlaubter Ordner im Temp-Ordner des Systems (die Beispielkonfiguration nennt /tmp, das es unter Windows nicht gibt).
   if (demo) rt.config.policy.envRoots = [join(tmpdir(), "secret-desk-demo")];
+  const legacyTokenFile = demo ? join(tmpdir(), "secret-desk-demo", "agent-token") : agentTokenPath(hostHome(rt.host));
+  const extraHosts = extraHostsFromEnv();
+  warnOnLanHosts(extraHosts, process.env, console.warn);
   const desk: Desk = {
     rt,
     session: new PortalSession(await launchSecretOptions()),
-    agentToken: await loadOrCreateAgentToken(demo ? join(tmpdir(), "secret-desk-demo", "agent-token") : agentTokenPath(hostHome(rt.host))),
-    hosts: allowedHosts(rt.config.server.port, extraHostsFromEnv()),
+    agentToken: await loadOrCreateAgentToken(legacyTokenFile),
+    agentTokens: new AgentTokenStore(agentTokensDir(legacyTokenFile)),
+    hosts: allowedHosts(rt.config.server.port, extraHosts),
     demo,
   };
   const launchUrl = desk.session.launchUrl(rt.config.server.port);

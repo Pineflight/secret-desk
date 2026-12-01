@@ -22,7 +22,9 @@ import {
 } from "@secret-desk/core/portable";
 import { createPortableRegistry } from "@secret-desk/providers/portable";
 import type { Authorize, AuthorizeFault } from "./agent-api-core.js";
+import { agentsDisabled } from "./agent-policy.js";
 import { ApprovalQueue } from "./approvals.js";
+import type { AuditSink } from "./audit.js";
 import { noAutomation, noAutomationFor, type AutomationPort } from "./automation-port.js";
 import { createAppTokenProvider, createGitHubClientOn, type GitHubClientClass, type GitHubCryptoDefaults } from "./github-crypto-core.js";
 import { expandHomeFor, readHostEnv, type RuntimeHost } from "./host-core.js";
@@ -107,6 +109,11 @@ export interface PortableRuntimeOptions<A extends AutomationPort = AutomationPor
    * never its message and never a value. A throwing callback changes nothing.
    */
   onAuthorizeFault?: (fault: AuthorizeFault) => void;
+  /**
+   * Where agent actions are recorded (see `AuditSink`). Without a sink no agent action of agent actions v2 runs: it fails closed. The
+   * local edition (`createRuntime`) opens an append-only file by default.
+   */
+  audit?: AuditSink;
   /** The clock for every deadline (pending reviews, waits for an answer, browser runs). Default: the system clock. Tests and embedders inject their own. */
   now?: () => Date;
   /**
@@ -170,6 +177,8 @@ export interface RuntimeCore {
   onAuthorizeFault?: (fault: AuthorizeFault) => void;
   /** Nur Arbeitsspeicher: Ergebnis der letzten Abfrage des Team-Repositories. */
   teamSyncMemo: { lastCheck: unknown | null; lastError: string | null };
+  /** Where agent actions are recorded (`PortableRuntimeOptions.audit`); absent when none was given. */
+  audit?: AuditSink;
   /** The clock every deadline of this runtime is checked against (`PortableRuntimeOptions.now`; default: the system clock). */
   now: () => Date;
   /**
@@ -221,8 +230,8 @@ export function createPortableRuntime<I extends InventoryStoreCore = InventorySt
   source: PortableRuntimeSource<I>,
   options: PortableRuntimeOptions<A> = {},
 ): Promise<RuntimeCore & { inventory: I; automation: A }> {
-  const { fetch, host, seal, sign, session, watchInventory, vault, authorize, authorizeTimeoutMs, onAuthorizeFault, now, pendingStore, onRevokeAbandoned, onNeedsDecision, providers, automation } = options;
-  return buildRuntime(source, { fetch, host, seal, sign, session, watchInventory, vault, authorize, authorizeTimeoutMs, onAuthorizeFault, now, pendingStore, onRevokeAbandoned, onNeedsDecision, providers, automation }, {});
+  const { fetch, host, seal, sign, session, watchInventory, vault, authorize, authorizeTimeoutMs, onAuthorizeFault, now, pendingStore, onRevokeAbandoned, onNeedsDecision, providers, automation, audit } = options;
+  return buildRuntime(source, { fetch, host, seal, sign, session, watchInventory, vault, authorize, authorizeTimeoutMs, onAuthorizeFault, audit, now, pendingStore, onRevokeAbandoned, onNeedsDecision, providers, automation }, {});
 }
 
 /** @internal The builder behind `createPortableRuntime` and `createRuntime`: the second argument is the same, the third is the Node parts. */
@@ -297,7 +306,7 @@ export async function buildRuntime<I extends InventoryStoreCore, A extends Autom
   const now = options.now ?? ((): Date => new Date());
   const automation = (options.automation ? await options.automation({ config, providers, inventory, evidence, host, now }) : (options.now ? noAutomationFor(now) : noAutomation)) as A;
 
-  const approvals = new ApprovalQueue(now);
+  const approvals = new ApprovalQueue(now, { killed: () => agentsDisabled({ config, host }) });
   const teamSyncMemo: RuntimeCore["teamSyncMemo"] = { lastCheck: null, lastError: null };
   // The inventory follows its file. When it was changed from outside, state derived from the old content is dropped:
   // open approvals whose entry changed become stale, and the cached team-sync comparison is no longer valid.
@@ -330,6 +339,7 @@ export async function buildRuntime<I extends InventoryStoreCore, A extends Autom
     ...(options.authorize !== undefined ? { authorize: options.authorize } : {}),
     ...(options.authorizeTimeoutMs !== undefined ? { authorizeTimeoutMs: options.authorizeTimeoutMs } : {}),
     ...(options.onAuthorizeFault ? { onAuthorizeFault: options.onAuthorizeFault } : {}),
+    ...(options.audit ? { audit: options.audit } : {}),
     teamSyncMemo,
     now,
     instance,

@@ -1,4 +1,9 @@
 export * from "./approvals.js";
+export * from "./agent-policy.js";
+export * from "./audit.js";
+export * from "./audit-file.js";
+export * from "./agent-tokens.js";
+export * from "./agent-actions.js";
 export { githubAppKeyStatus, githubAppUsable } from "./github-crypto.js";
 export * from "./automation.js";
 export * from "./connection-check.js";

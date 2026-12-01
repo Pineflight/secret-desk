@@ -13,7 +13,7 @@ import * as portableEntry from "../src/portable.js";
 const CORE_PORTABLE = "@secret-desk/core/portable";
 const PROVIDERS_PORTABLE = "@secret-desk/providers/portable";
 const EXPECTED_RUNTIME_FILES = [
-  "agent-api-core.ts", "approvals.ts", "automation-port.ts", "connection-guides.ts", "facade-registry.ts", "github-crypto-core.ts", "host-core.ts", "instance-state.ts", "issuances.ts",
+  "agent-api-core.ts", "agent-policy.ts", "approvals.ts", "audit.ts", "automation-port.ts", "connection-guides.ts", "facade-registry.ts", "github-crypto-core.ts", "host-core.ts", "instance-state.ts", "issuances.ts",
   "known-connections.ts", "live-check-notify.ts", "params.ts", "path-basename.ts", "portable.ts", "runtime-core.ts", "team-token-rights.ts",
 ];
 const EXPECTED_PROVIDER_FILES = [

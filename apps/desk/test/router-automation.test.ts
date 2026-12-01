@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FakeDriver } from "@secret-desk/automation";
-import { createLocalRuntime } from "@secret-desk/runtime";
+import { MemoryAuditSink, createLocalRuntime } from "@secret-desk/runtime";
 import sodium from "libsodium-wrappers";
 import { describe, expect, it } from "vitest";
 import { route, type RouterDeps } from "../src/server/router.js";
@@ -49,6 +49,7 @@ async function setup(login: boolean) {
     env: { GH_TEST: "ghp_x", SECRET_DESK_LOGIN_CHECK_TIMEOUT_MS: "20" } as unknown as NodeJS.ProcessEnv,
     fetch: fetchMock,
     bundledRecipes: null,
+    audit: new MemoryAuditSink(),
     automationDriver: () => {
       const d = new FakeDriver({
         visible: ['button "Create"'],
@@ -129,17 +130,27 @@ describe("browser automation via the API", () => {
     expect((await route(ui(deps, "POST", "automation/runs/sample-dev/cancel"), deps)).status).toBe(409);
   });
 
-  it("agent request for a browser provider becomes only an approval even in dev; the browser opens only after the approval", async () => {
+  it("agent request for a browser provider runs in a direct stage (dev) and needs an approval in a live stage; the browser opens only then", async () => {
     const { deps, opened } = await setup(false);
-    const r = await route(agent(deps, "POST", "renewal-requests", { secretId: "sample-dev" }), deps);
-    const body = await json(r);
-    expect(body).toMatchObject({ status: "pending-approval", secretId: "sample-dev" });
-    expect(opened).toHaveLength(0);
-    const approved = await route(ui(deps, "POST", `approvals/${body.approvalId}/approve`), deps);
-    expect((await json(approved)).state).toBe("approved");
+    // A renewal request is a run (SD-129): the browser run starts in the background, the review appears when it is done.
+    const direct = await json(await route(agent(deps, "POST", "renewal-requests", { secretId: "sample-dev" }), deps));
+    expect(direct).toMatchObject({ status: "run-started", secretId: "sample-dev" });
+    await until(async () => (await json(await route(ui(deps, "GET", "reviews"), deps))).length === 1);
     expect(opened).toHaveLength(1);
     const reviews = await json(await route(ui(deps, "GET", "reviews"), deps));
-    expect(reviews).toHaveLength(1);
     expect(JSON.stringify(reviews)).not.toContain(TOKEN);
+    // A live stage: the same request waits for a human, nothing opens.
+    deps.rt.inventory.getSecret("sample-dev")!.stage = "production";
+    await route(ui(deps, "POST", `reviews/${reviews[0].id}/reject`, { note: "again" }), deps);
+    const live = await json(await route(agent(deps, "POST", "renewal-requests", { secretId: "sample-dev" }), deps));
+    expect(live).toMatchObject({ status: "pending-approval", stage: "production", targets: ["sample-dev"], approvalMode: "code" });
+    expect(opened).toHaveLength(1);
+    // The portal only records the decision; the agent that asked runs the action (nothing starts on behalf of the approving human).
+    const approved = await route(ui(deps, "POST", `approvals/${live.approvalId}/approve`), deps);
+    expect((await json(approved)).state).toBe("approved");
+    expect(opened).toHaveLength(1);
+    const executed = await json(await route(agent(deps, "POST", `approvals/${live.approvalId}/execute`, {}), deps));
+    expect(executed).toMatchObject({ status: "executed", result: { status: "run-started" } });
+    await until(async () => opened.length === 2);
   });
 });

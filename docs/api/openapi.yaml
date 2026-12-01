@@ -807,12 +807,18 @@ components:
         errorStatus: { type: integer }
     PendingApproval:
       type: object
-      required: [status, approvalId, message]
+      required: [status, approvalId]
       properties:
         status: { const: pending-approval }
         approvalId: { type: string }
         secretId: { type: string }
         message: { type: string }
+        summary: { type: string, description: "What will happen, in plain words (stage, target ids, never a value)" }
+        stage: { type: string }
+        targets: { type: array, items: { type: string } }
+        expiresAt: { type: string, format: date-time }
+        approvalMode: { type: string, enum: [code, portal, chat] }
+        approveWith: { type: string, description: "Instruction for the user, not a proof" }
     Approval:
       type: object
       properties:

@@ -414,6 +414,8 @@ describe("approvals", () => {
 
   it("an approval of a variable whose entry vanished is dropped as stale", async () => {
     const { rt } = await setup();
+    // Staging is a direct stage for agents since agent actions v2: the approval needs a live stage.
+    rt.inventory.getVariable("v-staging")!.stage = "production";
     const r = await requestApplyVariable(rt, agent, "v-staging");
     if (r.status !== "pending-approval") throw new Error("expected an approval");
     rt.inventory.removeVariable("v-staging");
@@ -442,6 +444,7 @@ describe("approvals", () => {
 
   it("an approved variable that GitHub would refuse is recorded as failed with the reason", async () => {
     const { rt } = await setup();
+    rt.inventory.getVariable("v-staging-hex")!.stage = "production";
     const r = await requestApplyVariable(rt, agent, "v-staging-hex");
     if (r.status !== "pending-approval") throw new Error("expected an approval");
     const done = await resolveApproval(rt, human, r.approvalId, "approve");

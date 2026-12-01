@@ -1,4 +1,5 @@
 import { parse, stringify } from "yaml";
+import { exceedsDepth, MAX_CANONICAL_DEPTH } from "./snapshot.js";
 import { InventoryStoreCore } from "./inventory-store.js";
 import { InventorySchema, type Inventory } from "./types.js";
 
@@ -47,6 +48,8 @@ export function parseTeamBundle(text: string): Inventory {
   } catch (err) {
     throw new TeamBundleError(`Ungueltiges YAML: ${(err as Error).message}`);
   }
+  // A hostile file can nest without end: everything that hashes or walks the bundle later would overflow the stack.
+  if (exceedsDepth(raw)) throw new TeamBundleError(`Team-Datei ist tiefer als ${MAX_CANONICAL_DEPTH} Ebenen verschachtelt: wird nicht gelesen.`);
   const parsed = InventorySchema.safeParse(raw);
   if (!parsed.success) {
     throw new TeamBundleError(parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; "));

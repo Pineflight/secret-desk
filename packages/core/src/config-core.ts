@@ -2,7 +2,7 @@ import { parse } from "yaml";
 import { z } from "zod";
 import { SecretName, StageSchema } from "./types.js";
 import { isSafeContentPath, isSafeRepoSlug, isValidBranchName } from "./git-names.js";
-import type { StageDef } from "./stages.js";
+import { StageKindSchema, type StageDef } from "./stages.js";
 
 // The configuration schema and the pure parser: no file access, no Node built-ins. `config.ts` re-exports everything here
 // and adds `loadConfig`, which reads the file.
@@ -100,8 +100,28 @@ export const ConfigSchema = z.object({
       agentStages: z.array(StageSchema).optional(),
       /** Ordner, in die Env-Dateien geschrieben werden duerfen. Leer = nur ausdruecklich angegebene Pfade. */
       envRoots: z.array(z.string()).default([]),
+      /**
+       * Agent actions v2 (SD-129). Lives in this file on purpose: the agent can edit the inventory (settings, entries) but never the host
+       * configuration, so it cannot widen its own rights.
+       */
+      agents: z
+        .object({
+          /** Kill switch: false makes every agent action refuse (the host variable SECRET_DESK_AGENTS_OFF=1 does the same). */
+          enabled: z.boolean().default(true),
+          /** Stage kinds an agent works on directly. Live is never direct, whatever is listed. `agentStages` (explicit ids) overrides this list. */
+          directKinds: z.array(StageKindSchema).default(["dev", "test", "shared"]),
+          /** How a user approves an agent action in a live stage: one-time code (default), decision in the portal, or the chat alone (lowest assurance). */
+          liveApproval: z.enum(["code", "portal", "chat"]).default("code"),
+          /** How long a pending approval stays valid. */
+          approvalTtlMinutes: z.number().int().min(1).max(1440).default(10),
+          /** The agent that confirms a review must differ from the one that started it. Absent: off for non-live stages, on for live. */
+          requireSeparateConfirmer: z.boolean().optional(),
+          /** The append-only audit log of agent actions. Absent: `audit.jsonl` next to the inventory file. */
+          auditFile: z.string().min(1).optional(),
+        })
+        .prefault({}),
     })
-    .default({ envRoots: [] }),
+    .prefault({}),
   /**
    * Einstellungen einzelner Anbieter. Netzwerkziele, die ein Eintrag im Inventar frei waehlen kann, werden hier freigegeben:
    * Das Inventar kann aus fremden Quellen kommen (Git, Pull Requests), die Konfiguration nicht.
@@ -216,8 +236,19 @@ export function parseConfig(text: string): DeskConfig {
 }
 
 /** Stage-Ids, die Agenten direkt anfassen duerfen: Richtlinie oder, ohne Angabe, alle Stages der Art dev. Nie live. */
-export function agentStageIds(config: Pick<DeskConfig, "policy">, defs: readonly StageDef[]): string[] {
+export function agentStageIds(config: { policy: Pick<DeskConfig["policy"], "agentStages"> }, defs: readonly StageDef[]): string[] {
   const ids = config.policy.agentStages ?? defs.filter((d) => d.kind === "dev").map((d) => d.id);
   // Produktionsgrad (live) braucht immer eine Freigabe, auch wenn die Richtlinie die Stage nennt.
+  return ids.filter((id) => defs.find((d) => d.id === id)?.kind !== "live");
+}
+
+/**
+ * Stage ids an agent works on without an approval (agent actions v2): the explicit `agentStages` when set, otherwise every stage whose
+ * kind is in `policy.agents.directKinds`. Live stages are never direct. Differs from `agentStageIds` (environment files, new entries),
+ * which stays dev-only by default.
+ */
+export function agentDirectStageIds(config: Pick<DeskConfig, "policy">, defs: readonly StageDef[]): string[] {
+  const explicit = config.policy.agentStages;
+  const ids = explicit ?? defs.filter((d) => config.policy.agents.directKinds.includes(d.kind)).map((d) => d.id);
   return ids.filter((id) => defs.find((d) => d.id === id)?.kind !== "live");
 }

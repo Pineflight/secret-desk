@@ -4,6 +4,7 @@ import { ConnectionStore, FileEvidenceStore, GitHubClient, InventoryStore, loadC
 import { createDefaultRegistry } from "@secret-desk/providers";
 import type { BrowserDriver } from "@secret-desk/automation";
 import { AutomationManager } from "./automation.js";
+import { FileAuditSink } from "./audit-file.js";
 import { NODE_GITHUB_DEFAULTS } from "./github-crypto.js";
 import { HostCapabilityError, expandHomeFor, hostHome, nodeRuntimeHost, type NodeRuntimeHostOptions } from "./host.js";
 import { assertAuthorizeTimeout, buildRuntime, type PortableRuntimeOptions, type RuntimeCore } from "./runtime-core.js";
@@ -55,6 +56,7 @@ export async function createRuntime(configPath: string, options: RuntimeOptions 
   const inventory = await InventoryStore.open(resolve(dirname(path), config.inventory));
   const evidence = new FileEvidenceStore(resolve(dirname(path), config.evidenceDir));
   const host = options.host ?? undefined;
+  const auditPath = config.policy.agents.auditFile ? resolve(dirname(path), expandHomeFor(host, config.policy.agents.auditFile)) : join(dirname(resolve(dirname(path), config.inventory)), "audit.jsonl");
   const { persistSignIn, automationDriver, bundledRecipes, automationAccess } = options;
 
   const core = await buildRuntime(
@@ -71,6 +73,8 @@ export async function createRuntime(configPath: string, options: RuntimeOptions 
       authorize: options.authorize,
       authorizeTimeoutMs: options.authorizeTimeoutMs,
       onAuthorizeFault: options.onAuthorizeFault,
+      // Agent actions v2 are logged to a file next to the inventory unless the embedder brings its own sink or the configuration names a file.
+      audit: options.audit ?? new FileAuditSink(auditPath, { dataDir: dirname(resolve(dirname(path), config.inventory)) }),
       now: options.now,
       pendingStore: options.pendingStore,
       onRevokeAbandoned: options.onRevokeAbandoned,

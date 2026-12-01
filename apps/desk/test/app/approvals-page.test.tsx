@@ -1,5 +1,5 @@
 import { screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import ApprovalsPage from "@/app/approvals/page";
 import { translate as t } from "@/lib/i18n";
 import { navigation } from "../helpers/navigation";
@@ -139,5 +139,115 @@ describe("Approvals page", () => {
     await waitFor(() => expect(screen.getByText("var-target")).toBeInTheDocument());
     expect(screen.queryByText("first-target")).toBeNull();
     expect(within(document.body).getAllByText(t("approvals.actionApplyVariable"))).toHaveLength(1);
+  });
+});
+
+const v2 = (over: Record<string, unknown> = {}) =>
+  approval({
+    id: "ap-v2",
+    action: "renew",
+    targetId: "prod-key",
+    snapshot: { secret: "prod-key", name: "PROD_KEY", provider: "random-hex", stage: "production", ttlDays: null, places: ["acme/app"], paramsHash: "abc" },
+    summary: "Wert erneuern: Secret PROD_KEY [Stage: production; Ziele: acme/app]",
+    stage: "production",
+    targetIds: ["prod-key"],
+    expiresAt: "2026-01-02T10:10:00.000Z",
+    approvalMode: "code",
+    tool: "renew",
+    ...over,
+  });
+
+describe("Approvals page: agent actions v2", () => {
+  it("shows what the agent wants to do and the translated action, and loads the secret of a renewal", async () => {
+    const portal = fakePortal({ "GET approvals": [v2()], "GET secrets/prod-key": { name: "PROD_KEY", description: "Production key" } });
+    renderApp(<ApprovalsPage />);
+    expect(await screen.findByText(t("approvals.actionRenew"))).toBeInTheDocument();
+    expect(screen.getByText(t("approvals.agentRequestTitle"))).toBeInTheDocument();
+    expect(screen.getByText("Wert erneuern: Secret PROD_KEY [Stage: production; Ziele: acme/app]")).toBeInTheDocument();
+    expect(screen.getAllByText(t("approvals.stage"), { selector: "dt" }).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("production", { selector: "dd" }).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText(t("approvals.expires"))).toBeInTheDocument();
+    expect(screen.getAllByText("prod-key", { selector: "dd" }).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByRole("button", { name: t("approvals.approve") })).toBeEnabled();
+    expect(portal.callsTo("GET", "secrets/prod-key").length).toBeGreaterThan(0);
+  });
+
+  it("shows the one-time code only after the button, with a copy button and the note", async () => {
+    const portal = fakePortal({
+      "GET approvals": [v2()],
+      "GET secrets/prod-key": { name: "PROD_KEY" },
+      "POST approvals/ap-v2/reveal-code": { approvalId: "ap-v2", code: "K7M2QX9R", validUntil: "2026-01-02T10:05:00.000Z", summary: "x" },
+    });
+    const { user } = renderApp(<ApprovalsPage />);
+    expect(screen.queryByTestId("approval-code")).toBeNull();
+    await user.click(await screen.findByRole("button", { name: t("approvals.showCode") }));
+    expect(await screen.findByTestId("approval-code")).toHaveTextContent("K7M2QX9R");
+    expect(portal.callsTo("POST", "approvals/ap-v2/reveal-code")).toHaveLength(1);
+    expect(screen.getByText("Diesen Code nur in den Chat geben, wenn die Zusammenfassung stimmt.")).toBeInTheDocument();
+    // Timezone-independent: the hour depends on the machine's zone, the minutes do not.
+    expect(screen.getByText(/^Der Code gilt bis 02\.01\.2026, \d{2}:05 und nur einmal\.$/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: t("approvals.copyCode") }));
+    expect(await screen.findByText(t("approvals.codeCopied"))).toBeInTheDocument();
+    expect(await navigator.clipboard.readText()).toBe("K7M2QX9R");
+    // approve and deny stay
+    expect(screen.getByRole("button", { name: t("approvals.deny") })).toBeEnabled();
+  });
+
+  it("copes with a refused clipboard", async () => {
+    fakePortal({
+      "GET approvals": [v2()],
+      "GET secrets/prod-key": { name: "PROD_KEY" },
+      "POST approvals/ap-v2/reveal-code": { approvalId: "ap-v2", code: "K7M2QX9R", validUntil: "2026-01-02T10:05:00.000Z", summary: "x" },
+    });
+    const { user } = renderApp(<ApprovalsPage />);
+    vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("denied"));
+    await user.click(await screen.findByRole("button", { name: t("approvals.showCode") }));
+    await user.click(await screen.findByRole("button", { name: t("approvals.copyCode") }));
+    expect(await screen.findByText(t("approvals.codeCopyFailed"))).toBeInTheDocument();
+  });
+
+  it("shows the failure when the code cannot be shown and no code", async () => {
+    fakePortal({
+      "GET approvals": [v2()],
+      "GET secrets/prod-key": { name: "PROD_KEY" },
+      "POST approvals/ap-v2/reveal-code": { status: 403, body: { error: "Fuer diese Anfrage gibt es keinen Code." } },
+    });
+    const { user } = renderApp(<ApprovalsPage />);
+    await user.click(await screen.findByRole("button", { name: t("approvals.showCode") }));
+    expect(await screen.findByText("Fuer diese Anfrage gibt es keinen Code.")).toBeInTheDocument();
+    expect(screen.queryByTestId("approval-code")).toBeNull();
+  });
+
+  it("offers no code button for the portal mode, for a request that is not pending, or for the original flow", async () => {
+    fakePortal({
+      "GET approvals": [
+        v2({ id: "a-portal", approvalMode: "portal", targetId: "t-portal" }),
+        v2({ id: "a-used", state: "approved", targetId: "t-used" }),
+        approval({ id: "a-v1", targetId: "t-v1" }),
+      ],
+      "GET secrets/t-portal": { name: "A" },
+      "GET secrets/t-used": { name: "B" },
+      "GET secrets/t-v1": { name: "C" },
+    });
+    renderApp(<ApprovalsPage />);
+    expect(await screen.findAllByText(t("approvals.agentRequestTitle"))).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: t("approvals.showCode") })).toBeNull();
+  });
+
+  it("labels the other actions and asks for no entry when the target is a review or the team file", async () => {
+    const portal = fakePortal({
+      "GET approvals": [
+        v2({ id: "a-rv", action: "confirm-review", targetId: "rv-1", snapshot: { review: "rv-1", secret: "s", stage: "production" } }),
+        v2({ id: "a-sync", action: "sync-to-github", targetId: "github-sync", stage: null, targetIds: undefined, snapshot: { lines: 2, stages: ["production", "dev"] } }),
+        v2({ id: "a-pull", action: "team-pull", targetId: "team-sync", snapshot: { remote: "abc" } }),
+      ],
+    });
+    renderApp(<ApprovalsPage />);
+    expect(await screen.findByText(t("approvals.actionConfirmReview"))).toBeInTheDocument();
+    expect(screen.getByText(t("approvals.actionSyncToGitHub"))).toBeInTheDocument();
+    expect(screen.getByText(t("approvals.actionTeamPull"))).toBeInTheDocument();
+    expect(screen.getByText("production, dev")).toBeInTheDocument();
+    expect(screen.getAllByText("-", { selector: "dd" }).length).toBeGreaterThanOrEqual(2);
+    expect(portal.calls.filter((c) => c.method === "GET" && c.path !== "approvals")).toEqual([]);
   });
 });

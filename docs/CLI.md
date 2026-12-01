@@ -221,6 +221,25 @@ Prints the last report of the weekly live check ([TROUBLESHOOTING.md](TROUBLESHO
 
 The check creates nothing at any provider and prints no value.
 
+## agent-token
+
+```bash
+secret-desk agent-token create --name <n> --tools a,b|* --stages s1,s2|* [--expires YYYY-MM-DD]
+secret-desk agent-token list
+secret-desk agent-token revoke --name <n>
+```
+
+Manages scoped tokens for AI agents (agent actions v2, see [AGENTS.md](AGENTS.md#migration-to-scoped-tokens)). A scoped token carries an allow-list of MCP tools and stages and an optional expiry.
+
+| Option | Meaning |
+|---|---|
+| `--name <n>` | Token name; also the file name and the name shown in the audit log. |
+| `--tools a,b\|*` | Comma-separated tool names (for example `desk_plan_run,desk_run_status`), or `*` for all. |
+| `--stages s1,s2\|*` | Comma-separated stage ids, or `*` for all. The stage policy still applies on top. |
+| `--expires YYYY-MM-DD` | Last day of validity. Without it the token does not expire. |
+
+`create` writes the token to its own file (mode 600, never overwritten) and prints **only the file path**, never the token. Point `SECRET_DESK_AGENT_TOKEN_FILE` at it. The portal stores only a SHA-256 hash. `list` shows name, scope, expiry and state, never a token. `revoke` takes effect at once; the legacy token `~/.secret-desk/agent-token` is not affected.
+
 ## vapid
 
 ```bash

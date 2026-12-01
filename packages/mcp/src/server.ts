@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { DeskApiError, DeskClient } from "./client.js";
-import { TOOLS } from "./tools.js";
+import { TOOLS, inputSchemaFor } from "./tools.js";
 
 /** Version aus der package.json dieses Pakets (Handshake meldet name und version). */
 export function packageVersion(): string {
@@ -18,7 +18,8 @@ export function packageVersion(): string {
 export function createServer(client: DeskClient = new DeskClient()): McpServer {
   const server = new McpServer({ name: "secret-desk", version: packageVersion() });
   for (const tool of TOOLS) {
-    server.registerTool(tool.name, { description: tool.description, inputSchema: tool.inputSchema }, async (input: Record<string, unknown>) => {
+    server.registerTool(tool.name, { description: tool.description, inputSchema: inputSchemaFor(tool) }, async (args: unknown) => {
+      const input = args as Record<string, unknown>;
       try {
         const result = await tool.run(client, input);
         return { content: [{ type: "text" as const, text: typeof result === "string" ? result : JSON.stringify(result, null, 2) }] };

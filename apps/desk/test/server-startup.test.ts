@@ -69,6 +69,7 @@ describe("getDesk", () => {
     expect(demoRuntimeOptions(fetch)).toMatchObject({ vault: null, watchInventory: true });
     expect(desk.rt.config.policy.envRoots).toEqual([join(tmpdir(), "secret-desk-demo")]);
     expect((await readFile(join(tmpdir(), "secret-desk-demo", "agent-token"), "utf8")).trim()).toBe(desk.agentToken);
+    expect(desk.agentTokens.file).toBe(join(tmpdir(), "secret-desk-demo", "agent-tokens.json"));
     const sweep = vi.spyOn(desk.rt.issuances, "sweep").mockRejectedValue(new Error("sweep failed"));
     await vi.advanceTimersByTimeAsync(60_000);
     expect(sweep).toHaveBeenCalledTimes(1);
