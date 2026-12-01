@@ -9,6 +9,8 @@ const NAME = "rc-key-20261102-1000";
 const KEY = "sk_a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6";
 const LIST = "https://app.revenuecat.com/projects/proj1a2b3c/api-keys";
 const ROW = `[role=row]:has-text("${NAME}")`;
+const ACTIONS = 'button[aria-expanded]:has-text("Actions")';
+const ISSUE = '[data-testid="entity-list-table-Action"] label:has-text("Issue token") input[type=checkbox]';
 const DISPLAY = `css ${ROW} [data-testid=api-key-display]`;
 
 const vars = (over: Record<string, string> = {}) => ({
@@ -20,6 +22,7 @@ const vars = (over: Record<string, string> = {}) => ({
   chartsMetrics: "No access",
   audiences: "No access",
   iam: "No access",
+  issueToken: "no",
   ...over,
 });
 
@@ -34,6 +37,8 @@ function dashboard(extra: Partial<ConstructorParameters<typeof FakeDriver>[0]> =
       ...["Project configuration", "Customer information", "Charts metrics", "Audiences", "Iam"].map((s) => `combobox "${s} permissions"`),
       ...["No access", "Read only", "Read & write"].map((o) => `option "${o}"`),
       'button "Generate"',
+      `css ${ACTIONS}`,
+      `css ${ISSUE}`,
     ],
     on: (e, d) => {
       if (e.action === "goto") d.url = e.key;
@@ -82,6 +87,30 @@ describe("recipe revenuecat-secret-api-key", () => {
     for (const s of d.shots) expect(s.masks).toContain("css [data-testid=api-key-display]");
     expect(d.shots[1]?.masks).toContain(DISPLAY);
     expect(JSON.stringify({ ...r, value: undefined })).not.toContain(KEY);
+  });
+
+  it("leaves the Actions section alone by default", async () => {
+    const recipe = await loadRecipeFile(FILE);
+    const d = dashboard();
+    await runRecipe(recipe, vars(), d);
+    expect(d.calls.some((c) => c.includes("Issue token") || c.includes(ACTIONS))).toBe(false);
+  });
+
+  it("issueToken yes opens Actions and ticks Issue token before Generate", async () => {
+    const recipe = await loadRecipeFile(FILE);
+    const d = dashboard();
+    const r = await runRecipe(recipe, vars({ issueToken: "yes" }), d);
+    expect(r.value.reveal()).toBe(KEY);
+    const open = d.calls.indexOf(`click css ${ACTIONS}`);
+    const tick = d.calls.findIndex((c) => c.startsWith("check") && c.includes("Issue token"));
+    expect(open).toBeGreaterThan(-1);
+    expect(tick).toBeGreaterThan(open);
+    expect(d.calls.indexOf('click button "Generate"')).toBeGreaterThan(tick);
+  });
+
+  it("issueToken only accepts yes or no", async () => {
+    const recipe = await loadRecipeFile(FILE);
+    await expect(runRecipe(recipe, vars({ issueToken: "maybe" }), dashboard())).rejects.toThrow(/issueToken.*nicht erlaubt/);
   });
 
   it("the dry run stops before Generate", async () => {
@@ -208,7 +237,7 @@ describe("recipe parameters", () => {
 describe("browser provider params", () => {
   it("maps recipe params onto provider specs", async () => {
     const specs = recipeParamSpecs(await loadRecipeFile(FILE));
-    expect(specs.map((s) => s.key)).toEqual(["projectId", "projectConfiguration", "customerInformation", "chartsMetrics", "audiences", "iam"]);
+    expect(specs.map((s) => s.key)).toEqual(["projectId", "projectConfiguration", "customerInformation", "chartsMetrics", "audiences", "iam", "issueToken"]);
     expect(specs[0]).toMatchObject({ key: "projectId", type: "string", required: true, pattern: "^[a-z0-9]{6,20}$", labelEn: "RevenueCat project ID" });
     expect(specs[0]).not.toHaveProperty("options");
     expect(specs[1]).toMatchObject({ type: "enum", required: false, defaultValue: "No access", options: [{ value: "No access" }, { value: "Read only" }, { value: "Read & write" }] });
