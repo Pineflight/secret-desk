@@ -21,7 +21,12 @@ const SHELL = 'link "/^(Integrations|Integrationen)$/i"';
 const ROLES_INPUT = 'css input[name="roles"]';
 const ROLE_NAMES = ["Admin", "App Manager", "Developer", "Finance", "Sales and Reports", "Customer Support", "Marketing"];
 const ROW = `css table tr:has-text("${NAME}")`;
-const DOWNLOAD_LINK = `${ROW} :is(a, button):text-matches("^(Download API Key|API-Schlüssel laden|API-Schlüssel herunterladen)$", "i")`;
+/** The row's own button: it opens the confirmation dialog (the click step). */
+const ROW_BUTTON = `${ROW} button:text-matches("^(Download|Laden|Herunterladen)$", "i")`;
+/** The download step: the last matching button of the page is the dialog's button that starts the file. */
+const DIALOG_DOWNLOAD_CSS = 'button:text-matches("^(Download|Laden|Herunterladen)$", "i") >> nth=-1';
+/** How describeSelector names the download step (the key of the fake driver's downloads). */
+const DIALOG_DOWNLOAD = `css ${DIALOG_DOWNLOAD_CSS}`;
 const KEY_ID_CELL = `${ROW} :text-matches("^[A-Z0-9]{10}$")`;
 const ISSUER_CELL = 'css :text-matches("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", "i")';
 
@@ -59,7 +64,7 @@ const EN: Words = { generate: "Generate API Key", field: "Name", roles: ROLE_NAM
 const DE: Words = { generate: "API-Schlüssel generieren", field: "Name", roles: ROLE_NAMES.map((r) => r.replace("App Manager", "App-Manager")), submit: "Generieren", download: "Herunterladen" };
 
 /** A fake Integrations page: the key list, the generate dialog, the new row, and the download dialog. */
-function page(words: Words = EN, extra: Partial<ConstructorParameters<typeof FakeDriver>[0]> = {}, files: Record<string, string> = { [`button "${words.download}"`]: PEM }): FakeDriver {
+function page(words: Words = EN, extra: Partial<ConstructorParameters<typeof FakeDriver>[0]> = {}, files: Record<string, string> = { [DIALOG_DOWNLOAD]: PEM }): FakeDriver {
   return new FakeDriver({
     url: "about:blank",
     visible: [`button "${words.generate}"`, SHELL],
@@ -69,8 +74,8 @@ function page(words: Words = EN, extra: Partial<ConstructorParameters<typeof Fak
       if (e.action === "goto") d.url = e.key;
       if (e.action === "click" && e.key === `button "${words.generate}"`) for (const v of [`Feld "${words.field}"`, ROLES_INPUT, `button "${words.submit}"`]) d.visible.add(v);
       if (e.action === "click" && e.key === ROLES_INPUT) for (const r of words.roles) d.visible.add(`menuitem "${r}"`);
-      if (e.action === "click" && e.key === `button "${words.submit}"`) for (const v of [ROW, DOWNLOAD_LINK, KEY_ID_CELL, ISSUER_CELL]) d.visible.add(v);
-      if (e.action === "click" && e.key === DOWNLOAD_LINK) d.visible.add(`button "${words.download}"`);
+      if (e.action === "click" && e.key === `button "${words.submit}"`) for (const v of [ROW, ROW_BUTTON, KEY_ID_CELL, ISSUER_CELL]) d.visible.add(v);
+      if (e.action === "click" && e.key === ROW_BUTTON) d.visible.add(DIALOG_DOWNLOAD);
     },
     ...extra,
   });
@@ -96,10 +101,25 @@ describe("recipe app-store-connect-team-key", () => {
     expect(d.calls).toContain(`click ${ROLES_INPUT}`);
     expect(d.calls).toContain('click menuitem "App Manager"');
     expect(d.calls.indexOf(SUBMIT)).toBeGreaterThan(0);
-    expect(d.calls.indexOf(SUBMIT)).toBeLessThan(d.calls.indexOf(`click ${DOWNLOAD_LINK}`));
+    expect(d.calls.indexOf(SUBMIT)).toBeLessThan(d.calls.indexOf(`click ${ROW_BUTTON}`));
     expect(r.screenshots.map((s) => s.name)).toEqual(["form-before", "nach-erzeugen"]);
     expect(r.createdName).toBe(NAME);
     expect(r.externalId).toBe(KEY_ID);
+  });
+
+  it("the click targets a button inside the key row, the download the last matching button of the page", async () => {
+    const recipe = await load();
+    const click = recipe.steps.find((s) => "click" in s && s.click.css?.includes(":has-text")) as { click: { css: string } };
+    expect(click.click.css).toBe(`table tr:has-text("{{keyName}}") button:text-matches("^(Download|Laden|Herunterladen)$", "i")`);
+    const download = recipe.steps.find((s) => "download" in s) as { download: { css?: string; role?: string } };
+    expect(download.download.css).toBe(DIALOG_DOWNLOAD_CSS);
+    expect(download.download.role).toBeUndefined();
+    // Playwright reads ` >> nth=-1` as the last element of the chain; describeSelector keeps it in the log text.
+    expect(describeSelector({ css: DIALOG_DOWNLOAD_CSS })).toBe(DIALOG_DOWNLOAD);
+    const d = page();
+    await runRecipe(recipe, vars(), d);
+    expect(d.calls).toContain(`click ${ROW_BUTTON}`);
+    expect(d.calls).toContain(`click ${DIALOG_DOWNLOAD}`);
   });
 
   it("follows the German interface wording", async () => {
@@ -187,7 +207,7 @@ describe("recipe app-store-connect-team-key", () => {
 
   it("a file of the wrong shape ends the run and the message does not repeat it", async () => {
     const recipe = await load();
-    const d = page(EN, {}, { 'button "Download"': "<html>Please sign in again</html>" });
+    const d = page(EN, {}, { [DIALOG_DOWNLOAD]: "<html>Please sign in again</html>" });
     const err = (await runRecipe(recipe, vars(), d).catch((e: unknown) => e)) as RecipeRunError;
     expect(err.kind).toBe("capture");
     expect(err.message).toMatch(/expected shape/);
