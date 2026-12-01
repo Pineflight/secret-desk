@@ -1,6 +1,7 @@
 import { githubPlacesOf, type Check, type CompanionValue, type EvidenceStore, type IssueContext, type IssuedSecret, type ParamSpec, type Provider, type RevokeContext, type SecretEntry, type Stage } from "@secret-desk/core";
 import type { BrowserDriver } from "./driver.js";
 import type { Recipe } from "./recipe.js";
+import { runStamp } from "./template.js";
 import { recipeParamVars, revokeRecipe, runRecipe, type RunHooks, type RunOptions, type Screenshot } from "./run.js";
 
 type PerRun<T> = T | ((secretId: string) => T);
@@ -61,6 +62,7 @@ export function recipeVars(secret: SecretEntry, stage: Stage, now: Date, extra: 
   const repos = [...new Set(repoList.map((r) => r.trim()).filter((r) => r !== "").map((r) => r.split("/").pop()!))];
   return {
     name: tokenName(secret.id, now),
+    stamp: runStamp(now),
     // GitHub-Konto bzw. Organisation: params.owner, sonst der Verantwortliche des Eintrags.
     owner: typeof ownerParam === "string" ? ownerParam : (secret.owner ?? ""),
     days: String(days),

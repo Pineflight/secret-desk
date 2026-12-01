@@ -108,7 +108,7 @@ Built (package `packages/automation`, recipes in `recipes/`, CLI `packages/cli/s
 - `RecipeSchema` (zod) with the step kinds `goto`, `fill`, `select`, `check`, `click` (`createsToken: true` marks the point from which
   something is created at the provider), `press`, `waitFor` (`url`/`visible`/`text`), `pause` (`human` + an `until` condition) and `screenshot`. Every step (except goto,
   waitFor, pause, screenshot) may carry `each: repos` and then runs once per repository with `{{item}}`. Selectors: `role`+`name`, `label`, `text`,
-  `placeholder`, `testid`, `css` (last resort). Additional variables: `permissionsQuery` (the already-encoded query part of the permissions), `externalId` (`revoke` only), `item`.
+  `placeholder`, `testid`, `css` (last resort). Additional variables: `permissionsQuery` (the already-encoded query part of the permissions), `stamp` (the run's start time as `YYYYMMDD HHmm` in UTC, the same for the whole run; key recipes append it to the key name, because revoked keys stay listed at Apple for 30 days), `externalId` (`revoke` only), `item`.
 - The schema checks: unknown variables, `http` only for localhost, a fixed host in `goto` (host or `allowHosts`, also `*.example.com`), at least one
   `createsToken`. `loadRecipes(dirs)` throws with file name and path (`file.yaml: steps.3.click: ...`); `loadRecipesDetailed` collects errors. Without protection, later folders override equal ids; the runtime protects bundled ids (a recipe from another folder with a bundled id is reported as an error and not loaded).
 - `renderTemplate`: an unknown variable is an error; in `goto`, every value is encoded with `encodeURIComponent`.

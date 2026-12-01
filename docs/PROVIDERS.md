@@ -234,7 +234,7 @@ secrets:
 
 | Parameter | Meaning |
 |---|---|
-| `keyName` | Name of the team key at Apple. Default `secret-desk-ci`. |
+| `keyName` | Name of the team key at Apple, at most 15 characters (letters, digits, space, `.`, `_`, `-`; at least one lowercase letter or a hyphen). Default `secret-desk-ci`. Every run appends the date and time (UTC), so the name at Apple is e.g. `my-app-ci 20261201 1257` (30 characters at most); a key of an earlier run is never matched. |
 | `access` | The access role as the page shows it. Default `App Manager` (German interface: `App-Manager`). |
 | `keyIdEntry`, `issuerIdEntry` | Inventory ids of the entries that receive the key ID and the issuer ID. Defaults `app-store-connect-api-key-id` and `app-store-connect-api-issuer-id`; change them to use other names. |
 
@@ -277,7 +277,7 @@ secrets:
 
 | Parameter | Meaning |
 |---|---|
-| `keyName` | Name of the key at Apple. Apple accepts only letters, digits and spaces (no hyphen, underscore or other symbols), with at least one lowercase letter, up to 30 characters. Defaults `SecretDesk APNs` and `SecretDesk Sign In`. |
+| `keyName` | Name of the key at Apple. Apple accepts only letters, digits and spaces (no hyphen, underscore or other symbols), with at least one lowercase letter, at most 15 characters (the run appends the date and time, 14 characters, to make the name unique; Apple allows 30). Defaults `SecretDesk APNs` and `SecretDesk SIWA`. |
 | `appId` | Sign in with Apple only, required: the primary App ID, written as the dropdown option shows it (its text or value). |
 | `keyIdEntry` | Inventory id of the entry that receives the key ID. Defaults `apple-apns-key-id` and `apple-sign-in-key-id`. |
 | `teamIdEntry` | Inventory id of the entry that receives the team ID. Default `apple-developer-team-id`. |

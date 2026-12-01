@@ -6,6 +6,9 @@ import { VARS, sampleRecipe } from "./helpers.js";
 
 const FILE = resolve(import.meta.dirname, "../../../recipes/app-store-connect-team-key.yaml");
 const NAME = "my-app-ci";
+/** The run stamp (`{{stamp}}`): the name typed into Apple is the key name plus the stamp of the run. */
+const STAMP = "20261201 1257";
+const FULL = `${NAME} ${STAMP}`;
 const KEY_ID = "ABCDE12345";
 const ISSUER = "11111111-2222-3333-4444-555555555555";
 const LIST = "https://appstoreconnect.apple.com/access/integrations/api";
@@ -20,7 +23,7 @@ const SHELL = 'link "/^(Integrations|Integrationen)$/i"';
 /** The Access dropdown (a token field, not a native select) and its menu items. */
 const ROLES_INPUT = 'css input[name="roles"]';
 const ROLE_NAMES = ["Admin", "App Manager", "Developer", "Finance", "Sales and Reports", "Customer Support", "Marketing"];
-const ROW = `css table tr:has-text("${NAME}")`;
+const ROW = `css table tr:has-text("${FULL}")`;
 /** The row's own button: it opens the confirmation dialog (the click step). */
 const ROW_BUTTON = `${ROW} button:text-matches("^(Download|Laden|Herunterladen)$", "i")`;
 /** The download step: the last matching button of the page is the dialog's button that starts the file. */
@@ -47,6 +50,7 @@ const SUBMIT = 'click button "/^(Generate|Generieren)$/i"';
 const vars = (over: Record<string, string> = {}) => ({
   ...VARS,
   keyName: NAME,
+  stamp: STAMP,
   access: "App Manager",
   keyIdEntry: "my-app-key-id",
   issuerIdEntry: "my-app-issuer-id",
@@ -97,20 +101,20 @@ describe("recipe app-store-connect-team-key", () => {
       ["issuerId", "issuerIdEntry", ISSUER],
     ]);
     expect(d.calls).toContain(`goto ${LIST}`);
-    expect(d.filled.get('Feld "Name"')).toBe(NAME);
+    expect(d.filled.get('Feld "Name"')).toBe(FULL);
     expect(d.calls).toContain(`click ${ROLES_INPUT}`);
     expect(d.calls).toContain('click menuitem "App Manager"');
     expect(d.calls.indexOf(SUBMIT)).toBeGreaterThan(0);
     expect(d.calls.indexOf(SUBMIT)).toBeLessThan(d.calls.indexOf(`click ${ROW_BUTTON}`));
     expect(r.screenshots.map((s) => s.name)).toEqual(["form-before", "nach-erzeugen"]);
-    expect(r.createdName).toBe(NAME);
+    expect(r.createdName).toBe(FULL);
     expect(r.externalId).toBe(KEY_ID);
   });
 
   it("the click targets a button inside the key row, the download the last matching button of the page", async () => {
     const recipe = await load();
     const click = recipe.steps.find((s) => "click" in s && s.click.css?.includes(":has-text")) as { click: { css: string } };
-    expect(click.click.css).toBe(`table tr:has-text("{{keyName}}") button:text-matches("^(Download|Laden|Herunterladen)$", "i")`);
+    expect(click.click.css).toBe(`table tr:has-text("{{keyName}} {{stamp}}") button:text-matches("^(Download|Laden|Herunterladen)$", "i")`);
     const download = recipe.steps.find((s) => "download" in s) as { download: { css?: string; role?: string } };
     expect(download.download.css).toBe(DIALOG_DOWNLOAD_CSS);
     expect(download.download.role).toBeUndefined();
@@ -198,7 +202,7 @@ describe("recipe app-store-connect-team-key", () => {
     const err = (await runRecipe(recipe, vars(), d).catch((e: unknown) => e)) as RecipeRunError;
     expect(err.kind).toBe("capture");
     // The key id was read before the download, so the failure names the key and its identifier: it can be revoked.
-    expect(err.createdName).toBe(NAME);
+    expect(err.createdName).toBe(FULL);
     expect(err.externalId).toBe(KEY_ID);
     expect(err.message).toContain(`Seine Kennung: "${KEY_ID}"`);
     expect(err.message).toMatch(/revoke it at the provider/);
@@ -297,7 +301,9 @@ describe("recipe app-store-connect-team-key", () => {
     const p = createBrowserProvider({ recipe: await load(), driverFactory: () => d });
     expect(p.companionParams).toEqual(["keyIdEntry", "issuerIdEntry"]);
     const secret = SecretSchema.parse({ id: "my-app-private-key", name: "MY_APP_PRIVATE_KEY", service: "app-store-connect-team-key", stage: "dev", params: { keyName: NAME, keyIdEntry: "other-key-id" }, places: [] });
-    const issued = await p.issue?.({ secret, params: secret.params, stage: "dev", now: new Date("2026-11-02T10:00:00Z"), label: "x" } as unknown as IssueContext);
+    const issued = await p.issue?.({ secret, params: secret.params, stage: "dev", now: new Date("2026-12-01T12:57:30Z"), label: "x" } as unknown as IssueContext);
+    // The injected clock sets the stamp: the name typed into Apple is the key name plus "20261201 1257".
+    expect(d.filled.get('Feld "Name"')).toBe(FULL);
     expect(issued?.value.reveal()).toBe(PEM.trim());
     expect(issued?.externalId).toBe(KEY_ID);
     expect(issued?.companions?.map((c) => [c.entryId, c.value.reveal()])).toEqual([
@@ -480,5 +486,24 @@ describe("download step and companions in the recipe format", () => {
     const d = new FakeDriver({ url: "https://example.test/tokens", visible: ['Feld "Name"', 'Platzhalter "Repo suchen"', 'button "Create"'], on: (e, dd) => void (e.action === "click" && (dd.visible.add("css #tok"), dd.texts.set("css #tok", "tok_abc123"))) });
     const r = await runRecipe(sampleRecipe(), VARS, d);
     expect(r).not.toHaveProperty("companions");
+  });
+});
+
+describe("key name stamp (SD-127)", () => {
+  it("a revoked key of an earlier run keeps its own stamp and does not trigger the name-exists failure", async () => {
+    const recipe = await load();
+    // The revoked row of an earlier run (another stamp) is listed; the active page shows no key of this run yet.
+    const d = page(EN, { visible: [`button "${EN.generate}"`, SHELL, `css table tr:has-text("${NAME} 20261130 0900")`] });
+    const r = await runRecipe(recipe, vars(), d);
+    expect(r.createdName).toBe(FULL);
+    expect(r.externalId).toBe(KEY_ID);
+    expect(r.value.reveal()).toBe(PEM.trim());
+  });
+
+  it("a name of sixteen characters is rejected by the pattern, fifteen is accepted", async () => {
+    const recipe = await load();
+    expect(recipeParamVars(recipe, { keyName: "SecretDesk APNs" }).keyName).toHaveLength(15);
+    expect(() => recipeParamVars(recipe, { keyName: "SecretDesk APNs1" })).toThrow(/keyName/);
+    expect(() => recipeParamVars(recipe, { keyName: "Acme APNs Staging" })).toThrow(/keyName/);
   });
 });

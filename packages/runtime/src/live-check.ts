@@ -1,4 +1,4 @@
-import { RecipeRunError, dryRunRecipe, recipeParamVars, type BrowserDriver, type HumanWait, type Recipe } from "@secret-desk/automation";
+import { RecipeRunError, dryRunRecipe, recipeParamVars, runStamp, type BrowserDriver, type HumanWait, type Recipe } from "@secret-desk/automation";
 import { NotConnectedError, stageKind } from "@secret-desk/core";
 import { safeText } from "@secret-desk/providers";
 import { authorizeSystem, listConnections } from "./agent-api.js";
@@ -111,6 +111,7 @@ function placeholderVars(recipe: Recipe, now: Date, own: Record<string, string> 
     owner: "",
     days: "30",
     date: now.toISOString().slice(0, 10),
+    stamp: runStamp(now),
     description: "",
     repos: "",
     permissions: "",

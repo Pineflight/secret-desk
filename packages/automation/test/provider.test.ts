@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { SecretSchema, type IssueContext, type RevokeContext } from "@secret-desk/core";
-import { FakeDriver, createBrowserProvider, recipeVars, tokenName } from "../src/index.js";
+import { FakeDriver, createBrowserProvider, recipeVars, runStamp, tokenName } from "../src/index.js";
 import { FORM_VISIBLE, TOKEN, sampleRecipe } from "./helpers.js";
 
 const secret = SecretSchema.parse({
@@ -28,6 +28,19 @@ describe("tokenName", () => {
     expect(tokenName("acme-api-key-example-app-staging", now)).not.toBe(tokenName("acme-api-key-example-app-production", now).replace("production", "staging"));
     expect(tokenName("acme-api-key-example-app-staging", now).includes("staging")).toBe(true);
     expect(tokenName("short-id", now)).toBe("short-id-20261027-1000");
+  });
+});
+
+describe("runStamp (SD-127)", () => {
+  it("is the start time in UTC as YYYYMMDD HHmm, 13 characters, from the injected clock", () => {
+    expect(runStamp(new Date("2026-12-01T12:57:30.250Z"))).toBe("20261201 1257");
+    expect(runStamp(new Date("2026-12-01T00:05:00Z"))).toBe("20261201 0005");
+    expect(runStamp(new Date("2026-12-31T23:59:59Z"))).toBe("20261231 2359");
+    expect(runStamp(now)).toHaveLength(13);
+  });
+  it("is the same for every variable set of one run and follows the clock passed in", () => {
+    expect(recipeVars(secret, "dev", now).stamp).toBe("20261027 1000");
+    expect(recipeVars(secret, "dev", new Date("2026-11-30T08:15:00Z")).stamp).toBe("20261130 0815");
   });
 });
 

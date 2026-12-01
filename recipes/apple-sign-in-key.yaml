@@ -25,13 +25,14 @@ host: developer.apple.com
 allowHosts: [idmsa.apple.com, appleid.apple.com]
 params:
   - key: keyName
-    label: Schluesselname
-    labelEn: Key name
-    # Live-verified: Apple accepts only letters, digits and spaces (a hyphen, underscore or @ & * ' " . is "Invalid name"). At least one
-    # lowercase letter: a name of capitals and digits only could look like a key id (ten of them) to the page reader.
-    pattern: "^(?=.*[a-z])[A-Za-z0-9][A-Za-z0-9 ]{0,29}$"
-    default: SecretDesk Sign In
-    help: "Name of the key at Apple. A key with this name that already exists is never replaced by a run (rotate it explicitly)."
+    label: Schluesselname (max. 15 Zeichen)
+    labelEn: Key name (max. 15 characters)
+    # At most 15 characters: the run appends " {{stamp}}" (14 characters) and Apple allows 30. Live-verified: Apple accepts only
+    # letters, digits and spaces (a hyphen, underscore or @ & * ' " . is "Invalid name"). At least one lowercase letter: a name of
+    # capitals and digits only could look like a key id (ten of them) to the page reader.
+    pattern: "^(?=.*[a-z])[A-Za-z0-9][A-Za-z0-9 ]{0,14}$"
+    default: SecretDesk SIWA
+    help: "Name of the key at Apple, at most 15 characters, letters, digits and spaces. Each run appends the date and time (UTC), so the name at Apple is e.g. 'SecretDesk SIWA 20261201 1257'; revoked keys stay listed for 30 days. A key of the same run with that name is never replaced."
   - key: appId
     label: Primaere App-ID
     labelEn: Primary App ID
@@ -111,11 +112,12 @@ steps:
   - waitFor:
       any:
         - { visible: { css: 'a[href*="authkeys/add"], :is(a, button):text-matches("^(Add|Hinzufügen|Create a key|Schlüssel erstellen)$", "i")', first: true } }
-        - { visible: { css: 'table tr:has-text("{{keyName}}")' } }
+        - { visible: { css: 'table tr:has-text("{{keyName}} {{stamp}}")' } }
       timeoutSeconds: 60
   # Idempotency: the key exists, and its private key can be downloaded only once. Nothing is created.
+  # The name carries this run's stamp, so the row can only be a key of this very run (a revoked key of an earlier run keeps its own stamp).
   - fail: "A key with this name already exists at Apple. Its private key (.p8) can be downloaded only once and cannot be fetched again, so nothing was created. To replace it, rotate explicitly: revoke the key, then run again."
-    when: { visible: { css: 'table tr:has-text("{{keyName}}")' }, timeoutSeconds: 2 }
+    when: { visible: { css: 'table tr:has-text("{{keyName}} {{stamp}}")' }, timeoutSeconds: 2 }
   - click: { css: 'a[href*="authkeys/add"], :is(a, button):text-matches("^(Add|Hinzufügen|Create a key|Schlüssel erstellen)$", "i")', first: true }
   # The registration form, or the notice that the limit of keys is reached.
   - waitFor:
@@ -127,7 +129,7 @@ steps:
   - fail: "The limit of keys for this service at Apple is reached (a small number, two for push notifications). Nothing was created. Revoke a key that is no longer used (Certificates, Identifiers & Profiles, Keys), then run again."
     unsupported: true
     when: { visible: { css: ':text-matches("(maximum number of|maximale Anzahl|Höchstanzahl)", "i")', first: true }, timeoutSeconds: 2 }
-  - fill: { label: '/^(Key Name|Schlüsselname)$/i', value: "{{keyName}}", first: true }
+  - fill: { label: '/^(Key Name|Schlüsselname)$/i', value: "{{keyName}} {{stamp}}", first: true }
   - check: { role: checkbox, name: '/^(Sign in with Apple|Mit Apple anmelden)$/i', checked: true, first: true }
   # Sign in with Apple needs a primary App ID: Configure opens the choice, Save keeps it.
   # Scoped to the Sign in with Apple row (a li), as for the push key. KNOWN WRONG: the Primary App ID control is a react-select (see STATUS).
@@ -138,7 +140,7 @@ steps:
   - screenshot: form-before
   - click: { role: button, name: '/^(Continue|Weiter)$/i', first: true }
   # Review page: Register creates the key (the step before this one only moved forward).
-  - click: { role: button, name: '/^(Register|Registrieren)$/i', first: true, createsToken: true, createdName: "{{keyName}}" }
+  - click: { role: button, name: '/^(Register|Registrieren)$/i', first: true, createsToken: true, createdName: "{{keyName}} {{stamp}}" }
   # Apple may ask to confirm the identity again before it creates the key; answered in the portal. NOT VERIFIED: whether Apple asks.
   - confirmAccess:
       flow: generic-verify
