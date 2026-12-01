@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Agent actions v2, MCP tools and client (SD-129):** 17 new tools in `@secret-desk/mcp` (`desk_agent_policy`, `desk_audit_log`, `desk_list_approvals`, `desk_execute_approval`, `desk_plan_run`, `desk_start_run`, `desk_run_status`, `desk_cancel_run`, `desk_confirm_review`, `desk_reject_review`, `desk_write_targets`, `desk_renew`, `desk_revoke`, `desk_sync_to_github`, `desk_team_pull`, `desk_team_push`, `desk_get_evidence`; `desk_get_approval` and `desk_apply_variable` keep their names). Mutating tools take `itemKey` and `reason`. The client sends `x-agent-name`, `x-agent-session`, `x-item-key` and `x-secret-desk-lang: en`, reads the token from `SECRET_DESK_AGENT_TOKEN`, `SECRET_DESK_AGENT_TOKEN_FILE` or `~/.secret-desk/agent-token`, explains `202 pending-approval`, 403, 409 `run-in-progress` and 503 `agents-disabled`, refuses answers of v2 routes that carry a field named like a value, secret, token, code or hash, and rejects such fields in tool input. Works against a remote portal (`SECRET_DESK_URL=http://192.168.178.88`). Docs: [AGENTS.md](docs/AGENTS.md), [AGENT-API.md](docs/AGENT-API.md), [openapi-agent.yaml](docs/openapi-agent.yaml), [CLI.md](docs/CLI.md#agent-token). Existing clients keep working without change.
+
 ### Breaking
 
 - **Lazy home folder (`@secret-desk/core`, `@secret-desk/automation`):** the constants `DEFAULT_VAULT_FILE` and `DEFAULT_PROFILE_DIR` are removed; they called `os.homedir()` when the module was imported. Use the functions `defaultVaultFile()` and `defaultProfileDir()` instead, which look the home folder up when called. A constant string cannot be computed lazily, so no deprecated alias is kept. `agentTokenPath(home)` of the desk app now requires the home folder, and `loadOrCreateAgentToken(path, ...)` requires the path (both are internal to the app).

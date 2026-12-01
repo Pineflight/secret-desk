@@ -4,6 +4,15 @@
       "command": "node",
       "args": ["/PATH/TO/secret-desk/packages/mcp/dist/server.js"],
       "env": { "SECRET_DESK_URL": "http://127.0.0.1:4747" }
+    },
+    "secret-desk-pi": {
+      "command": "node",
+      "args": ["/PATH/TO/secret-desk/packages/mcp/dist/server.js"],
+      "env": {
+        "SECRET_DESK_URL": "http://192.168.178.88",
+        "SECRET_DESK_AGENT_TOKEN_FILE": "/PATH/TO/.secret-desk/agent-tokens/claude.token",
+        "SECRET_DESK_AGENT_NAME": "claude"
+      }
     }
   }
 }

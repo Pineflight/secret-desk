@@ -84,7 +84,7 @@ The overview page shows which integrations are connected, what hangs on them and
 
 Cloudflare tokens and Turnstile secrets, Supabase secret keys, Stripe sandbox webhooks and Resend keys were verified against the live services in a full rollout on 2 November 2026; the rest is tested against mocks. What is supported, in progress and planned, and which external services secret-desk talks to: [Providers and roadmap](docs/ROADMAP.md). Per endpoint: [Providers](docs/PROVIDERS.md).
 
-- **MCP server, skill and agent HTTP API:** AI agents maintain metadata, query status and request renewals. They never see values and never confirm. See [Agents](docs/AGENTS.md) and the [Agent API](docs/AGENT-API.md).
+- **MCP server, skill and agent HTTP API:** AI agents maintain metadata, query status, run renewals, confirm reviews and sync, with an audit trail. They never see values; production actions need a one-time approval by the user. See [Agents](docs/AGENTS.md) and the [Agent API](docs/AGENT-API.md).
 - **German and English UI**, runs on **macOS, Linux and Windows**.
 
 ## Screenshots
@@ -214,7 +214,7 @@ To reach the portal over a LAN address, publish the port on that address (`-p 19
 - Values are held in memory only, for at most 15 minutes, and passed on in exactly two places: the provider API and, encrypted, GitHub.
 - The portal listens on `127.0.0.1` only and protects its API with a launch secret, a session cookie, a CSRF token, Host and Origin checks.
 - Reports, logs, errors and responses never contain a value (only a short fingerprint).
-- Agents get metadata, never values, and a human always confirms. Outside `policy.agentStages` (by default only stages of kind `dev`) an agent request needs an approval first.
+- Agents get metadata, never values. Outside the direct stages (by default kinds `dev`, `test`, `shared`) every mutating agent action needs a single-use approval by the user (one-time code); revoking always does. Scoped tokens limit tools and stages.
 - Integration tokens can be kept in an encrypted vault whose key lives in the OS keychain, never next to the data.
 
 Details, limits and the threat model: [docs/SECURITY-MODEL.md](docs/SECURITY-MODEL.md). To report a vulnerability see [SECURITY.md](SECURITY.md).
@@ -246,7 +246,7 @@ Known limits:
 | [Getting started](docs/GETTING-STARTED.md) | Demo, your own configuration, inventory, GitHub token, first renewal, dev `.env` |
 | [Configuration](docs/CONFIGURATION.md) | Every field of `secret-desk.config.yaml` and `inventory.yaml` |
 | [CLI](docs/CLI.md) | All commands and options |
-| [Agents (MCP and skill)](docs/AGENTS.md) | The 24 MCP tools, skill installation, policy for AI agents |
+| [Agents (MCP and skill)](docs/AGENTS.md) | The 42 MCP tools, skill installation, approval flow, policy for AI agents |
 | [Agent API](docs/AGENT-API.md) | HTTP reference of `/api/agent` ([OpenAPI](docs/openapi-agent.yaml)) |
 | [Integration API](docs/INTEGRATION-API.md) | Stable contract for other systems (issue trackers, wikis, CI), webhooks plan, Jira, Confluence and Azure DevOps examples ([OpenAPI](docs/api/openapi.yaml)) |
 | [Stages](docs/STAGES.md) | Stage kinds, environment derivation, custom stages, team export |

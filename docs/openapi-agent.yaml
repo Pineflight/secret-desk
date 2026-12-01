@@ -10,12 +10,20 @@ info:
     that a human grants in the portal. Human-readable reference: docs/AGENT-API.md.
 
     Messages are German by default; send `X-Secret-Desk-Lang: en` for English.
+
+    Agent actions v2 (SD-129, tag "Agent actions"): policy, audit log, renewal runs, review decisions, renew and
+    revoke, sync and team routes. A mutating call that needs a user approval answers `202` with a PendingApproval
+    body; the agent shows the summary to the user, asks, and calls `POST /approvals/{id}/execute` with the one-time
+    code the user gives it. Optional request headers: `X-Agent-Name`, `X-Agent-Session`, `X-Item-Key`,
+    `X-Agent-Reason`. Scoped tokens limit tools and stages (`secret-desk agent-token create`).
   license:
     name: MIT
     identifier: MIT
 servers:
   - url: http://127.0.0.1:4747/api/agent
     description: Local portal (port from `server.port`; the Host header must match)
+  - url: http://192.168.178.88/api/agent
+    description: Example of a portal on another machine (SECRET_DESK_URL); bearer token only
 security:
   - bearerAuth: []
 tags:
@@ -25,6 +33,7 @@ tags:
   - { name: Compare }
   - { name: Dev environment }
   - { name: Other }
+  - { name: Agent actions }
 paths:
   /overview:
     get:
@@ -586,28 +595,231 @@ paths:
                   categories: { type: array, items: { type: object } }
                   vendors: { type: array, items: { type: object } }
         default: { $ref: "#/components/responses/Error" }
+  /policy:
+    get:
+      tags: [Agent actions]
+      summary: "What this token may do now: direct stages, approval needs, mode, scope, kill switch"
+      operationId: getAgentPolicy
+      responses:
+        "200": { description: Result, content: { application/json: { schema: { $ref: "#/components/schemas/ActionResult" } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /audit:
+    get:
+      tags: [Agent actions]
+      summary: Audit log of agent actions (no values)
+      operationId: getAuditLog
+      parameters:
+        - { name: item, in: query, description: Item key filter, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500 } }
+      responses:
+        "200": { description: Result, content: { application/json: { schema: { $ref: "#/components/schemas/ActionResult" } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /approvals/{id}/execute:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Agent actions]
+      summary: Run an action the user approved (code from the user, single use)
+      operationId: executeApproval
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, properties: { code: { type: string, maxLength: 32, description: "One-time code the user gave the agent (omitted in portal mode)" } } }
+      responses:
+        "200": { description: Result, content: { application/json: { schema: { $ref: "#/components/schemas/ActionResult" } } } }
+        "202": { description: A user approval is needed first, content: { application/json: { schema: { $ref: "#/components/schemas/PendingApproval" } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /runs/plan:
+    post:
+      tags: [Agent actions]
+      summary: Plan a renewal run without starting it
+      operationId: planRun
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, required: [secretId], properties: { secretId: { type: string } } }
+      responses:
+        "200": { description: Result, content: { application/json: { schema: { $ref: "#/components/schemas/ActionResult" } } } }
+        "202": { description: A user approval is needed first, content: { application/json: { schema: { $ref: "#/components/schemas/PendingApproval" } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /runs:
+    post:
+      tags: [Agent actions]
+      summary: Start the renewal run of a secret (409 run-in-progress while another run is active)
+      operationId: startRun
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, required: [secretId], properties: { secretId: { type: string }, reason: { type: string } } }
+      responses:
+        "200": { description: Result, content: { application/json: { schema: { $ref: "#/components/schemas/ActionResult" } } } }
+        "202": { description: A user approval is needed first, content: { application/json: { schema: { $ref: "#/components/schemas/PendingApproval" } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /runs/{secretId}:
+    parameters:
+      - { name: secretId, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Agent actions]
+      summary: "Run state: running, waiting-human (reason sign-in, 2fa, paste-in), awaiting-review, failed, done"
+      operationId: getRunStatus
+      responses:
+        "200": { description: Result, content: { application/json: { schema: { $ref: "#/components/schemas/ActionResult" } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /runs/{secretId}/cancel:
+    parameters:
+      - { name: secretId, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Agent actions]
+      summary: Cancel the run (only the agent that started it)
+      operationId: cancelRun
+      responses:
+        "200": { description: Result, content: { application/json: { schema: { $ref: "#/components/schemas/ActionResult" } } } }
+        "202": { description: A user approval is needed first, content: { application/json: { schema: { $ref: "#/components/schemas/PendingApproval" } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /reviews/{id}/confirm:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Agent actions]
+      summary: Confirm a review and write the new value to its targets
+      operationId: confirmReview
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, required: [ticks], properties: { ticks: { type: array, items: { type: string } }, note: { type: string } } }
+      responses:
+        "200": { description: Result, content: { application/json: { schema: { $ref: "#/components/schemas/ActionResult" } } } }
+        "202": { description: A user approval is needed first, content: { application/json: { schema: { $ref: "#/components/schemas/PendingApproval" } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /reviews/{id}/reject:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Agent actions]
+      summary: Reject a review; nothing is written
+      operationId: rejectReview
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, properties: { note: { type: string } } }
+      responses:
+        "200": { description: Result, content: { application/json: { schema: { $ref: "#/components/schemas/ActionResult" } } } }
+        "202": { description: A user approval is needed first, content: { application/json: { schema: { $ref: "#/components/schemas/PendingApproval" } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /reviews/{id}/write-targets:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Agent actions]
+      summary: Write a confirmed review to its targets
+      operationId: writeTargets
+      responses:
+        "200": { description: Result, content: { application/json: { schema: { $ref: "#/components/schemas/ActionResult" } } } }
+        "202": { description: A user approval is needed first, content: { application/json: { schema: { $ref: "#/components/schemas/PendingApproval" } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /secrets/{id}/renew:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Agent actions]
+      summary: Renew a secret in one call
+      operationId: renewSecret
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, properties: { reason: { type: string } } }
+      responses:
+        "200": { description: Result, content: { application/json: { schema: { $ref: "#/components/schemas/ActionResult" } } } }
+        "202": { description: A user approval is needed first, content: { application/json: { schema: { $ref: "#/components/schemas/PendingApproval" } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /secrets/{id}/revoke:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Agent actions]
+      summary: Revoke the old value after the replacement was confirmed (approval in every stage)
+      operationId: revokeSecret
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, required: [reviewId], properties: { reviewId: { type: string } } }
+      responses:
+        "200": { description: Result, content: { application/json: { schema: { $ref: "#/components/schemas/ActionResult" } } } }
+        "202": { description: A user approval is needed first, content: { application/json: { schema: { $ref: "#/components/schemas/PendingApproval" } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /sync:
+    post:
+      tags: [Agent actions]
+      summary: Sync inventory targets to GitHub
+      operationId: syncToGitHub
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, properties: { dryRun: { type: boolean }, repo: { type: string }, keys: { type: array, items: { type: string } } } }
+      responses:
+        "200": { description: Result, content: { application/json: { schema: { $ref: "#/components/schemas/ActionResult" } } } }
+        "202": { description: A user approval is needed first, content: { application/json: { schema: { $ref: "#/components/schemas/PendingApproval" } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /team/pull:
+    post:
+      tags: [Agent actions]
+      summary: Pull the team file (no values)
+      operationId: teamPull
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, properties: { resolution: { type: string, enum: [merge, keep-local] } } }
+      responses:
+        "200": { description: Result, content: { application/json: { schema: { $ref: "#/components/schemas/ActionResult" } } } }
+        "202": { description: A user approval is needed first, content: { application/json: { schema: { $ref: "#/components/schemas/PendingApproval" } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /team/push:
+    post:
+      tags: [Agent actions]
+      summary: Write the team file (no values)
+      operationId: teamPush
+      responses:
+        "200": { description: Result, content: { application/json: { schema: { $ref: "#/components/schemas/ActionResult" } } } }
+        "202": { description: A user approval is needed first, content: { application/json: { schema: { $ref: "#/components/schemas/PendingApproval" } } } }
+        default: { $ref: "#/components/responses/Error" }
 components:
   securitySchemes:
     bearerAuth:
       type: http
       scheme: bearer
-      description: The agent token from `~/.secret-desk/agent-token` (or `SECRET_DESK_AGENT_TOKEN`).
+      description: The legacy agent token from `~/.secret-desk/agent-token` or a scoped token (`secret-desk agent-token create`); the MCP server reads `SECRET_DESK_AGENT_TOKEN`, then `SECRET_DESK_AGENT_TOKEN_FILE`, then the default file.
   responses:
     Error:
       description: |
         Error. 400 invalid input, 401 token, 403 policy or host check (also unknown review, approval or report),
         404 unknown or human-only route, 409 state (not-connected, vault-unavailable), 429 rate limit,
-        500 unexpected, 502 GitHub or provider failure.
+        500 unexpected, 502 GitHub or provider failure, 503 agent actions switched off (code agents-disabled; do not retry).
+        409 also covers code run-in-progress. 403 also covers a token scope that excludes the tool or stage.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
   schemas:
+    ActionResult:
+      type: object
+      description: Metadata of what happened (status, targets, outcomes, state). Never a secret value, token, code or hash.
+      additionalProperties: true
+    PendingApproval:
+      type: object
+      required: [status, approvalId, summary, stage, targets, expiresAt, approveWith]
+      properties:
+        status: { const: pending-approval }
+        approvalId: { type: string }
+        summary: { type: string, description: "What will happen, in plain words (stage, target ids, never a value)" }
+        stage: { type: string }
+        targets: { type: array, items: { type: string } }
+        expiresAt: { type: string, format: date-time }
+        approveWith: { type: string, description: "Instruction for the user, not a proof" }
     Error:
       type: object
       required: [error]
       properties:
         error: { type: string }
-        code: { type: string, description: "secret-blocked, secret-ack, not-connected, vault-unavailable, rate-limit, github-denied, provider-denied, provider-error" }
+        code: { type: string, description: "secret-blocked, secret-ack, not-connected, vault-unavailable, run-in-progress, agents-disabled, rate-limit, github-denied, provider-denied, provider-error" }
         detail: { type: string }
         connection: { type: string }
         hint: { type: string }

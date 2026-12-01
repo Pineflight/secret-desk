@@ -1,8 +1,8 @@
 # AI agents (MCP server and skill)
 
-secret-desk lets AI agents do the tedious part of secret management (keep the inventory tidy, find what expires, ask for renewals, set up dev environments) without ever seeing a value and without the power to confirm anything.
+secret-desk lets AI agents do the tedious part of secret management (keep the inventory tidy, find what expires, run renewals, confirm reviews, sync to GitHub, set up dev environments) without ever seeing a value. Production actions need a single-use approval by the user.
 
-- The **MCP server** `secret-desk-mcp` offers 24 tools. It is a thin client of the portal's [agent HTTP API](AGENT-API.md).
+- The **MCP server** `secret-desk-mcp` offers 42 tools (the 25 earlier ones plus 17 for agent actions v2). It is a thin client of the portal's [agent HTTP API](AGENT-API.md).
 - The **skill** `skills/secret-desk/SKILL.md` teaches an agent the rules and typical workflows.
 - The **policy** is enforced by the portal, not by the agent ([below](#policy)).
 
@@ -23,7 +23,45 @@ secret-desk lets AI agents do the tedious part of secret management (keep the in
 }
 ```
 
-The server talks to the portal at `SECRET_DESK_URL` (default `http://127.0.0.1:4747`) and reads the token from `SECRET_DESK_AGENT_TOKEN` or from `~/.secret-desk/agent-token`. The portal must be running; if not, tools fail with a "portal not reachable" message.
+The server talks to the portal at `SECRET_DESK_URL` (default `http://127.0.0.1:4747`). The portal must be running; if not, tools fail with a "portal not reachable" message.
+
+Environment variables of the MCP server:
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `SECRET_DESK_URL` | Portal base URL, local or remote | `http://127.0.0.1:4747` |
+| `SECRET_DESK_AGENT_TOKEN` | The token itself (prefer the file below) | none |
+| `SECRET_DESK_AGENT_TOKEN_FILE` | File holding the token | `~/.secret-desk/agent-token` |
+| `SECRET_DESK_AGENT_NAME` | Name shown in approvals and the audit log (`x-agent-name`) | `claude` |
+| `SECRET_DESK_AGENT_SESSION` | Session id (`x-agent-session`) | random per process |
+
+The token is never printed and never part of an error message. The server asks for English messages.
+
+**Portal on another machine (for example the Pi)** with a scoped token (no cookie, no launch secret needed; keep the traffic inside your network):
+
+```json
+{
+  "mcpServers": {
+    "secret-desk": {
+      "command": "node",
+      "args": ["/PATH/TO/secret-desk/packages/mcp/dist/server.js"],
+      "env": {
+        "SECRET_DESK_URL": "http://192.168.178.88",
+        "SECRET_DESK_AGENT_TOKEN_FILE": "/home/alice/.secret-desk/agent-tokens/claude.token",
+        "SECRET_DESK_AGENT_NAME": "claude"
+      }
+    }
+  }
+}
+```
+
+Create the scoped token on the portal machine and copy the file over a channel you trust:
+
+```bash
+secret-desk agent-token create --name claude --tools '*' --stages dev,staging,production --expires 2027-03-31
+```
+
+See [CLI.md](CLI.md#agent-token). Existing setups need no change: the legacy token file keeps working, see [Migration](#migration-to-scoped-tokens).
 
 3. Install the skill. For Claude Code copy the folder, or include it in a plugin:
 
@@ -77,6 +115,33 @@ All tools return JSON text. Errors come back as an MCP error result with the por
 
 `place` objects are `{ repo, scope: "repository" | "environment" | "organization", environment?, name? }`. `from` objects are `{ type: "default", value }`, `{ type: "generate", kind: "hex" | "base64" | "uuid", bytes }`, `{ type: "issue", secret }`, `{ type: "prompt", hint }` or `{ type: "variable", variable }`.
 
+### Agent actions v2
+
+Every mutating tool takes optional `itemKey` (ticket or Mission Control key, sent as `x-item-key` and written to the audit log) and `reason`. No tool accepts or returns a secret value; a field named `value`, `secret`, `token` or `password` in a tool input is rejected (only `desk_add_variable` and `desk_set_variable_value` carry a non-secret variable `value`).
+
+| Tool | Parameters | Effect |
+|---|---|---|
+| `desk_agent_policy` | none | What this token may do now: direct stages, what needs approval, mode, scope, kill switch. |
+| `desk_audit_log` | `itemKey?`, `limit?` | Audit entries of agent actions. |
+| `desk_list_approvals` | none | Pending approvals of this agent (no code). |
+| `desk_get_approval` | `id` | One approval (agent view). |
+| `desk_execute_approval` | `approvalId`, `code?` | Runs the approved action. `code` is what the user told you. |
+| `desk_plan_run` | `secretId` | Plan of a renewal run; says whether a human will be needed. |
+| `desk_start_run` | `secretId`, `reason?` | Starts the run (a browser recipe runs in the background). One run at a time. |
+| `desk_run_status` | `secretId` | `running`, `waiting-human` (`sign-in`, `2fa`, `paste-in`), `awaiting-review`, `failed`, `done`. |
+| `desk_cancel_run` | `secretId` | Cancels the run (only the agent that started it). |
+| `desk_confirm_review` | `reviewId`, `ticks[]`, `note?` | Confirms the review and writes the new value to the targets. |
+| `desk_reject_review` | `reviewId`, `note?` | Discards the new value. |
+| `desk_write_targets` | `reviewId`, `ticks?`, `note?` | Repeats the write of a confirmed review. |
+| `desk_renew` | `secretId`, `reason?` | Plan, run and review in one call where no human is needed. |
+| `desk_revoke` | `secretId`, `reviewId` | Revokes the old value; user approval in every stage. |
+| `desk_sync_to_github` | `dryRun?` (default `true`), `repo?`, `keys?` | Sync inventory targets to GitHub. |
+| `desk_team_pull` | `resolution?` (`merge`, `keep-local`) | Pull the team file. |
+| `desk_team_push` | none | Write the team file. |
+| `desk_get_evidence` | `secretId`, `reportId` | One review report. |
+
+`desk_apply_variable` keeps its name and now answers per policy: at once in a direct stage, `pending-approval` otherwise.
+
 ### Example calls
 
 What expires soon:
@@ -105,7 +170,7 @@ Ask for a renewal, plan first:
 { "tool": "desk_request_renewal", "input": { "secretId": "acme-api-key-acme-app-staging", "reason": "Expires in 5 days" } }
 ```
 
-In `staging` the second call answers `pending-approval` with an `approvalId`. Follow up with `desk_get_approval` and `desk_list_reviews`; tell the human, do not ask them to confirm in chat.
+In `staging` the second call answers `pending-approval` with an `approvalId`. Show the summary to the user and use the approval flow below; follow up with `desk_get_approval` and `desk_list_reviews`.
 
 Compare stages live and look at gaps:
 
@@ -125,16 +190,50 @@ Enforced by the portal ([`agent-api.ts`](../packages/runtime/src/agent-api.ts)),
 
 - An agent may act directly on the stages in `policy.agentStages` (default: all stages of kind `dev`). Everything else only with a human **approval**. A stage of kind `live` always needs an approval, even if the policy lists it. Agents can read the stage definitions; only a human changes them (**Settings**).
 - A new value is **never** written immediately: it waits for a **human's confirmation** (**Reviews**). The old value is revoked only after that.
-- Agents do not confirm or reject, do not enter values, do not set connections, do not upload attachments, do not overwrite files and do not see local folder paths.
+- Since agent actions v2 agents confirm and reject reviews through the tools (in production only after a user approval, and only ticks that exist in the report). Agents never enter or paste values (paste-in is human-only), do not set connections, do not upload attachments, do not overwrite files and do not see local folder paths.
 - `.env` files only for stages of kind `dev` that are direct, only inside `policy.envRoots` (or the repository's linked folder), and only named `.env` or `.env.*` (not `.envrc`, `.npmrc`, `Makefile`, shell or script files). The agent receives path and key names, never contents.
 - Agents cannot put network targets (`url`, `baseUrl`, `host` ...) into a secret's `params`.
 - Input is strict: forbidden fields are rejected, not ignored.
 
 The full rule set with status codes is in the [Agent API reference](AGENT-API.md#approvals-and-policy).
 
+## Approval flow for the user (chat)
+
+When an agent wants to change production (or revoke anything), the tool answers `pending-approval` and nothing has happened yet. The agent shows you what will happen and asks. You decide; the agent cannot approve itself.
+
+1. The agent shows the `summary` (stage, targets, never a value) and asks whether to go ahead.
+2. You say yes. Open the pending approval in the portal (**Approvals**) and reveal the **one-time code** (8 characters, valid 5 minutes, 3 wrong tries deny the approval). With `liveApproval: portal` you decide in the portal instead and no code is needed.
+3. You give the code to the agent in chat. The agent calls `desk_execute_approval` once. A code works one time; the agent must never invent or reuse one.
+
+Example dialog:
+
+```text
+Agent: The ACME_API_KEY run finished and the review is ready (fingerprint a3f9..., 6 of 6 checks passed).
+       Confirming writes the new key to acme-web (production) and acme-api (production). I have not done anything yet.
+       Shall I go ahead? If yes, please open approval ap-3f9c in the portal and give me the one-time code.
+You:   Yes, the code is K7M2QX9P.
+Agent: (calls desk_execute_approval { approvalId: "ap-3f9c", code: "K7M2QX9P" })
+       Done: written to 2 targets, the old key is not revoked yet. Revoking needs its own approval; shall I ask for it?
+```
+
+If the run needs you (answer `waiting-human`), the agent tells you why (sign-in, 2FA or paste-in), you do it in the portal window, and the agent polls `desk_run_status` afterwards.
+
+## Migration to scoped tokens
+
+Existing clients keep working with **no change**: the legacy token `~/.secret-desk/agent-token` still authenticates with the full tool scope, the 25 earlier tools and their names are unchanged, and `desk_apply_variable` now simply answers per policy. The portal's policy still applies to the legacy token.
+
+To move to a scoped token:
+
+1. On the portal machine: `secret-desk agent-token create --name claude --tools '*' --stages dev,staging --expires 2027-03-31` (narrow `--tools` and `--stages` as far as the agent's job allows).
+2. Point the MCP config at the file: `SECRET_DESK_AGENT_TOKEN_FILE=<path printed by the command>` and remove `SECRET_DESK_AGENT_TOKEN` if you used it.
+3. Restart the agent, call `desk_agent_policy` and check the scope.
+4. When everything works, rotate or remove the legacy token file.
+
+Revoke a token with `secret-desk agent-token revoke --name claude`.
+
 ## Browser providers
 
-Providers that create their value through a browser window (id `<recipe>-browser`) are never started by agents: `desk_request_renewal` returns `pending-approval` in every stage, because a window opens on the human's machine. A human approves in the portal and signs in in the window. State and cancellation of a run are portal-only. See [BROWSER-AUTOMATION.md](BROWSER-AUTOMATION.md).
+Providers that create their value through a browser window (id `<recipe>-browser`) open a window on the human's machine. `desk_request_renewal` (the earlier tool) still returns `pending-approval` for them in every stage. With agent actions v2, `desk_start_run` starts such a run in the background; where the window needs a sign-in, 2FA or a paste-in the state becomes `waiting-human` and the human completes it in the window. See [BROWSER-AUTOMATION.md](BROWSER-AUTOMATION.md).
 
 ## Skill
 
@@ -143,12 +242,12 @@ Providers that create their value through a browser window (id `<recipe>-browser
 ## Limits
 
 - The agent interface is only as strong as its token. An agent with shell access as the same operating-system user can read `~/.secret-desk/agent-token`, `.env` files and the browser profile. Run agents in a separate sandbox or user and give them only the token. See [SECURITY-MODEL.md](SECURITY-MODEL.md#limit-agents-with-shell-access-as-the-same-os-user).
-- The MCP client does not request English messages; server messages arrive in German unless you call the HTTP API with `X-Secret-Desk-Lang: en`.
-- Some HTTP routes have no MCP tool: `GET repos`, `GET dev-templates`, `GET variables/:id`, `GET approvals` (list), `GET reviews/:id` and `GET evidence/:secretId/:reportId`.
+- Some HTTP routes have no MCP tool: `GET repos`, `GET dev-templates`, `GET variables/:id` and `GET reviews/:id`.
+- The MCP client refuses to hand on an answer of a v2 route that carries a field named like a value, secret, token, code or hash (defense in depth; the portal never sends one).
 
 ## Agent actions v2 (SD-129)
 
-Status: **policy approved by the owner on 2026-12-01 (production behaves like staging for agents, plus a single-use user approval for every mutating production action). The runtime core (policy, approvals, audit, scoped tokens, operations) is built in `packages/runtime`; the HTTP routes and the MCP tools follow in the router and `packages/mcp`.** The sections above describe the metadata-only interface that stays; this section describes what is added.
+Status: **policy approved by the owner on 2026-12-01 (production behaves like staging for agents, plus a single-use user approval for every mutating production action). The runtime core (policy, approvals, audit, scoped tokens, operations) is built in `packages/runtime`; the HTTP routes (router) and the MCP tools (`packages/mcp`, 17 new tools) are built as described in this section; the user-facing parts are above (tools, approval flow, migration).** The sections above describe the metadata-only interface that stays; this section describes what is added.
 
 ### Goal
 
@@ -215,7 +314,7 @@ Residual risks, accepted: a user who pastes the code for an injected request aut
 
 ### Scoped agent token
 
-`AgentTokenStore` (`agent-tokens.ts`): `agent-tokens.json` holds name, tool allow-list, stage allow-list, expiry, created, revoked and a SHA-256 hash; the secret is written to `agent-tokens/<name>.token` (mode 600, never overwritten) and never returned or printed. `verify(bearer)` returns the `AgentTokenScope` or null (unknown, revoked, expired). Effective permission = token scope AND stage policy AND kill switch. The CLI (`secret-desk agent-token create|list|revoke`) and the bearer lookup in the portal follow with the router work.
+`AgentTokenStore` (`agent-tokens.ts`): `agent-tokens.json` holds name, tool allow-list, stage allow-list, expiry, created, revoked and a SHA-256 hash; the secret is written to `agent-tokens/<name>.token` (mode 600, never overwritten) and never returned or printed. `verify(bearer)` returns the `AgentTokenScope` or null (unknown, revoked, expired). Effective permission = token scope AND stage policy AND kill switch. The CLI (`secret-desk agent-token create|list|revoke`, see [CLI.md](CLI.md#agent-token)) and the bearer lookup in the portal come with the router work.
 
 ### Operations (`packages/runtime/src/agent-actions.ts`)
 
@@ -229,7 +328,7 @@ All take `(rt, actor, ...)`, return metadata only, and answer `PendingApprovalRe
 | `desk_cancel_run` | `cancelRun(rt, actor, secretId)` |
 | `desk_confirm_review` / `desk_write_targets` | `confirmReview` / `writeTargets(rt, actor, reviewId, { ticks, note?, force? })` |
 | `desk_reject_review` / `desk_revoke` | `rejectReview` / `revoke(rt, actor, reviewId, note?)` |
-| `desk_vars_apply` | `applyVariableAs(rt, actor, variableId, { reason? })` |
+| `desk_apply_variable` | `applyVariableAs(rt, actor, variableId, { reason? })` |
 | `desk_sync_to_github` | `syncToGitHub(rt, actor, { dryRun?, keys?, repo? })` |
 | `desk_team_pull` / `desk_team_push` | `teamPull(rt, actor)` / `teamPush(rt, actor)` |
 | `desk_renew` | `renew(rt, actor, secretId, { reason?, dryRun? })` |
@@ -240,7 +339,7 @@ All take `(rt, actor, ...)`, return metadata only, and answer `PendingApprovalRe
 | `desk_agent_policy` | `describeAgentPolicy(rt, actor)` |
 | portal route (human only) | `revealApprovalCode(rt, humanActor, approvalId)` |
 
-Every mutating tool takes optional `itemKey` and `reason`; the MCP client sends `x-agent-name`, `x-agent-session`, `x-item-key` (sanitize with `sanitizeAgentLabel`).
+Every mutating tool takes optional `itemKey` and `reason`; the MCP client sends `x-agent-name`, `x-agent-session`, `x-item-key` (sanitize with `sanitizeAgentLabel`), plus `x-agent-reason` where the route has no `reason` field.
 
 ### Hard rules
 
