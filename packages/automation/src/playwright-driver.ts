@@ -97,6 +97,72 @@ const DESCRIBE_FRAME = `(() => {
   return { headings, buttons, inputs };
 })()`;
 
+/** Name of the window property that holds the blob hook state while a remote download runs. */
+const BLOB_HOOK = "__secretDeskBlobHook";
+
+/**
+ * Runs in the page before a remote download click. A page that builds the file itself (Blob, URL.createObjectURL, a download
+ * link) would make Chrome write it to the browser's disk, where nobody can read it. The hook keeps every blob it sees by URL,
+ * and for a click on an anchor with a blob: href and a download attribute it swallows the click (document capture listener,
+ * HTMLAnchorElement.click and EventTarget.dispatchEvent, which also covers detached anchors) and keeps the blob for the driver.
+ */
+const INSTALL_BLOB_HOOK = `(() => {
+  const key = ${JSON.stringify(BLOB_HOOK)};
+  if (window[key]) return;
+  const blobs = new Map();
+  const state = { captured: null, originals: { create: URL.createObjectURL, click: HTMLAnchorElement.prototype.click, dispatch: EventTarget.prototype.dispatchEvent } };
+  const target = (el) => el instanceof HTMLAnchorElement && el.hasAttribute("download") && typeof el.href === "string" && el.href.startsWith("blob:");
+  const take = (a) => {
+    if (state.captured) return;
+    const href = a.href;
+    state.captured = blobs.has(href) ? Promise.resolve(blobs.get(href)) : fetch(href).then((r) => r.blob());
+    state.captured.catch(() => undefined);
+  };
+  URL.createObjectURL = function (obj) {
+    const url = state.originals.create.apply(this, arguments);
+    if (obj instanceof Blob) blobs.set(url, obj);
+    return url;
+  };
+  state.listener = (event) => {
+    const a = event.target && event.target.closest ? event.target.closest("a") : null;
+    if (target(a)) { take(a); event.preventDefault(); event.stopImmediatePropagation(); }
+  };
+  document.addEventListener("click", state.listener, true);
+  HTMLAnchorElement.prototype.click = function () {
+    if (target(this)) { take(this); return; }
+    return state.originals.click.apply(this, arguments);
+  };
+  EventTarget.prototype.dispatchEvent = function (event) {
+    if (event && event.type === "click" && target(this)) { take(this); return true; }
+    return state.originals.dispatch.apply(this, arguments);
+  };
+  window[key] = state;
+})()`;
+
+/** Reads the captured blob as text. Result: undefined (nothing yet), { tooLarge: true }, or { text }. Never throws for a missing hook. */
+function readBlobHook(maxBytes: number): string {
+  return `(async () => {
+  const state = window[${JSON.stringify(BLOB_HOOK)}];
+  if (!state || !state.captured) return undefined;
+  const blob = await state.captured;
+  if (blob.size > ${maxBytes}) return { tooLarge: true };
+  return { text: await blob.text() };
+})()`;
+}
+
+/** Puts back everything INSTALL_BLOB_HOOK replaced and drops the kept blobs. */
+const REMOVE_BLOB_HOOK = `(() => {
+  const state = window[${JSON.stringify(BLOB_HOOK)}];
+  if (!state) return;
+  URL.createObjectURL = state.originals.create;
+  HTMLAnchorElement.prototype.click = state.originals.click;
+  EventTarget.prototype.dispatchEvent = state.originals.dispatch;
+  document.removeEventListener("click", state.listener, true);
+  delete window[${JSON.stringify(BLOB_HOOK)}];
+})()`;
+
+type BlobRead = { text: string } | { tooLarge: true } | undefined;
+
 /** Where an element is searched: the page itself or one of its iframes (both have the same finder methods). */
 type Scope = Pick<Page, "getByRole" | "getByLabel" | "getByText" | "getByPlaceholder" | "getByTestId" | "locator">;
 
@@ -339,19 +405,34 @@ export class PlaywrightDriver implements BrowserDriver {
       download = d;
     });
     started.catch(() => undefined);
+    // A blob: download (the page builds the file itself) is swallowed by a page hook and read from the page's memory.
+    await page.evaluate(INSTALL_BLOB_HOOK).catch(() => undefined);
+    let polling = true;
+    const blob = (async (): Promise<string> => {
+      for (;;) {
+        const read = (await page.evaluate(readBlobHook(MAX_DOWNLOAD_BYTES)).catch(() => undefined)) as BlobRead;
+        if (read && "tooLarge" in read) throw new Error("Download too large");
+        if (read) return read.text;
+        if (!polling) throw new Error("stopped");
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    })();
+    blob.catch(() => undefined);
     try {
       await session.send("Fetch.enable", { patterns: [{ urlPattern: "*", requestStage: "Response" }] });
       await this.#loc(sel).click();
       // A captured attachment wins. Otherwise the download event ends the wait (the file then sits in the browser).
-      const first = await Promise.race([body.then((text) => ({ text })), started.then(() => ({ text: undefined }))]);
+      const first = await Promise.race([body.then((text) => ({ text })), blob.then((text) => ({ text })), started.then(() => ({ text: undefined }))]);
       if (first.text !== undefined) return first.text;
       // The event can come a moment before the paused response; give a capture that is under way time to finish.
-      const late = await Promise.race([body, new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 500))]);
+      const late = await Promise.race([body, blob, new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 500))]);
       if (late !== undefined) return late;
       const text = await readDownload(download!);
       if (text === "") throw new Error("The remote browser's download has no readable content (it is not a plain HTTP response).");
       return text;
     } finally {
+      polling = false;
+      await page.evaluate(REMOVE_BLOB_HOOK).catch(() => undefined);
       await download?.delete().catch(() => undefined);
       await session.send("Fetch.disable").catch(() => undefined);
       await session.detach().catch(() => undefined);

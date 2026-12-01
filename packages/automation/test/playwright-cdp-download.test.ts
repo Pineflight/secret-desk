@@ -26,6 +26,10 @@ interface Setup {
   pauseDelayMs?: number;
   /** Make every housekeeping call (continue, fail, disable, detach) reject. */
   housekeepingFails?: boolean;
+  /** Results of successive blob reads in the page (undefined = nothing captured yet). Default: never captured. */
+  blobReads?: Array<{ text: string } | { tooLarge: true } | undefined>;
+  /** Make the page.evaluate calls reject (page navigated away). */
+  evaluateFails?: boolean;
 }
 
 function build(setup: Setup) {
@@ -67,15 +71,20 @@ function build(setup: Setup) {
       else firePauses();
       if (setup.downloadEvent || setup.downloadFirst) resolveDownload(download);
     }) })),
+    evaluate: vi.fn(async (script: string) => {
+      if (setup.evaluateFails) throw new Error("Execution context was destroyed");
+      if (!script.includes("state.captured) return undefined")) return undefined;
+      return setup.blobReads && setup.blobReads.length > 0 ? setup.blobReads.shift() : undefined;
+    }),
     waitForEvent: vi.fn(() => new Promise((resolve, reject) => {
       resolveDownload = resolve;
-      if (!setup.downloadEvent && !setup.downloadFirst) setTimeout(() => reject(new Error("Timeout 5ms exceeded")), 5);
+      if (!setup.downloadEvent && !setup.downloadFirst) setTimeout(() => reject(new Error("Timeout exceeded")), setup.blobReads ? 2000 : 5);
     })),
   };
   const context = { newPage: vi.fn(async () => mine), setDefaultTimeout: vi.fn(), newCDPSession: vi.fn(async () => session) };
   const browser = { contexts: () => [context], close: vi.fn(async () => undefined) };
   connectOverCDP.mockResolvedValue(browser);
-  return { sent, session, download };
+  return { sent, session, download, page: mine };
 }
 
 const attachment = [{ name: "Content-Disposition", value: 'attachment; filename="k.p8"' }];
@@ -143,6 +152,27 @@ describe("PlaywrightDriver.download with a remote browser", () => {
   it("ignores failing housekeeping calls (continue, fail, disable, detach, delete)", async () => {
     build({ pauses: [{ requestId: "1" }, { requestId: "2", responseHeaders: attachment }], bodies: { "2": { body: "ok", base64Encoded: false } }, stream: [], downloadEvent: true, deleteFails: true, housekeepingFails: true });
     await expect((await open()).download(sel, 1000)).resolves.toBe("ok");
+  });
+
+  it("returns the text of a blob: download swallowed by the page hook, and removes the hook", async () => {
+    const r = build({ pauses: [], bodies: {}, stream: [], blobReads: [undefined, { text: "blob-text" }] });
+    const driver = await open();
+    await expect(driver.download(sel, 1000)).resolves.toBe("blob-text");
+    const scripts = r.page.evaluate.mock.calls.map((c) => c[0] as string);
+    expect(scripts[0]).toContain("createObjectURL");
+    expect(scripts.at(-1)).toContain("removeEventListener");
+    expect(r.download.createReadStream).not.toHaveBeenCalled();
+  });
+
+  it("rejects an oversized blob without content in the message", async () => {
+    build({ pauses: [], bodies: {}, stream: [], blobReads: [{ tooLarge: true }] });
+    const err = await (await open()).download(sel, 1000).then(() => null, (e: Error) => e);
+    expect(err?.message).toBe("Download too large");
+  });
+
+  it("keeps working when the page cannot be scripted (hook install, read and removal all fail)", async () => {
+    build({ pauses: [{ requestId: "2", responseHeaders: attachment }], bodies: { "2": { body: "still", base64Encoded: false } }, stream: [], downloadEvent: true, evaluateFails: true });
+    await expect((await open()).download(sel, 1000)).resolves.toBe("still");
   });
 
   it("falls back to the library stream when no response was interceptable", async () => {
