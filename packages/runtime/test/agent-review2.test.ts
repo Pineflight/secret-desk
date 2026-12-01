@@ -124,7 +124,8 @@ describe("HIGH-1 (a): an agent cannot edit entries of a stage that needs an appr
     const plan = await syncToGitHub(rt, claude, { dryRun: true, repo: "acme-app" });
     if (plan.status !== "dry-run") throw new Error("expected a plan");
     const key = plan.lines.find((l) => l.entryId === "v-prod")!.key;
-    vi.spyOn(rt.inventory, "getVariable").mockReturnValue(undefined);
+    // The binding looks the entry up in the inventory it is given: the entry is not there any more.
+    vi.spyOn(rt.inventory.data.variables, "find").mockReturnValue(undefined);
     expect(await bindingFor(rt, "sync-to-github", "github-sync", { keys: [key], repo: "acme-app" })).toBeNull();
     vi.restoreAllMocks();
   });
@@ -364,7 +365,7 @@ describe("LOW: token ids, folder modes", () => {
     expect(await store.verify(secretText)).toEqual({ name: "old", tools: ["plan_run"], stages: ["dev"] });
   });
 
-  it("folders made earlier with a loose mode are tightened to 700 (token store and audit log)", async () => {
+  it("folders made earlier with a loose mode are tightened to 700 (token store, and the audit log inside the data folder)", async () => {
     const base = await mkdtemp(join(tmpdir(), "sd-modes-"));
     const tokenDir = join(base, "tokens");
     await mkdir(tokenDir, { mode: 0o755 });
@@ -372,7 +373,7 @@ describe("LOW: token ids, folder modes", () => {
     expect((await stat(tokenDir)).mode & 0o777).toBe(0o700);
     const auditDir = join(base, "audit");
     await mkdir(auditDir, { mode: 0o755 });
-    await new FileAuditSink(join(auditDir, "audit.jsonl")).append({ at: "2031-01-01T10:00:00.000Z", agentName: "a", actorKind: "agent", tool: "t", targetIds: [], outcome: "ok" } as never);
+    await new FileAuditSink(join(auditDir, "audit.jsonl"), { dataDir: base }).append({ at: "2031-01-01T10:00:00.000Z", agentName: "a", actorKind: "agent", tool: "t", targetIds: [], outcome: "ok" } as never);
     expect((await stat(auditDir)).mode & 0o777).toBe(0o700);
   });
 });

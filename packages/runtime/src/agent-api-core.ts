@@ -36,7 +36,7 @@ import {
   variableApprovalSnapshot,
   agentDirectStageIds,
   agentStageIds,
-  entryStages,
+  entryStagesIn,
   stageKind,
   adoptVariable,
   applyVariable,
@@ -293,10 +293,10 @@ const entrySubject = (entry: unknown, idKey: "secretId" | "variableId"): NonNull
 };
 
 /** Whether an actor may act on an entry now: a human always; an agent when the entry has targets and every stage it touches (its own and the ones its places name) is direct. */
-const agentMayRunNow = (rt: RuntimeCore, actor: Actor, entry: { stage: Stage; places: readonly { scope: string; environment?: string | undefined }[] }): boolean => {
+const agentMayRunNow = (rt: RuntimeCore, actor: Actor, kind: "secret" | "variable", entry: { id: string; name: string; stage: Stage; places: readonly { scope: string; environment?: string | undefined; repo?: string | undefined; name?: string | undefined }[] }): boolean => {
   if (actor.kind === "human") return true;
   const direct = agentDirectStageIds(rt.config, rt.inventory.stages);
-  return entry.places.length > 0 && entryStages(rt.inventory.stages, entry.stage, entry.places).every((s) => direct.includes(s));
+  return entry.places.length > 0 && entryStagesIn(rt.inventory, kind, entry).every((s) => direct.includes(s));
 };
 
 // ---------------------------------------------------------------------------------------------- Secrets
@@ -438,6 +438,8 @@ export async function overview(rt: RuntimeCore, today = new Date()): Promise<Ove
     byStage[v.stage] = byStage[v.stage]! + 1;
     byStatus[v.status] += 1;
   }
+  // Count what is really open: an approval whose deadline passed is not pending any more.
+  rt.approvals.expireDue();
   return {
     total: all.length,
     byStage,
@@ -527,7 +529,7 @@ export async function addSecret(rt: RuntimeCore, actor: Actor, entry: unknown): 
     const e = parseInput(SecretAgentCreateSchema, entry);
     if (!agentStages(rt).includes(e.stage)) throw new PolicyError(`Agenten legen Eintraege nur in Stages der Art dev an (Stage ${e.stage}). Stage angeben.`);
     // The stage field alone is not enough: a place in another stage's environment, or in a Worker, would write into that stage.
-    const touched = entryStages(rt.inventory.stages, e.stage, e.places).filter((st) => !agentStages(rt).includes(st));
+    const touched = entryStagesIn(rt.inventory, "secret", e).filter((st) => !agentStages(rt).includes(st));
     if (touched.length > 0) throw new PolicyError(`Agenten legen keine Eintraege an, deren Ziele in anderen Stages liegen (${touched.join(", ")}).`);
     if (e.provider !== "manual" && !rt.providers.get(e.provider)) throw new InventoryError(`Unbekannter Anbieter: ${e.provider}`);
     const bad = networkParamKeys(e.params);
@@ -767,7 +769,7 @@ export async function requestIssuance(rt: RuntimeCore, actor: Actor, secretId: s
   if (actor.kind === "human" && isBrowser) await authorize(rt, { actor, action: "automation.run", subject: { secretId, stage: secret.stage } });
   // The agent routes no longer reach this branch (`start_run` and `renew` ask the policy first and make the approval that needs the one-time
   // code; `renewal-requests` delegates to them). It stays for the original flow, whose approval is released in the portal.
-  if (!agentMayRunNow(rt, actor, secret)) {
+  if (!agentMayRunNow(rt, actor, "secret", secret)) {
     const approval = rt.approvals.create({ action: "issue", targetId: secretId, requestedBy: actor.name, requestedByRef: actorRef(actor), reason: options.reason ?? null, snapshot: secretApprovalSnapshot(secret) });
     return {
       status: "pending-approval",
@@ -1006,7 +1008,7 @@ export async function inspectVariableLive(rt: RuntimeCore, id: string): Promise<
 export async function addVariable(rt: RuntimeCore, actor: Actor, entry: z.input<typeof VariableSchema>, options: { acknowledgedPublic?: boolean } = {}): Promise<VariableView> {
   if (actor.kind === "agent") {
     const e = parseInput(VariableAgentCreateSchema, entry);
-    const live = entryStages(rt.inventory.stages, e.stage, e.places).filter((st) => stageKind(rt.inventory.stages, st) === "live");
+    const live = entryStagesIn(rt.inventory, "variable", e).filter((st) => stageKind(rt.inventory.stages, st) === "live");
     if (live.length > 0) throw new PolicyError(`Agenten legen keine Variablen an, deren Ziele in einer Live-Stage liegen (${live.join(", ")}).`);
   }
   if (entry.value !== null && entry.value !== undefined) assertPublicValue(entry.name, entry.value, actor.kind === "human" && Boolean(options.acknowledgedPublic));
@@ -1041,14 +1043,19 @@ export type VariableApplyResult =
 
 /** Setzt den Sollwert in GitHub. Agenten nur in freigegebenen Stages, sonst Freigabe. */
 export async function requestApplyVariable(rt: RuntimeCore, actor: Actor, id: string, options: { reason?: string; acknowledgedPublic?: boolean } = {}): Promise<VariableApplyResult> {
-  assertAgentsEnabled(rt, actor);  const v = rt.inventory.getVariable(id);
+  assertAgentsEnabled(rt, actor);
+  const v = rt.inventory.getVariable(id);
   if (!v) throw new InventoryError(`Variable nicht gefunden: ${id}`);
   await authorize(rt, { actor, action: "variable.apply", subject: { variableId: id, stage: v.stage } });
-  if (!agentMayRunNow(rt, actor, v)) {
-    const approval = rt.approvals.create({ action: "apply-variable", targetId: id, requestedBy: actor.name, requestedByRef: actorRef(actor), reason: options.reason ?? null, snapshot: variableApprovalSnapshot(v) });
-    return { status: "pending-approval", approvalId: approval.id, message: `Stage ${v.stage} braucht eine Freigabe im Portal (Reiter Freigaben).` };
+  // The authorization hook may have waited: look at the entry again, as late as possible, and write what that look found (a copy: the
+  // write waits for GitHub, and a parallel change of the entry must not slip into it).
+  const current = rt.inventory.getVariable(id);
+  if (!current) throw new InventoryError(`Variable nicht gefunden: ${id}`);
+  if (!agentMayRunNow(rt, actor, "variable", current)) {
+    const approval = rt.approvals.create({ action: "apply-variable", targetId: id, requestedBy: actor.name, requestedByRef: actorRef(actor), reason: options.reason ?? null, snapshot: variableApprovalSnapshot(current) });
+    return { status: "pending-approval", approvalId: approval.id, message: `Stage ${current.stage} braucht eine Freigabe im Portal (Reiter Freigaben).` };
   }
-  const outcomes = await applyVariable(rt.github, rt.owner, v, { acknowledgedPublic: actor.kind === "human" && Boolean(options.acknowledgedPublic) });
+  const outcomes = await applyVariable(rt.github, rt.owner, structuredClone(current), { acknowledgedPublic: actor.kind === "human" && Boolean(options.acknowledgedPublic) });
   return { status: "applied", outcomes };
 }
 

@@ -31,6 +31,9 @@ export interface AgentTokenScope {
 /** The name of the scope of the legacy single token (no scoped token may use it). */
 export const LEGACY_TOKEN_NAME = "legacy";
 
+/** The principal id every caller of the legacy token gets: one shared identity, so the per-token and the global caps apply to it. */
+export const LEGACY_PRINCIPAL_ID = "legacy";
+
 /** The scope of the legacy single agent token: every tool, every stage (the policy still applies). */
 export const FULL_AGENT_SCOPE: AgentTokenScope = Object.freeze({ name: LEGACY_TOKEN_NAME, tools: Object.freeze(["*"]), stages: Object.freeze(["*"]) });
 

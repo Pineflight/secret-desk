@@ -74,7 +74,7 @@ export async function createRuntime(configPath: string, options: RuntimeOptions 
       authorizeTimeoutMs: options.authorizeTimeoutMs,
       onAuthorizeFault: options.onAuthorizeFault,
       // Agent actions v2 are logged to a file next to the inventory unless the embedder brings its own sink or the configuration names a file.
-      audit: options.audit ?? new FileAuditSink(auditPath),
+      audit: options.audit ?? new FileAuditSink(auditPath, { dataDir: dirname(resolve(dirname(path), config.inventory)) }),
       now: options.now,
       pendingStore: options.pendingStore,
       onRevokeAbandoned: options.onRevokeAbandoned,

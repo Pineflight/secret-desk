@@ -2,18 +2,42 @@ import { sha256Hex } from "./sha256.js";
 import type { StageKind } from "./stages.js";
 import { isWorkerPlace, type Place, type SecretEntry, type VariableEntry } from "./types.js";
 
-/** Stabile JSON-Darstellung: Schluessel sortiert, damit gleiche Inhalte denselben Hash ergeben. */
-export function canonicalJson(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+/** Deepest nesting `canonicalJson` accepts. A real inventory is shallow; a hostile team file is not. */
+export const MAX_CANONICAL_DEPTH = 32;
+
+/** A value nested deeper than `MAX_CANONICAL_DEPTH`: refused instead of overflowing the stack. */
+export class CanonicalDepthError extends Error {
+  constructor() {
+    super(`Wert ist tiefer als ${MAX_CANONICAL_DEPTH} Ebenen verschachtelt.`);
+    this.name = "CanonicalDepthError";
+  }
+}
+
+/** Stabile JSON-Darstellung: Schluessel sortiert, damit gleiche Inhalte denselben Hash ergeben. Wirft `CanonicalDepthError` bei zu tiefer Verschachtelung. */
+export function canonicalJson(value: unknown, depth = 0): string {
+  if (depth > MAX_CANONICAL_DEPTH) throw new CanonicalDepthError();
+  if (Array.isArray(value)) return `[${value.map((item) => canonicalJson(item, depth + 1)).join(",")}]`;
   if (value && typeof value === "object") {
     const o = value as Record<string, unknown>;
     return `{${Object.keys(o)
       .filter((k) => o[k] !== undefined)
       .sort()
-      .map((k) => `${JSON.stringify(k)}:${canonicalJson(o[k])}`)
+      .map((k) => `${JSON.stringify(k)}:${canonicalJson(o[k], depth + 1)}`)
       .join(",")}}`;
   }
   return JSON.stringify(value) ?? "null";
+}
+
+/** Whether a parsed value nests deeper than `limit` levels. Iterative, so a hostile value cannot overflow the stack while it is measured. */
+export function exceedsDepth(value: unknown, limit: number = MAX_CANONICAL_DEPTH): boolean {
+  const stack: [unknown, number][] = [[value, 0]];
+  while (stack.length > 0) {
+    const [v, d] = stack.pop()!;
+    if (v === null || typeof v !== "object") continue;
+    if (d >= limit) return true;
+    for (const child of Array.isArray(v) ? v : Object.values(v)) stack.push([child, d + 1]);
+  }
+  return false;
 }
 
 export function hashOf(value: unknown): string {

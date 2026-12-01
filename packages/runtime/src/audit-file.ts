@@ -1,5 +1,5 @@
 import { appendFile, chmod, mkdir, readFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { dirname, relative, resolve, isAbsolute } from "node:path";
 import { filterAudit, type AuditEntry, type AuditFilter, type AuditSink } from "./audit.js";
 
 /**
@@ -8,17 +8,28 @@ import { filterAudit, type AuditEntry, type AuditFilter, type AuditSink } from "
  */
 export class FileAuditSink implements AuditSink {
   readonly path: string;
+  readonly #dataDir: string | undefined;
   #ready = false;
 
-  constructor(path: string) {
+  /** `dataDir`: the folder secret-desk owns. A log folder inside it is tightened to 700; one outside it (chosen by the user) only when this class made it. */
+  constructor(path: string, options: { dataDir?: string } = {}) {
     this.path = path;
+    this.#dataDir = options.dataDir === undefined ? undefined : resolve(options.dataDir);
+  }
+
+  #insideDataDir(dir: string): boolean {
+    if (this.#dataDir === undefined) return false;
+    const rel = relative(this.#dataDir, resolve(dir));
+    return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
   }
 
   async append(entry: AuditEntry): Promise<void> {
     if (!this.#ready) {
-      await mkdir(dirname(this.path), { recursive: true, mode: 0o700 });
-      // A folder made earlier may be looser than 700: tightened, best effort (it may be a shared folder that belongs to somebody else).
-      await chmod(dirname(this.path), 0o700).catch(() => undefined);
+      // `mkdir` names the first folder it had to make: absent when the folder was there already.
+      const made = await mkdir(dirname(this.path), { recursive: true, mode: 0o700 });
+      // A folder made earlier may be looser than 700. Tightened only when it is ours: made just now, or inside the data folder. A folder the
+      // user chose (a shared one, a home folder) belongs to somebody else and is left as it is. Best effort.
+      if (made !== undefined || this.#insideDataDir(dirname(this.path))) await chmod(dirname(this.path), 0o700).catch(() => undefined);
       this.#ready = true;
     }
     await appendFile(this.path, `${JSON.stringify(entry)}\n`, { mode: 0o600 });

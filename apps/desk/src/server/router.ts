@@ -35,6 +35,7 @@ import {
   entryStagesOf,
   gateLegacyRoute,
   isLegacyScope,
+  LEGACY_PRINCIPAL_ID,
   RunInProgressError,
   agentAuditLog,
   agentEvidence,
@@ -484,11 +485,11 @@ const bodyStages = (c: Ctx): string[] => entryStagesOf(c.rt, c.body);
 /** The stages of an existing secret or variable named in the path. A name that does not exist touches nothing (the handler answers 400). */
 const secretPathStages = (c: Ctx): string[] => {
   const e = c.rt.inventory.getSecret(pathId(c));
-  return e ? entryStagesOf(c.rt, e) : [];
+  return e ? entryStagesOf(c.rt, e, "secret") : [];
 };
 const variablePathStages = (c: Ctx): string[] => {
   const e = c.rt.inventory.getVariable(pathId(c));
-  return e ? entryStagesOf(c.rt, e) : [];
+  return e ? entryStagesOf(c.rt, e, "variable") : [];
 };
 const templateStages = (c: Ctx): string[] => {
   const t = c.rt.inventory.data.envTemplates.find((x) => x.id === pathId(c));
@@ -804,8 +805,8 @@ export async function route(req: Request, deps: RouterDeps): Promise<Response> {
     const session = sanitizeAgentLabel(req.headers.get("x-agent-session"), "");
     const itemKey = sanitizeAgentLabel(req.headers.get("x-item-key"), "");
     // A scoped token is the identity of the agent: the name an agent sends is a label it can change at will. The token goes along as the
-    // principal, so "the same agent" holds for two names under one token. The legacy token names no agent and gets none.
-    actor = { kind: "agent", name: sanitizeAgentName(req.headers.get("x-agent-name")), ...(session ? { session } : {}), ...(itemKey ? { itemKey } : {}), ...(isLegacyScope(tokenScope) ? {} : { principalId: `token:${tokenScope.id ?? tokenScope.name}` }), tokenScope };
+    // principal, so "the same agent" holds for two names under one token. The legacy token names no agent: all its callers share the synthetic principal "legacy", so the per-token and the global cap still apply to it.
+    actor = { kind: "agent", name: sanitizeAgentName(req.headers.get("x-agent-name")), ...(session ? { session } : {}), ...(itemKey ? { itemKey } : {}), principalId: isLegacyScope(tokenScope) ? LEGACY_PRINCIPAL_ID : `token:${tokenScope.id ?? tokenScope.name}`, tokenScope };
   } else {
     // Beleg-Bilder werden per <img> geladen und koennen keinen CSRF-Header senden: nur lesend, nur mit Cookie.
     const imageRead = req.method === "GET" && /^evidence\/[^/]+\/[^/]+\/(svg|attachments\/[^/]+)$/.test(path);

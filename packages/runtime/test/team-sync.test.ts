@@ -689,3 +689,27 @@ describe("provider tokens in the leak scan", () => {
     expect((err as Error).message).not.toContain(providerToken);
   });
 });
+
+describe("push: the text written is the text the approved plan describes (SD-129)", () => {
+  it("an entry added after the plan exported its text is not part of the commit", async () => {
+    const { rt, gh } = await setup({ teamSync: `${PUSH}  push:\n    strategy: direct\n` });
+    gh.setMain("version: 1\nsecrets: []\nvariables: []\n");
+    await checkTeamSync(rt, t0);
+    const plan = await planTeamPush(rt);
+    // The inventory changes in the window after the plan inside the push has exported its text (it reads the repository next): the
+    // commit must still carry the text the approved hash describes.
+    const original = gh.calls.push.bind(gh.calls);
+    gh.calls.push = (...items: string[]) => {
+      if (items[0]!.startsWith("GET /repos/acme/team-config/contents") && !rt.inventory.getSecret("late-one")) {
+        rt.inventory.addSecret({ id: "late-one", name: "LATE_ONE", stage: "shared", service: "intern", provider: "random-hex", expiry: "none", places: [{ repo: "app", scope: "repository" }] } as never);
+      }
+      return original(...items);
+    };
+    await pushTeamSync(rt, { confirm: true, expectLocalHash: plan.localHash, expectRemoteSha: plan.remoteSha }, t0);
+    const pushed = gh.main()!.text;
+    expect(pushed).toContain("APP_HMAC_SECRET");
+    expect(pushed).not.toContain("LATE_ONE");
+    // The entry did arrive in the inventory meanwhile: the test shows the window was real.
+    expect(rt.inventory.getSecret("late-one")).toBeDefined();
+  });
+});

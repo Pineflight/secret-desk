@@ -1,4 +1,4 @@
-import { InventoryError, applyVariable, entryStages, hashOf, secretApprovalSnapshot, stageKind, strictestStage, variableApprovalSnapshot, type Inventory, type ApprovalSnapshot, type CommitResult, type DiscardResult, type SyncLine, type SyncResult, type VerificationReport } from "@secret-desk/core";
+import { InventoryError, applyVariable, entryStagesIn, hashOf, secretApprovalSnapshot, stageKind, strictestStage, variableApprovalSnapshot, type Inventory, type ApprovalSnapshot, type SyncPlan, type CommitResult, type DiscardResult, type SyncLine, type SyncResult, type VerificationReport } from "@secret-desk/core";
 import {
   IssuanceGoneError,
   PolicyError,
@@ -83,6 +83,8 @@ interface ApprovalPayload {
   expectSha?: string;
   expectLocalHash?: string;
   expectRemoteSha?: string | null;
+  /** Team pull: what the merge brings in (see `incomingScope`), as seen when the approval was asked for. */
+  expectScopeHash?: string;
 }
 
 interface ApprovalRequest {
@@ -261,25 +263,28 @@ const stageOfSecret = (rt: Runtime, id: string): string | undefined => rt.invent
 /** The stages the entries of the inventory touch (their own and the ones their places name): the stages an action on the whole inventory (team pull and push) reaches. */
 const stagesInUse = (rt: Runtime): string[] => {
   const out = new Set<string>();
-  for (const e of [...rt.inventory.data.secrets, ...rt.inventory.data.variables]) for (const st of entryStages(rt.inventory.stages, e.stage, e.places)) out.add(st);
+  for (const e of rt.inventory.data.secrets) for (const st of entryStagesIn(rt.inventory, "secret", e)) out.add(st);
+  for (const e of rt.inventory.data.variables) for (const st of entryStagesIn(rt.inventory, "variable", e)) out.add(st);
   return [...out];
 };
 
 /** The stages of a secret entry (see `entryStages`), or the given stage when the entry is gone. */
 const stagesOfSecret = (rt: Runtime, secretId: string, fallback: string): string[] => {
   const secret = rt.inventory.getSecret(secretId);
-  return secret ? entryStages(rt.inventory.stages, secret.stage, secret.places) : [fallback];
+  return secret ? entryStagesIn(rt.inventory, "secret", secret) : [fallback];
 };
 
 /**
  * The stages an entry touches, read from something not yet validated (a request body) or from an entry: its `stage` and the stage of
- * each place that names an environment (or is a Worker). Only strings are read. Without a stage there is nothing to decide on: empty.
+ * each place that names an environment (or is a Worker), and the live stage for a repository-level place that meets the same place of
+ * an entry of another stage (see `entryStages`). Only strings are read. Without a stage there is nothing to decide on: empty.
+ * `kind` (an entry that exists): the entry itself is left out of the comparison. Without it the name is compared with secrets and variables.
  */
-export function entryStagesOf(rt: Pick<Runtime, "inventory">, raw: unknown): string[] {
-  const e = (typeof raw === "object" && raw !== null ? raw : {}) as { stage?: unknown; places?: unknown };
+export function entryStagesOf(rt: Pick<Runtime, "inventory">, raw: unknown, kind?: "secret" | "variable"): string[] {
+  const e = (typeof raw === "object" && raw !== null ? raw : {}) as { id?: unknown; name?: unknown; stage?: unknown; places?: unknown };
   if (typeof e.stage !== "string") return [];
-  const places = (Array.isArray(e.places) ? e.places : []).filter((p): p is Record<string, unknown> => typeof p === "object" && p !== null).map((p) => ({ scope: typeof p["scope"] === "string" ? p["scope"] : "", ...(typeof p["environment"] === "string" ? { environment: p["environment"] } : {}) }));
-  return entryStages(rt.inventory.stages, e.stage, places);
+  const places = (Array.isArray(e.places) ? e.places : []).filter((p): p is Record<string, unknown> => typeof p === "object" && p !== null).map((p) => ({ scope: typeof p["scope"] === "string" ? p["scope"] : "", ...(typeof p["environment"] === "string" ? { environment: p["environment"] } : {}), ...(typeof p["repo"] === "string" ? { repo: p["repo"] } : {}), ...(typeof p["name"] === "string" ? { name: p["name"] } : {}) }));
+  return entryStagesIn(rt.inventory, kind, { id: kind && typeof e.id === "string" ? e.id : undefined, name: typeof e.name === "string" ? e.name : "", stage: e.stage, places });
 }
 
 const strictest = (rt: Runtime, stages: readonly string[]): string => strictestStage(rt.inventory.stages, stages);
@@ -302,7 +307,7 @@ async function startRunAs(rt: Runtime, actor: Actor, tool: "start_run" | "renew"
   if (actor.kind === "agent" && secret.places.length === 0) throw new PolicyError("Der Eintrag hat keine Ziele: es gibt nichts zu schreiben.");
   if (tool === "renew" && !provider?.issue) throw new PolicyError("Dieser Anbieter kann den Wert nicht selbst erneuern.");
   const isBrowser = rt.automation.isBrowserProvider(provider);
-  const stages = entryStages(rt.inventory.stages, secret.stage, secret.places);
+  const stages = entryStagesIn(rt.inventory, "secret", secret);
   const stage = strictest(rt, stages);
   const runOptions = options.reason ? { reason: options.reason } : {};
   return perform<RunStartResult>(rt, actor, {
@@ -498,7 +503,7 @@ export async function applyVariableAs(rt: Runtime, actor: Actor, id: string, opt
   const v = rt.inventory.getVariable(id);
   if (!v) throw new InventoryError(`Variable nicht gefunden: ${id}`);
   if (actor.kind === "agent" && v.places.length === 0) throw new PolicyError("Der Eintrag hat keine Ziele: es gibt nichts zu schreiben.");
-  const stages = entryStages(rt.inventory.stages, v.stage, v.places);
+  const stages = entryStagesIn(rt.inventory, "variable", v);
   const stage = strictest(rt, stages);
   return perform(rt, actor, {
     tool: "apply_variable",
@@ -527,6 +532,19 @@ export interface SyncLineView {
   reason: string;
 }
 
+/** The stages a line of a sync touches, judged against the inventory `inv` (collision rule included). */
+const lineStages = (rt: Runtime, inv: Inventory, l: Pick<SyncLine, "kind" | "entryId" | "name" | "stage" | "place">): string[] =>
+  entryStagesIn({ stages: rt.inventory.stages, data: inv }, l.kind, { id: l.entryId, name: l.name, stage: l.stage, places: [l.place] });
+
+/** Stops an agent sync whose chosen lines reach a stage the agent may not write directly, as the copy of the inventory now says. */
+function assertLinesDirect(rt: Runtime, plan: SyncPlan, inv: Inventory, keys: readonly string[]): void {
+  const direct = agentDirectStages(rt);
+  for (const key of keys) {
+    const line = plan.lines.find((l) => l.key === key);
+    if (!line || line.action === "skip" || !lineStages(rt, inv, line).every((st) => direct.includes(st))) throw new PolicyError("Der Eintrag hat sich waehrend der Aktion geaendert: sie wird nicht ausgefuehrt.");
+  }
+}
+
 const lineView = (l: SyncLine): SyncLineView => ({ key: l.key, kind: l.kind, entryId: l.entryId, name: l.name, repo: l.repo, place: l.placeLabel, stage: l.stage, production: l.production, action: l.action, reason: l.reason });
 
 export type SyncToGitHubResult = { status: "dry-run"; lines: SyncLineView[]; counts: { set: number; write: number; skip: number; unchanged: number }; hasProduction: boolean } | { status: "synced"; result: SyncResult } | PendingApprovalResult;
@@ -545,7 +563,7 @@ export async function syncToGitHub(rt: Runtime, actor: Actor, options: { dryRun?
   const lines = wanted.map((k) => plan.lines.find((l) => l.key === k));
   if (lines.some((l) => !l || l.action === "skip")) throw new PolicyError("Eine gewaehlte Zeile gibt es im Plan nicht oder sie wird uebersprungen.");
   const chosen = lines as SyncLine[];
-  const stages = [...new Set(chosen.flatMap((l) => entryStages(rt.inventory.stages, l.stage, [l.place])))];
+  const stages = [...new Set(chosen.flatMap((l) => lineStages(rt, rt.inventory.data, l)))];
   const payload: ApprovalPayload = { keys: chosen.map((l) => l.key), ...(options.repo ? { repo: options.repo } : {}) };
   const stage = strictest(rt, stages);
   const out = await perform<SyncToGitHubResult>(rt, actor, {
@@ -553,7 +571,16 @@ export async function syncToGitHub(rt: Runtime, actor: Actor, options: { dryRun?
     stage,
     stages,
     targetIds: chosen.map((l) => l.entryId),
-    run: async () => ({ status: "synced", result: await applyGitHubSync(rt, actor, { keys: payload.keys!, confirmProduction: actor.kind === "agent" ? false : chosen.some((l) => l.production), ...(options.repo ? { repo: options.repo } : {}) }) }),
+    run: async () => ({
+      status: "synced",
+      result: await applyGitHubSync(rt, actor, {
+        keys: payload.keys!,
+        confirmProduction: actor.kind === "agent" ? false : chosen.some((l) => l.production),
+        ...(options.repo ? { repo: options.repo } : {}),
+        // An agent writes from one copy of the inventory, and only if every chosen line still touches direct stages in that copy.
+        ...(actor.kind === "agent" ? { frozen: { verify: (plan: SyncPlan, inv: Inventory) => assertLinesDirect(rt, plan, inv, payload.keys!) } } : {}),
+      }),
+    }),
     request: async () => {
       const snapshot = (await bindingFor(rt, "sync-to-github", "github-sync", payload))!;
       return { action: "sync-to-github", targetId: "github-sync", snapshot, payload, summary: summarize(`${chosen.length} Zeilen nach GitHub schreiben`, stage!, [...new Set(chosen.map((l) => l.entryId))]) };
@@ -588,12 +615,14 @@ export async function teamPull(rt: Runtime, actor: Actor, options: { resolution?
     forceApproval: incoming.reasons.length > 0,
     run: async () => {
       await authorize(rt, { actor, action: "team.sync.apply", subject: { mode: "merge" } });
-      return applyTeamSync(rt, { expectSha, resolution: "merge" });
+      // What the merge brings in is judged again right before it happens: it must be what the decision above looked at.
+      const verify = actor.kind === "agent" ? { verify: (bundle: Inventory) => { if (incomingScope(rt, bundle).fingerprint !== incoming.fingerprint) throw new PolicyError("Das Inventar hat sich waehrend der Aktion geaendert: sie wird nicht ausgefuehrt."); } } : {};
+      return applyTeamSync(rt, { expectSha, resolution: "merge", ...verify });
     },
     request: async () => {
-      const payload: ApprovalPayload = { expectSha };
+      const payload: ApprovalPayload = { expectSha, expectScopeHash: incoming.fingerprint };
       const snapshot = (await bindingFor(rt, "team-pull", "team-sync", payload))!;
-      const text = incoming.reasons.length > 0 ? "Team-Datei aus dem Repository in das Inventar uebernehmen (nur Hinzufuegen). Die Datei bringt Neues mit, das ein Agent nicht selbst anlegen darf: neue Stages, Live-Ziele, Adressen in params oder neue Anbieter." : "Team-Datei aus dem Repository in das Inventar uebernehmen (nur Hinzufuegen)";
+      const text = incoming.reasons.length > 0 ? "Team-Datei aus dem Repository in das Inventar uebernehmen (nur Hinzufuegen). Die Datei bringt Neues mit, das ein Agent nicht selbst anlegen darf: neue Stages, Live-Ziele, Adressen in params, neue Anbieter oder neue Ressourcen-Zuordnungen." : "Team-Datei aus dem Repository in das Inventar uebernehmen (nur Hinzufuegen)";
       return { action: "team-pull", targetId: "team-sync", snapshot, payload, summary: summarize(text, stage!, []) };
     },
   });
@@ -601,25 +630,37 @@ export async function teamPull(rt: Runtime, actor: Actor, options: { resolution?
 
 /**
  * What merging a team file would bring in that an agent could not create directly: the stages the new entries touch (their own and the
- * ones their places name, judged with the stage definitions after the merge), new stage definitions, live stages, network targets in
- * params, new providers. `reasons` (new-stages, live-targets, network-params, new-providers) is empty when there is nothing of that kind.
+ * ones their places name, judged with the stage definitions after the merge and against the entries of the inventory and of the file),
+ * new stage definitions, live stages, network targets in params, new providers, new resource mappings. `reasons` (new-stages,
+ * live-targets, network-params, new-providers, new-resource-map) is empty when there is nothing of that kind. `fingerprint` is a hash of
+ * everything that decides (what is added, the stages and kinds, the reasons): an approval binds to it.
  */
-export function incomingScope(rt: Runtime, bundle: Inventory): { stages: string[]; defs: Runtime["inventory"]["stages"]; reasons: string[] } {
+export function incomingScope(rt: Runtime, bundle: Inventory): { stages: string[]; defs: Runtime["inventory"]["stages"]; reasons: string[]; fingerprint: string } {
   const known = new Set(rt.inventory.stages.map((d) => d.id));
   const newStages = bundle.stages.filter((d) => !known.has(d.id));
   const defs = [...rt.inventory.stages, ...newStages];
   const secrets = bundle.secrets.filter((s) => !rt.inventory.getSecret(s.id));
   const variables = bundle.variables.filter((v) => !rt.inventory.getVariable(v.id));
   const templates = bundle.envTemplates.filter((t) => !rt.inventory.data.envTemplates.some((x) => x.id === t.id));
+  const newProviders = bundle.providers.filter((p) => !rt.inventory.data.providers.some((x) => x.id === p.id));
+  const resourceMap = (bundle.resourceMap ?? []).filter((m) => !(rt.inventory.data.resourceMap ?? []).some((x) => x.kind === m.kind && x.repo === m.repo && (x.stage ?? "") === (m.stage ?? "")));
+  // The entries as they will be after the merge: collisions are judged against both the inventory and the new entries.
+  const after = { stages: defs, data: { secrets: [...rt.inventory.data.secrets, ...secrets], variables: [...rt.inventory.data.variables, ...variables] } };
   const stages = new Set<string>(newStages.map((d) => d.id));
-  for (const e of [...secrets, ...variables]) for (const st of entryStages(defs, e.stage, e.places)) stages.add(st);
+  for (const e of secrets) for (const st of entryStagesIn(after, "secret", e)) stages.add(st);
+  for (const e of variables) for (const st of entryStagesIn(after, "variable", e)) stages.add(st);
   for (const t of templates) stages.add(t.stage);
+  for (const m of resourceMap) if (m.stage !== undefined) stages.add(m.stage);
   const reasons: string[] = [];
   if (newStages.length > 0) reasons.push("new-stages");
   if ([...stages].some((st) => stageKind(defs, st) === "live")) reasons.push("live-targets");
   if (secrets.some((s) => networkParamKeys(s.params).length > 0)) reasons.push("network-params");
-  if (bundle.providers.some((p) => !rt.inventory.data.providers.some((x) => x.id === p.id))) reasons.push("new-providers");
-  return { stages: [...stages], defs, reasons };
+  if (newProviders.length > 0) reasons.push("new-providers");
+  if (resourceMap.length > 0) reasons.push("new-resource-map");
+  const added = { secrets: secrets.map((e) => e.id).sort(), variables: variables.map((e) => e.id).sort(), templates: templates.map((e) => e.id).sort(), providers: newProviders.map((e) => e.id).sort(), resourceMap: resourceMap.map((m) => [m.kind, m.repo, m.stage ?? ""].join("|")).sort() };
+  const sorted = [...stages].sort();
+  const fingerprint = hashOf({ added, stages: sorted, kinds: sorted.map((st) => stageKind(defs, st)), reasons: [...reasons].sort() });
+  return { stages: [...stages], defs, reasons, fingerprint };
 }
 
 /** Pushes the inventory (names, no values) as the team file. */
@@ -654,15 +695,25 @@ const BINDING_SALT = globalThis.crypto.randomUUID();
  * What a line of a sync writes, as a salted hash: for a variable its expected value, its load source and its places; for a secret its
  * settings and the fingerprint of the stored value. A change after the approval changes the hash. Null: the entry is gone. Never the value.
  */
-export async function lineContentBinding(rt: Runtime, line: SyncLine): Promise<string | null> {
+export async function lineContentBinding(rt: Runtime, line: SyncLine, inv: Inventory = rt.inventory.data): Promise<string | null> {
   if (line.kind === "variable") {
-    const v = rt.inventory.getVariable(line.entryId);
+    const v = inv.variables.find((x) => x.id === line.entryId);
     return v ? hashOf({ salt: BINDING_SALT, value: v.value ?? null, from: v.from ?? null, places: v.places, stage: v.stage }) : null;
   }
-  const secret = rt.inventory.getSecret(line.entryId);
+  const secret = inv.secrets.find((x) => x.id === line.entryId);
   if (!secret) return null;
   const stored = await secretValueSource(rt)?.info(line.entryId);
   return hashOf({ salt: BINDING_SALT, entry: secretApprovalSnapshot(secret).hash, fingerprint: stored?.fingerprint ?? null });
+}
+
+/** The binding of a sync: the chosen lines of a plan and what each writes, judged against the inventory `inv`. Null: a line is gone or skipped, or an entry is gone. */
+async function syncBinding(rt: Runtime, payload: ApprovalPayload, plan: SyncPlan, inv: Inventory): Promise<ApprovalSnapshot | null> {
+  const lines = payload.keys!.map((k) => plan.lines.find((l) => l.key === k));
+  if (lines.some((l) => !l || l.action === "skip")) return null;
+  const chosen = lines as SyncLine[];
+  const contents = await Promise.all(chosen.map((l) => lineContentBinding(rt, l, inv)));
+  if (contents.includes(null)) return null;
+  return { hash: hashOf(chosen.map((l, i) => [l.key, l.action, l.reason, l.stage, l.production, contents[i]])), view: { lines: chosen.length, stages: [...new Set(chosen.map((l) => l.stage))] } };
 }
 
 /**
@@ -673,18 +724,12 @@ export async function bindingFor(rt: Runtime, action: ApprovalAction, targetId: 
   const now = bindingNow(rt, action, targetId, payload);
   if (now !== undefined) return now;
   switch (action) {
-    case "sync-to-github": {
-      const plan = await planGitHubSync(rt, { kind: "human", name: "binding" }, payload.repo ? { repo: payload.repo } : {});
-      const lines = (payload.keys!).map((k) => plan.lines.find((l) => l.key === k));
-      if (lines.some((l) => !l || l.action === "skip")) return null;
-      const chosen = lines as SyncLine[];
-      const contents = await Promise.all(chosen.map((l) => lineContentBinding(rt, l)));
-      if (contents.includes(null)) return null;
-      return { hash: hashOf(chosen.map((l, i) => [l.key, l.action, l.reason, l.stage, l.production, contents[i]])), view: { lines: chosen.length, stages: [...new Set(chosen.map((l) => l.stage))] } };
-    }
+    case "sync-to-github":
+      return syncBinding(rt, payload, await planGitHubSync(rt, { kind: "human", name: "binding" }, payload.repo ? { repo: payload.repo } : {}), rt.inventory.data);
     case "team-pull": {
-      const check = await checkTeamSync(rt);
-      return check.remoteSha ? { hash: hashOf({ pull: check.remoteSha }), view: { remote: check.remoteSha } } : null;
+      // The remote sha AND what the merge would bring in: the same file merged into a changed inventory is another approval.
+      const remote = await readTeamBundle(rt);
+      return remote ? { hash: hashOf({ pull: remote.sha, scope: incomingScope(rt, remote.bundle).fingerprint }), view: { remote: remote.sha } } : null;
     }
     default: {
       // team-push: the other actions are bound without waiting (`bindingNow`) and never get here.
@@ -838,6 +883,12 @@ export async function executeApproval(rt: Runtime, actor: Actor, input: { approv
   // Take the approval first (single use, atomic). What it was bound to is checked only after that, as late as possible before the change
   // (`runApproved` checks once more for the actions that can be checked without waiting), so nothing slips in between check and change.
   if (!rt.approvals.beginExecution(a.id)) return deny("Die Freigabe wird gerade ausgefuehrt oder wurde schon benutzt.", a);
+  // The switch can flip between the first looks and the moment the approval is taken: look once more, now that nobody else can take it.
+  if (agentsDisabled(rt)) {
+    rt.approvals.abortExecution(a.id);
+    applyKillSwitch(rt);
+    return deny("Agenten sind abgeschaltet (Notschalter).", a, "kill-switch");
+  }
   let stale: boolean;
   try {
     const bound = await bindingFor(rt, a.action, a.targetId, payload);
@@ -889,9 +940,11 @@ async function runApproved(rt: Runtime, actor: Actor, a: Approval, payload: Appr
       return issueWithApproval(rt, actor, a.targetId, via);
     }
     case "apply-variable": {
-      const variable = rt.inventory.getVariable(a.targetId)!;
-      await authorize(rt, { actor, action: "variable.apply", subject: { variableId: a.targetId, stage: variable.stage, approvalId: a.id, requestedBy: a.requestedBy, requestedByRef: a.requestedByRef } });
-      const outcomes = await applyVariable(rt.github, rt.owner, variable, { acknowledgedPublic: false });
+      await authorize(rt, { actor, action: "variable.apply", subject: { variableId: a.targetId, stage: rt.inventory.getVariable(a.targetId)?.stage, approvalId: a.id, requestedBy: a.requestedBy, requestedByRef: a.requestedByRef } });
+      // The hook may have waited: the last look at the binding comes after it, and the write uses a copy taken in the same turn (no await between).
+      const fresh = bindingNow(rt, a.action, a.targetId, payload);
+      if (!fresh || fresh.hash !== a.snapshotHash) throw new StaleApprovalError();
+      const outcomes = await applyVariable(rt.github, rt.owner, structuredClone(rt.inventory.getVariable(a.targetId)!), { acknowledgedPublic: false });
       return { status: "applied", outcomes };
     }
     case "confirm-review":
@@ -900,10 +953,28 @@ async function runApproved(rt: Runtime, actor: Actor, a: Approval, payload: Appr
     case "revoke":
       return rejectIssuanceAs(rt, actor, a.targetId, payload.note, { by: `agent:${actor.name}` });
     case "sync-to-github":
-      return applyGitHubSync(rt, actor, { keys: payload.keys!, confirmProduction: true, ...(payload.repo ? { repo: payload.repo } : {}) });
+      // Plan and write come from one copy of the inventory, and the binding is checked against that copy before anything is written.
+      return applyGitHubSync(rt, actor, {
+        keys: payload.keys!,
+        confirmProduction: true,
+        ...(payload.repo ? { repo: payload.repo } : {}),
+        frozen: {
+          verify: async (plan, inv) => {
+            const bound = await syncBinding(rt, payload, plan, inv);
+            if (!bound || bound.hash !== a.snapshotHash) throw new StaleApprovalError();
+          },
+        },
+      });
     case "team-pull":
       await authorize(rt, { actor, action: "team.sync.apply", subject: { mode: "merge", approvalId: a.id } });
-      return applyTeamSync(rt, { expectSha: payload.expectSha!, resolution: "merge" });
+      // Checked synchronously inside the merge, after the file is fetched: what it brings in is what the user approved.
+      return applyTeamSync(rt, {
+        expectSha: payload.expectSha!,
+        resolution: "merge",
+        verify: (bundle) => {
+          if (incomingScope(rt, bundle).fingerprint !== payload.expectScopeHash) throw new StaleApprovalError();
+        },
+      });
     case "team-push":
       await authorize(rt, { actor, action: "team.sync.push", subject: { approvalId: a.id } });
       return pushTeamSync(rt, { confirm: true, expectLocalHash: payload.expectLocalHash!, expectRemoteSha: payload.expectRemoteSha ?? null });

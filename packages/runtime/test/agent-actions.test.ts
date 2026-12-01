@@ -798,7 +798,7 @@ describe("team pull and push", () => {
     const seen: string[] = [];
     rt.authorize = (request) => void seen.push(`${request.action}:${request.subject?.mode ?? ""}`);
     expect(await teamPull(rt, claude)).toEqual({ added: ["x"], skipped: [], resolution: "merge" });
-    expect(vi.mocked(team.applyTeamSync)).toHaveBeenCalledWith(rt, { expectSha: "sha-1", resolution: "merge" });
+    expect(vi.mocked(team.applyTeamSync)).toHaveBeenCalledWith(rt, { expectSha: "sha-1", resolution: "merge", verify: expect.any(Function) });
     expect(seen).toEqual(["team.sync.apply:merge"]);
     expect(tools(audit)).toEqual(["team_pull:ok"]);
     expect(await teamPull(rt, human, { resolution: "merge" })).toMatchObject({ resolution: "merge" });
@@ -827,12 +827,12 @@ describe("team pull and push", () => {
     const seen: string[] = [];
     rt.authorize = (request) => void seen.push(request.action);
     expect(await executeApproval(rt, claude, { approvalId: req.approvalId, code })).toMatchObject({ status: "executed", action: "team-pull" });
-    expect(vi.mocked(team.applyTeamSync)).toHaveBeenCalledWith(rt, { expectSha: "sha-1", resolution: "merge" });
+    expect(vi.mocked(team.applyTeamSync)).toHaveBeenCalledWith(rt, { expectSha: "sha-1", resolution: "merge", verify: expect.any(Function) });
     expect(seen).toContain("team.sync.apply");
     // The repository moved on after the request: stale.
     const again = pending(await teamPull(rt, claude));
     const shown = await revealApprovalCode(rt, human, again.approvalId);
-    vi.mocked(team.checkTeamSync).mockResolvedValue({ ...remote, remoteSha: "sha-2" } as never);
+    mockRemote("sha-2");
     await expect(executeApproval(rt, claude, { approvalId: again.approvalId, code: shown.code })).rejects.toThrow(/verfallen/);
     // The team file is gone.
     const third = pending(await teamPull(rt, claude));

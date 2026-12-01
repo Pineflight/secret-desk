@@ -646,3 +646,35 @@ describe("the shared routes are tools too", () => {
     expect(await principals(old)).toBe("token:older");
   });
 });
+
+describe("the legacy token has a principal (SD-129, third review)", () => {
+  it("every caller of the legacy token shares the principal \"legacy\", whatever name it sends; a scoped token keeps its own", async () => {
+    const f = await agentFixture({ policy: POLICY_CODE });
+    const principal = async (name: string, token?: string) => {
+      const r = await f.as("POST", "runs", { secretId: "prod-hex" }, { ...(token ? { token } : {}), headers: { "x-agent-name": name } });
+      expect(r.status).toBe(202);
+      return f.rt.approvals.get(r.body.approvalId)!.requestedByRef.principalId;
+    };
+    expect(await principal("first-agent")).toBe("legacy");
+    expect(await principal("second-agent")).toBe("legacy");
+    expect(await principal("third-agent", await f.scoped("bot", ["*"], ["*"]))).toMatch(/^token:/);
+  });
+
+  it("the per-token cap counts the legacy callers together", async () => {
+    const f = await agentFixture({ policy: POLICY_CODE });
+    // Fill the cap of the principal with approvals of other names: the next legacy caller is refused although its own name has none.
+    const { MAX_PENDING_PER_PRINCIPAL } = await import("@secret-desk/runtime");
+    for (let i = 0; i < MAX_PENDING_PER_PRINCIPAL; i += 1) {
+      f.rt.approvals.create({
+        action: "issue",
+        targetId: `target-${i}`,
+        requestedBy: `agent-${i}`,
+        requestedByRef: { name: `agent-${i}`, kind: "agent", principalId: "legacy" },
+        snapshot: { hash: `h${i}`, view: {} },
+        v2: { tool: "start_run", stage: "production", stages: ["production"], targetIds: [`target-${i}`], summary: "s", ttlMs: 60_000, mode: "code", agent: { name: `agent-${i}`, token: "legacy" } },
+      });
+    }
+    const r = await f.as("POST", "runs", { secretId: "prod-hex" }, { headers: { "x-agent-name": "newcomer" } });
+    expect(r).toMatchObject({ status: 403, body: { error: expect.stringContaining("dieses Tokens") } });
+  });
+});
