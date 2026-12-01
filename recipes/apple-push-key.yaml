@@ -1,7 +1,9 @@
 # STATUS: live-verified up to and including "Continue" on the review page, on the real Apple page on 2026-12-01 (dry run through a
 # remote browser, stopped before Register): the login marker (the header "Name - TEAMID"), the key list, the "+" link, the registration
 # form, the key name rules (letters, digits and spaces only), the APNs service configured and saved (environment "all"), Continue.
-# NOT VERIFIED: Register, the download page (key id, Download button), the detection of an existing key (the key list was empty during
+# Also live-verified (the page after Register, 2026-12-01): the key id is a span holding only the 10 characters, the Download button is a
+# <button> whose accessible name is "Download auth key <key name>" (hence the optional suffix in the name pattern).
+# NOT VERIFIED: the download itself, the detection of an existing key (the key list was empty during
 # the check, so the row match is untested), the key limit notice, the revoke section and the guided sign-in (login.form: Apple ID,
 # password, six-digit code). The first real run is a supervised trial run (see docs/RECIPES.md).
 # Creates an Apple Push Notifications service (APNs) key and downloads its private key (the .p8 file). Apple hands the file out ONCE: this recipe
@@ -138,7 +140,7 @@ steps:
   # Apple may ask to confirm the identity again before it creates the key; answered in the portal. NOT VERIFIED: whether Apple asks.
   - confirmAccess:
       flow: generic-verify
-      until: { visible: { role: button, name: '/^(Download|Laden|Herunterladen)$/i', first: true } }
+      until: { visible: { role: button, name: '/^(Download|Laden|Herunterladen)( .*)?$/i', first: true } }
       timeoutSeconds: 30
   # The key id is read BEFORE the download: if the download fails, the key exists and cannot be downloaded again, and the error then
   # names the key id so that it can be revoked.
@@ -146,7 +148,7 @@ steps:
   # The file starts with the Download button of the confirmation page. Apple hands it out once: a failure from here on needs the key revoked.
   - download:
       role: button
-      name: '/^(Download|Laden|Herunterladen)$/i'
+      name: '/^(Download|Laden|Herunterladen)( .*)?$/i'
       first: true
       timeoutSeconds: 30
       # A PKCS#8 PEM block. The dashes are written as a count so that no file of the repository holds a key header literal.

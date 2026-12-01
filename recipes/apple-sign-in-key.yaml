@@ -142,7 +142,7 @@ steps:
   # Apple may ask to confirm the identity again before it creates the key; answered in the portal. NOT VERIFIED: whether Apple asks.
   - confirmAccess:
       flow: generic-verify
-      until: { visible: { role: button, name: '/^(Download|Laden|Herunterladen)$/i', first: true } }
+      until: { visible: { role: button, name: '/^(Download|Laden|Herunterladen)( .*)?$/i', first: true } }
       timeoutSeconds: 30
   # The key id is read BEFORE the download: if the download fails, the key exists and cannot be downloaded again, and the error then
   # names the key id so that it can be revoked.
@@ -150,7 +150,7 @@ steps:
   # The file starts with the Download button of the confirmation page. Apple hands it out once: a failure from here on needs the key revoked.
   - download:
       role: button
-      name: '/^(Download|Laden|Herunterladen)$/i'
+      name: '/^(Download|Laden|Herunterladen)( .*)?$/i'
       first: true
       timeoutSeconds: 30
       # A PKCS#8 PEM block. The dashes are written as a count so that no file of the repository holds a key header literal.
