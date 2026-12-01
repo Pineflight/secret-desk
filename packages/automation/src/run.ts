@@ -143,6 +143,22 @@ export function recipeParamVars(recipe: Pick<Recipe, "params">, params: Record<s
   return out;
 }
 
+/**
+ * The derived variables `<key>Pattern` of the parameters with `aliases` (SD-127): the value's regular expression (the
+ * localized spellings, case-insensitive) as a /pattern/flags text, or the value itself for a value without an entry, which a
+ * step then matches exactly. Pure: the caller's object stays as it was.
+ */
+export function withAliasVars(recipe: Pick<Recipe, "params">, vars: Vars): Vars {
+  const out: Vars = { ...vars };
+  for (const p of recipe.params) {
+    if (!p.aliases) continue;
+    const value = (vars[p.key] ?? "").trim();
+    const source = Object.hasOwn(p.aliases, value) ? p.aliases[value] : undefined;
+    out[`${p.key}Pattern`] = source !== undefined ? `/${source}/i` : value;
+  }
+  return out;
+}
+
 const TIMEOUT_DEFAULT_S = 30;
 const OPTIONAL_TIMEOUT_S = 3;
 
@@ -221,7 +237,7 @@ class Runner {
     readonly hooks: RunHooks,
     readonly options: RunOptions,
   ) {
-    this.vars = { ...vars };
+    this.vars = withAliasVars(recipe, vars);
     checkRecipeParams(recipe, vars);
     this.recipe = resolveRecipe(recipe, recipe.hostBy ? vars[recipe.hostBy] : undefined);
     this.#loggedIn = recipe.login === undefined;

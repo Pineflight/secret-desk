@@ -15,7 +15,7 @@ const ALLOWED: Record<string, string> = {
   "apple-sign-in-key | css a[href*=\"authkeys/add\"], :is(a, button):text-matches(\"^(Add|Hinzufügen|Create a key|Schlüssel erstellen)$\", \"i\")": "opens the empty registration form only; the key exists only after Register (createsToken)",
   "apple-push-key | button \"/^(Save|Sichern|Speichern)$/i\"": "saves the APNs service settings (environment) inside the unsaved registration form; nothing exists at Apple until Register (createsToken)",
   "apple-sign-in-key | button \"/^(Save|Sichern|Speichern)$/i\"": "keeps the primary App ID choice inside the unsaved registration form; nothing exists at Apple until Register (createsToken)",
-  "app-store-connect-team-key | button \"/^(Generate API Key|API-Schlüssel generieren|API-Schlüssel erstellen)$/i\"": "opens the generate dialog only; the submit inside it carries createsToken",
+  "app-store-connect-team-key | css button:text-matches(\"^(Generate API Key|API-Schlüssel generieren|API-Schlüssel erstellen)$\", \"i\"), h3:text-matches(\"^(Active|Aktiv)\") + button": "opens the generate dialog only (empty-state button or the '+' next to the active keys); the submit inside it carries createsToken",
   "anthropic-admin-key | button \"/^(Create Admin Key|Create key|Admin-Schlüssel erstellen|Schlüssel erstellen)$/i\"": "opens the key dialog only; the submit inside it carries createsToken",
   "anthropic-api-key | button \"/^(Create key|Schlüssel erstellen)$/i\"": "opens the key dialog only; the submit inside it carries createsToken",
   "openai-admin-key | button \"Create new Admin key\" (exact)": "opens the key dialog only; \"Create admin key\" inside it carries createsToken",

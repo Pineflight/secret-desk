@@ -168,7 +168,8 @@ export class FakeDriver implements BrowserDriver {
         const to = head.lastIndexOf('"');
         if (from < 0 || to <= from) continue;
         const inner = head.slice(from + 1, to);
-        if (rx.test(inner) && describeSelector({ ...sel, [field]: inner }) === entry) return entry;
+        // `exact` only applies to plain texts (as in the Playwright driver), so a pattern entry is compared without it.
+        if (rx.test(inner) && describeSelector({ ...sel, [field]: inner, exact: undefined }) === entry) return entry;
       }
     }
     return undefined;
