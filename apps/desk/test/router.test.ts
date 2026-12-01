@@ -166,6 +166,11 @@ describe("flow via the API", () => {
     const done = (await (await route(ui(deps, "POST", `approvals/${r.approvalId}/approve`), deps)).json()) as { state: string };
     expect(done.state).toBe("approved");
   });
+  it("portal: applying a variable with a reason reaches the portal route (the agent route is separate)", async () => {
+    const { deps } = await setup();
+    const r = await route(ui(deps, "POST", "variables/site-url/apply", { reason: "launch" }), deps);
+    expect(r.status).not.toBe(404);
+  });
   it("errors are reported without internals", async () => {
     const { deps } = await setup();
     const r = await route(agent(deps, "POST", "env-export", { repo: "acme-web", stage: "staging", path: "/tmp/x" }), deps);

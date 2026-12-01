@@ -39,7 +39,7 @@ Optional headers label the call in approvals and in the audit log. None is verif
 |---|---|
 | `X-Agent-Name` | Caller name (`requestedBy`), 40 characters, `A-Za-z0-9 ._:@/-`, default `agent`. The MCP server sends `claude` or `SECRET_DESK_AGENT_NAME`. |
 | `X-Agent-Session` | Session id: `SECRET_DESK_AGENT_SESSION` or a random id per MCP process. An approval can only be executed by the session that asked. |
-| `X-Item-Key` | Ticket or Mission Control key of the work (for example `SD-129`); written to the audit log. Set per call by the MCP tools (`itemKey`). |
+| `X-Item-Key` | Ticket key from your tracker of the work (for example `SD-129`); written to the audit log. Set per call by the MCP tools (`itemKey`). |
 | `X-Agent-Reason` | Short reason where the route has no `reason` field. |
 | `X-Secret-Desk-Lang` | `en` for English messages (the MCP server always sends it). |
 
@@ -144,7 +144,7 @@ The portal can run on another machine; the MCP server and scripts reach it throu
       "command": "node",
       "args": ["/PATH/TO/secret-desk/packages/mcp/dist/server.js"],
       "env": {
-        "SECRET_DESK_URL": "http://192.168.178.88",
+        "SECRET_DESK_URL": "http://192.0.2.88",
         "SECRET_DESK_AGENT_TOKEN_FILE": "/home/alice/.secret-desk/agent-tokens/claude.token",
         "SECRET_DESK_AGENT_NAME": "claude"
       }
@@ -155,7 +155,7 @@ The portal can run on another machine; the MCP server and scripts reach it throu
 
 ```bash
 curl -s -H "Authorization: Bearer $(cat /home/alice/.secret-desk/agent-tokens/claude.token)" \
-  -H "X-Agent-Name: claude" -H "X-Item-Key: SD-129" http://192.168.178.88/api/agent/policy
+  -H "X-Agent-Name: claude" -H "X-Item-Key: SD-129" http://192.0.2.88/api/agent/policy
 ```
 
 Copy the token file to the agent machine over a channel you trust (it is shown nowhere else) and keep mode 600.

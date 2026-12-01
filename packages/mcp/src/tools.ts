@@ -344,7 +344,7 @@ const NEW_TOOLS: ToolDef[] = [
   },
 ];
 
-const itemKeyField = z.string().max(100).optional().describe("Mission-control or ticket key this work belongs to (audit trail), for example SD-129.");
+const itemKeyField = z.string().max(100).optional().describe("Item key of your task tracker this work belongs to (audit trail), for example SD-129.");
 /** Read-only new tools: no audit context to send. */
 const READ_ONLY = new Set(["desk_agent_policy", "desk_audit_log", "desk_list_approvals", "desk_run_status", "desk_get_evidence"]);
 

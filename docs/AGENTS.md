@@ -46,7 +46,7 @@ The token is never printed and never part of an error message. The server asks f
       "command": "node",
       "args": ["/PATH/TO/secret-desk/packages/mcp/dist/server.js"],
       "env": {
-        "SECRET_DESK_URL": "http://192.168.178.88",
+        "SECRET_DESK_URL": "http://192.0.2.88",
         "SECRET_DESK_AGENT_TOKEN_FILE": "/home/alice/.secret-desk/agent-tokens/claude.token",
         "SECRET_DESK_AGENT_NAME": "claude"
       }
@@ -117,7 +117,7 @@ All tools return JSON text. Errors come back as an MCP error result with the por
 
 ### Agent actions v2
 
-Every mutating tool takes optional `itemKey` (ticket or Mission Control key, sent as `x-item-key` and written to the audit log) and `reason`. No tool accepts or returns a secret value; a field named `value`, `secret`, `token` or `password` in a tool input is rejected (only `desk_add_variable` and `desk_set_variable_value` carry a non-secret variable `value`).
+Every mutating tool takes optional `itemKey` (ticket key of your task tracker, sent as `x-item-key` and written to the audit log) and `reason`. No tool accepts or returns a secret value; a field named `value`, `secret`, `token` or `password` in a tool input is rejected (only `desk_add_variable` and `desk_set_variable_value` carry a non-secret variable `value`).
 
 | Tool | Parameters | Effect |
 |---|---|---|

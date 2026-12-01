@@ -276,7 +276,7 @@ export interface RunStatusView {
   step: { index: number; total: number } | null;
   /** The review the run produced, once done. */
   issuanceId: string | null;
-  failure: { code: string; message: string } | null;
+  failure: { kind: string; message: string } | null;
 }
 
 /** The state of a browser run, with the reason a human is needed. Names and states only. */
@@ -295,7 +295,7 @@ export async function runStatus(rt: Runtime, actor: Actor, secretId: string): Pr
       else if (needsSignIn) reason = "sign-in";
       else if (manual && run.status === "idle") reason = "paste-in";
       if (reason) state = "waiting-human";
-      return { secretId, state, reason, text: run.text, host: run.host, step: run.step, issuanceId: run.issuanceId ?? null, failure: run.failure ? { code: run.failure.code, message: run.failure.message } : null };
+      return { secretId, state, reason, text: run.text, host: run.host, step: run.step, issuanceId: run.issuanceId ?? null, failure: run.failure ? { kind: run.failure.code, message: run.failure.message } : null };
     },
   });
 }
@@ -729,7 +729,7 @@ export interface AgentPolicyView {
   approvalTtlMinutes: number;
   /** Whether the confirming agent must differ from the starting one, per stage kind. */
   separateConfirmer: { live: boolean; other: boolean };
-  token: { name: string; tools: string[]; stages: string[] } | null;
+  tokenScope: { name: string; tools: string[]; stages: string[] } | null;
 }
 
 /** What the calling agent may do: the resolved policy and the scope of its token. */
@@ -745,7 +745,7 @@ export async function describeAgentPolicy(rt: Runtime, actor: Actor): Promise<Ag
         liveApproval: cfg.liveApproval,
         approvalTtlMinutes: cfg.approvalTtlMinutes,
         separateConfirmer: { live: cfg.requireSeparateConfirmer ?? true, other: cfg.requireSeparateConfirmer ?? false },
-        token: actor.tokenScope ? { name: actor.tokenScope.name, tools: [...actor.tokenScope.tools], stages: [...actor.tokenScope.stages] } : null,
+        tokenScope: actor.tokenScope ? { name: actor.tokenScope.name, tools: [...actor.tokenScope.tools], stages: [...actor.tokenScope.stages] } : null,
       };
     },
   });

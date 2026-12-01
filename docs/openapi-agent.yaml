@@ -22,7 +22,7 @@ info:
 servers:
   - url: http://127.0.0.1:4747/api/agent
     description: Local portal (port from `server.port`; the Host header must match)
-  - url: http://192.168.178.88/api/agent
+  - url: http://192.0.2.88/api/agent
     description: Example of a portal on another machine (SECRET_DESK_URL); bearer token only
 security:
   - bearerAuth: []
@@ -805,14 +805,17 @@ components:
       additionalProperties: true
     PendingApproval:
       type: object
-      required: [status, approvalId, summary, stage, targets, expiresAt, approveWith]
+      required: [status, approvalId]
       properties:
         status: { const: pending-approval }
         approvalId: { type: string }
+        secretId: { type: string }
+        message: { type: string }
         summary: { type: string, description: "What will happen, in plain words (stage, target ids, never a value)" }
         stage: { type: string }
         targets: { type: array, items: { type: string } }
         expiresAt: { type: string, format: date-time }
+        approvalMode: { type: string, enum: [code, portal, chat] }
         approveWith: { type: string, description: "Instruction for the user, not a proof" }
     Error:
       type: object
@@ -986,14 +989,6 @@ components:
         updatedAt: { type: [string, "null"] }
         error: { type: string }
         errorStatus: { type: integer }
-    PendingApproval:
-      type: object
-      required: [status, approvalId, message]
-      properties:
-        status: { const: pending-approval }
-        approvalId: { type: string }
-        secretId: { type: string }
-        message: { type: string }
     Approval:
       type: object
       properties:

@@ -490,9 +490,9 @@ describe("approval views and the code reveal", () => {
 
   it("the policy view names the resolved rules and the scope of the token, nothing else", async () => {
     const { rt } = await agentWorld({ policy: "policy:\n  agents: { requireSeparateConfirmer: false }\n" });
-    expect(await describeAgentPolicy(rt, claude)).toEqual({ enabled: true, directStages: ["dev", "staging", "shared"], liveApproval: "code", approvalTtlMinutes: 10, separateConfirmer: { live: false, other: false }, token: null });
+    expect(await describeAgentPolicy(rt, claude)).toEqual({ enabled: true, directStages: ["dev", "staging", "shared"], liveApproval: "code", approvalTtlMinutes: 10, separateConfirmer: { live: false, other: false }, tokenScope: null });
     const scoped: Actor = { ...claude, tokenScope: { name: "ci", tools: ["agent_policy"], stages: ["dev"] } };
-    expect((await describeAgentPolicy(rt, scoped)).token).toEqual({ name: "ci", tools: ["agent_policy"], stages: ["dev"] });
+    expect((await describeAgentPolicy(rt, scoped)).tokenScope).toEqual({ name: "ci", tools: ["agent_policy"], stages: ["dev"] });
     const defaults = await agentWorld();
     expect((await describeAgentPolicy(defaults.rt, claude)).separateConfirmer).toEqual({ live: true, other: false });
   });
@@ -936,9 +936,9 @@ describe("browser runs", () => {
     state.mockReturnValue({ ...base, status: "waiting-human", needs: null });
     expect(await runStatus(rt, claude, "dev-hex")).toMatchObject({ state: "waiting-human", reason: "sign-in" });
     state.mockReturnValue({ ...base, status: "failed", failure: { code: "needs-sign-in", message: "Anmelden", messageEn: "Sign in" } });
-    expect(await runStatus(rt, claude, "dev-hex")).toMatchObject({ state: "waiting-human", reason: "sign-in", failure: { code: "needs-sign-in", message: "Anmelden" } });
+    expect(await runStatus(rt, claude, "dev-hex")).toMatchObject({ state: "waiting-human", reason: "sign-in", failure: { kind: "needs-sign-in", message: "Anmelden" } });
     state.mockReturnValue({ ...base, status: "failed", failure: { code: "x", message: "kaputt", messageEn: "broken" } });
-    expect(await runStatus(rt, claude, "dev-hex")).toMatchObject({ state: "failed", reason: null, failure: { code: "x" } });
+    expect(await runStatus(rt, claude, "dev-hex")).toMatchObject({ state: "failed", reason: null, failure: { kind: "x" } });
     state.mockReturnValue({ ...base, status: "done", issuanceId: "rev-1" });
     expect(await runStatus(rt, human, "dev-hex")).toMatchObject({ state: "done", issuanceId: "rev-1", reason: null });
     state.mockReturnValue({ ...base, status: "idle" });

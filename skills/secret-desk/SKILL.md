@@ -20,7 +20,7 @@ with metadata and file requests.
    (`desk_confirm_review`, with the ticks the report really shows).
 3. **Never touch `production` without the human's explicit instruction** and never as a side effect of another task.
 8. **`waiting-human` is a state, not an error:** when a run needs a sign-in, 2FA or a paste-in, report it to the user and wait; do not retry in a loop and do not ask for the value.
-9. **Pass `itemKey`** (the ticket or Mission Control key, for example `SD-129`) and a short `reason` on every mutating tool: they land in the audit log.
+9. **Pass `itemKey`** (the ticket key of your task tracker, for example `SD-129`) and a short `reason` on every mutating tool: they land in the audit log.
 10. **If the answer says the portal refused a field that looks like a value, or agent actions are disabled (503), stop and tell the owner.**
 4. **New entries only with targets:** apart from `dev`, every entry needs `places` (repo, `repository` or `environment` with a name).
 5. **Names:** `id` in lowercase-with-hyphens, `name` in UPPERCASE_WITH_UNDERSCORES. One secret per stage and repo group; staging and

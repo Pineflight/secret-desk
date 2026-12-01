@@ -8,7 +8,7 @@ const TOKEN = "made-up-agent-token";
 const json = { "content-type": "application/json" };
 const reply = (status: number, body: unknown, headers: Record<string, string> = json) => new Response(typeof body === "string" ? body : JSON.stringify(body), { status, headers });
 const headersOf = (fetchFn: ReturnType<typeof vi.fn>) => (fetchFn.mock.calls[0] as unknown as [string, RequestInit])[1].headers as Record<string, string>;
-const make = (fetchFn: ReturnType<typeof vi.fn>, options = {}) => new DeskClient({ baseUrl: "http://192.168.178.88", token: TOKEN, fetch: fetchFn as unknown as typeof fetch, ...options });
+const make = (fetchFn: ReturnType<typeof vi.fn>, options = {}) => new DeskClient({ baseUrl: "http://192.0.2.88", token: TOKEN, fetch: fetchFn as unknown as typeof fetch, ...options });
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -120,5 +120,19 @@ describe("response filter in the client", () => {
 
   it("does not check plain text answers", async () => {
     expect(await make(vi.fn(async () => reply(200, "token: x", { "content-type": "text/plain" }))).request("GET", "/audit?limit=5")).toBe("token: x");
+  });
+});
+
+describe("response filter accepts what the router really sends", () => {
+  const answers: [string, string, number, unknown][] = [
+    ["GET", "/policy", 200, { enabled: true, directStages: ["dev"], liveApproval: "code", approvalTtlMinutes: 10, separateConfirmer: { live: false, other: false }, tokenScope: { name: "ci", tools: ["agent_policy"], stages: ["dev"] } }],
+    ["GET", "/approvals", 200, [{ id: "a1", action: "renew", state: "pending", summary: "Renew dev key", stage: "production", targets: ["dev-key"], createdAt: "2026-12-01T10:00:00Z", expiresAt: "2026-12-01T10:10:00Z", approvalMode: "code", used: false, result: null }]],
+    ["POST", "/secrets/dev-key/renew", 202, { status: "pending-approval", approvalId: "a1", summary: "Renew dev key", stage: "production", targets: ["dev-key"], expiresAt: "2026-12-01T10:10:00Z", approvalMode: "code", approveWith: "Ask the user for the one-time code shown in the portal." }],
+    ["GET", "/runs/dev-key", 200, { secretId: "dev-key", state: "waiting-human", reason: "sign-in", text: "Sign in", host: "example.com", step: { index: 1, total: 3 }, issuanceId: null, failure: { kind: "needs-sign-in", message: "Sign in" } }],
+    ["GET", "/audit", 200, [{ time: "2026-12-01T10:00:00Z", tool: "renew", actorKind: "agent", agentName: "claude", session: "s1", itemKey: "SD-129", stage: "dev", targetIds: ["dev-key"], approvalId: "a1", mode: "code", outcome: "pending-approval" }]],
+  ];
+  it.each(answers)("%s %s", async (method, path, status, body) => {
+    const fetchFn = vi.fn(async () => reply(status, body));
+    await expect(make(fetchFn).request(method, path, method === "POST" ? {} : undefined)).resolves.toMatchObject(Array.isArray(body) ? [{}] : {});
   });
 });
