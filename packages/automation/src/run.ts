@@ -40,7 +40,7 @@ export interface RunOptions {
   /** Abstand der Pruefungen beim Warten, Standard 250 ms. */
   pollMs?: number;
   /**
-   * How long the login condition may take to hold before the browser counts as signed out (a slow page loads late). Default 20000 ms.
+   * How long the login condition may take to hold before the browser counts as signed out (a slow page loads late). Default 15000 ms.
    * Tests shorten it.
    */
   loginCheckTimeoutMs?: number;
@@ -488,7 +488,7 @@ class Runner {
    * is polled for up to `loginCheckTimeoutMs` before the run concludes it is signed out. Resolves true as soon as it holds.
    */
   async #signedIn(cond: ResolvedCondition): Promise<boolean> {
-    const deadline = Date.now() + (this.options.loginCheckTimeoutMs ?? 20_000);
+    const deadline = Date.now() + (this.options.loginCheckTimeoutMs ?? 15_000);
     for (;;) {
       this.#aborted();
       if (await conditionMet(this.driver, cond).catch(() => false)) return true;

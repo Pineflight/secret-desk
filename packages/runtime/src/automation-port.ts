@@ -154,6 +154,8 @@ export interface AutomationPort {
   /** Whether browser automation is switched on. */
   readonly enabled: boolean;
   readonly loginTimeoutMinutes: number;
+  /** How long a login check waits for the signed-in page before the browser counts as signed out (env `SECRET_DESK_LOGIN_CHECK_TIMEOUT_MS`, default 15000). */
+  readonly loginCheckTimeoutMs: number;
   /** Hours between the scheduled sign-in checks (0 = off). */
   readonly signInCheckHours: number;
   /** Days between two live checks (0 = off). */
@@ -257,6 +259,7 @@ export function noAutomationFor(now: () => Date): AutomationPort {
   return Object.freeze({
   enabled: false,
   loginTimeoutMinutes: 0,
+  loginCheckTimeoutMs: 0,
   signInCheckHours: 0,
   liveCheckDays: 0,
   accessTiming: Object.freeze({}),

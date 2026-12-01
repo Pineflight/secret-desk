@@ -174,7 +174,7 @@ async function sweepWorld() {
   const dir = await mkdtemp(join(tmpdir(), "sd-unattended-sweep-"));
   await writeFile(join(dir, "inventory.yaml"), INVENTORY);
   await writeFile(join(dir, "secret-desk.config.yaml"), `inventory: ./inventory.yaml\ngithub:\n  owner: acme\n  auth: { type: pat, source: { type: env, name: GH_TEST } }\n`);
-  const rt = await createLocalRuntime(join(dir, "secret-desk.config.yaml"), { vault: null, env: { GH_TEST: "ghp_x" }, fetch: fetchMock, bundledRecipes: null });
+  const rt = await createLocalRuntime(join(dir, "secret-desk.config.yaml"), { vault: null, env: { GH_TEST: "ghp_x", SECRET_DESK_LOGIN_CHECK_TIMEOUT_MS: "20" }, fetch: fetchMock, bundledRecipes: null });
   return { rt, calls };
 }
 
@@ -287,7 +287,7 @@ async function startupWorld(options: { pullOnStart?: boolean } = {}) {
     if (url.pathname === "/repos/acme/team-config/contents/team/desk.yaml") return json({ type: "file", sha: "sha1", content: Buffer.from(REMOTE).toString("base64"), encoding: "base64" });
     return json({ message: "Not Found" }, 404);
   }) as typeof fetch;
-  const env = { SECRET_DESK_TEAM_REPO: "acme/team-config", SECRET_DESK_TEAM_PATH: "team/desk.yaml", SECRET_DESK_TEAM_BRANCH: "main", SECRET_DESK_TEAM_TOKEN: TOKEN } as unknown as NodeJS.ProcessEnv;
+  const env = { SECRET_DESK_TEAM_REPO: "acme/team-config", SECRET_DESK_TEAM_PATH: "team/desk.yaml", SECRET_DESK_TEAM_BRANCH: "main", SECRET_DESK_TEAM_TOKEN: TOKEN, SECRET_DESK_LOGIN_CHECK_TIMEOUT_MS: "20" } as unknown as NodeJS.ProcessEnv;
   const rt = await createLocalRuntime(path, { vault: null, env, fetch: fetchMock, bundledRecipes: null });
   const files = async () => ({ config: await readFile(path, "utf8"), inventory: JSON.stringify(rt.inventory.data) });
   return { rt, env, calls, files };
@@ -390,7 +390,7 @@ async function signInWorld() {
   await writeFile(join(dir, "secret-desk.config.yaml"), `inventory: ./inventory.yaml\ngithub:\n  owner: acme\n  auth: { type: pat, source: { type: env, name: GH_TEST } }\nautomation:\n  signInCheckHours: 6\n`);
   const rt = await createLocalRuntime(join(dir, "secret-desk.config.yaml"), {
     vault: null,
-    env: { GH_TEST: "ghp_x" } as unknown as NodeJS.ProcessEnv,
+    env: { GH_TEST: "ghp_x", SECRET_DESK_LOGIN_CHECK_TIMEOUT_MS: "20" } as unknown as NodeJS.ProcessEnv,
     automationDriver: () =>
       new FakeDriver({
         pollMs: 2,

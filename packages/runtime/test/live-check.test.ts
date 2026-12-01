@@ -117,7 +117,8 @@ describe("live check: recipes", () => {
 
   it("reports a signed-out browser as needs-sign-in at once, without waiting and without typing", async () => {
     const world = newWorld({ visible: [describeSelector({ label: "Token name" })] });
-    const { rt, log } = await setup({ recipes: ["signed-out"], world });
+    const { rt, log } = await setup({ recipes: ["signed-out"], world, env: { SECRET_DESK_LOGIN_CHECK_TIMEOUT_MS: "0" } });
+    // 0 ms: the login check does not wait (no timer is needed), so the fake clock does not block it.
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
     // No timer is advanced: the run has to end on its own.
     const report = await runLiveCheck(rt, { trigger: "manual", log });

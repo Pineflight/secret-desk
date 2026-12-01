@@ -46,7 +46,7 @@ async function setup(login: boolean) {
   const opened: FakeDriver[] = [];
   const rt = await createLocalRuntime(join(dir, "secret-desk.config.yaml"), {
     vault: null,
-    env: { GH_TEST: "ghp_x" } as unknown as NodeJS.ProcessEnv,
+    env: { GH_TEST: "ghp_x", SECRET_DESK_LOGIN_CHECK_TIMEOUT_MS: "20" } as unknown as NodeJS.ProcessEnv,
     fetch: fetchMock,
     bundledRecipes: null,
     automationDriver: () => {

@@ -70,6 +70,8 @@ export class BrowserNotAvailableError extends AutomationError {
 
 export interface AutomationOptions {
   config: DeskConfig;
+  /** Overrides the host variable `SECRET_DESK_LOGIN_CHECK_TIMEOUT_MS` (tests). */
+  loginCheckTimeoutMs?: number;
   /** Ordner der Konfigurationsdatei (relative Pfade). */
   configDir: string;
   /** Ordner des Inventars; dort wird recipes/ zusaetzlich gelesen. */
@@ -142,6 +144,13 @@ const isBrowser = (p: Provider | undefined): p is BrowserProvider => p !== undef
 /** Fehler, die ihre eigene Behandlung im Router haben, bleiben unveraendert. */
 const passThrough = (e: unknown): boolean => e instanceof ParamsInvalidError || e instanceof NotConnectedError || e instanceof IssuanceError || e instanceof RotationError || e instanceof InventoryError || e instanceof GitHubError;
 
+/** Env name for the login check wait (ms); unset, invalid or negative falls back to 15000. */
+const LOGIN_CHECK_ENV = "SECRET_DESK_LOGIN_CHECK_TIMEOUT_MS";
+
+function loginCheckTimeoutMsFrom(value: string | undefined): number {
+  return value !== undefined && /^\s*\d+\s*$/.test(value) ? Number(value) : 15_000;
+}
+
 /**
  * Verwaltet die Browser-Anbieter und den Zustand der Laeufe. Pro Prozess laeuft hoechstens ein Lauf (es gibt ein Browserprofil
  * und ein Fenster). Der Zustand liegt hier, nicht im Browser des Portals: Ein Neuladen der Seite verwaist den Lauf nicht.
@@ -150,6 +159,8 @@ export class AutomationManager implements AutomationPort {
   readonly enabled: boolean;
   readonly profileDir: string;
   readonly loginTimeoutMinutes: number;
+  /** Login check wait before "signed out" (ms): env SECRET_DESK_LOGIN_CHECK_TIMEOUT_MS, default 15000. */
+  readonly loginCheckTimeoutMs: number;
   readonly signInFreshHours: number;
   readonly signInCheckHours: number;
   readonly renewalWarnDays: number;
@@ -189,6 +200,7 @@ export class AutomationManager implements AutomationPort {
     this.#cdpEndpoint = cdpEndpointFrom(c.cdpEndpoint, { [CDP_ENV]: readHostEnv(opts.host, CDP_ENV) });
     this.#viewerUrl = viewerUrlFrom(c.viewerUrl, opts.host);
     this.loginTimeoutMinutes = c.loginTimeoutMinutes;
+    this.loginCheckTimeoutMs = opts.loginCheckTimeoutMs ?? loginCheckTimeoutMsFrom(readHostEnv(opts.host, LOGIN_CHECK_ENV));
     this.signInFreshHours = c.signInFreshHours;
     this.signInCheckHours = c.signInCheckHours;
     this.renewalWarnDays = c.renewalWarnDays;
@@ -240,7 +252,7 @@ export class AutomationManager implements AutomationPort {
         runOptions: (secretId) => {
           const signal = this.#controllers.get(secretId)?.signal;
           // A remote browser has no window the person sits at: a signed-out run then ends with "needs sign-in" (see run()).
-          return { loginTimeoutMinutes: this.loginTimeoutMinutes, ...(signal ? { signal } : {}), ...(this.#cdpEndpoint ? { signInOutsideWindow: true } : {}) };
+          return { loginTimeoutMinutes: this.loginTimeoutMinutes, loginCheckTimeoutMs: this.loginCheckTimeoutMs, ...(signal ? { signal } : {}), ...(this.#cdpEndpoint ? { signInOutsideWindow: true } : {}) };
         },
         evidence: this.opts.evidence,
       });

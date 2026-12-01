@@ -89,7 +89,7 @@ async function setup(opts: Opts = {}) {
   const mode = opts.mode ?? "ok";
   const rt = await createLocalRuntime(join(dir, "secret-desk.config.yaml"), {
     vault: null,
-    env: { GH_TEST: "ghp_x", ...(opts.env ?? {}) },
+    env: { GH_TEST: "ghp_x", SECRET_DESK_LOGIN_CHECK_TIMEOUT_MS: "20", ...(opts.env ?? {}) },
     fetch: fetchMock,
     bundledRecipes: null,
     automationDriver: () => {
@@ -378,5 +378,24 @@ describe("agents", () => {
     await expect(getAutomation(rt, agent)).rejects.toThrow(PolicyError);
     expect(() => getAutomationRun(rt, agent, "sample-a")).toThrow(PolicyError);
     expect(() => cancelAutomationRun(rt, agent, "sample-a")).toThrow(PolicyError);
+  });
+});
+
+describe("login check wait (SECRET_DESK_LOGIN_CHECK_TIMEOUT_MS)", () => {
+  const NAME = "SECRET_DESK_LOGIN_CHECK_TIMEOUT_MS";
+
+  it("takes a valid value from the host environment", async () => {
+    const { rt } = await setup({ env: { [NAME]: "250" } });
+    expect(rt.automation.loginCheckTimeoutMs).toBe(250);
+  });
+
+  it("falls back to 15000 ms for a value that is not a whole number of milliseconds", async () => {
+    const { rt } = await setup({ env: { [NAME]: "soon" } });
+    expect(rt.automation.loginCheckTimeoutMs).toBe(15000);
+  });
+
+  it("falls back to 15000 ms when the host environment does not set it", async () => {
+    const { rt } = await setup({ env: { [NAME]: undefined } as unknown as Record<string, string> });
+    expect(rt.automation.loginCheckTimeoutMs).toBe(15000);
   });
 });

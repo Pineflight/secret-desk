@@ -668,7 +668,7 @@ async function runConnectSteps(rt: Runtime, actor: Actor, d: FacadeDescriptor, r
           if (!sessionLost) rt.automation.update(key, { status: "running", needs: null, text: "Continuing." });
         },
       },
-      { loginTimeoutMinutes: rt.automation.loginTimeoutMinutes, signal: AbortSignal.any([signal, inner.signal]), access: rt.automation.accessTiming },
+      { loginTimeoutMinutes: rt.automation.loginTimeoutMinutes, loginCheckTimeoutMs: rt.automation.loginCheckTimeoutMs, signal: AbortSignal.any([signal, inner.signal]), access: rt.automation.accessTiming },
     );
     value = result.value;
     // The recipe ran inside the signed-in browser: remember the sign-in at this host.

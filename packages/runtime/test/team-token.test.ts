@@ -226,7 +226,7 @@ async function setup(opts: { automation?: boolean; teamSync?: string; signedIn?:
   );
   const rt = await createLocalRuntime(join(dir, "secret-desk.config.yaml"), {
     vault: null,
-    env: { GH_TEST: MAIN_TOKEN } as unknown as NodeJS.ProcessEnv,
+    env: { GH_TEST: MAIN_TOKEN, SECRET_DESK_LOGIN_CHECK_TIMEOUT_MS: "20" } as unknown as NodeJS.ProcessEnv,
     fetch: fetchMock,
     automationDriver: () => formDriver(site),
     automationAccess: { mobileTimeoutMs: 150, submitTimeoutMs: 100 },
