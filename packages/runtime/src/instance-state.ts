@@ -1,5 +1,6 @@
 import type { PortableLoginCredentials as LoginCredentials, PortableLoginMethodId as LoginMethodId, PortableSudoAnswer as SudoAnswer } from "./automation-types.js";
 // Types only, and none from the automation package: the portable entry needs that package neither at run time nor for its declarations.
+import type { AgentIdentity } from "./agent-policy.js";
 
 /**
  * Everything a running `Runtime` keeps in memory while it waits for a person: the one-time codes, approvals and provider
@@ -135,6 +136,8 @@ export class InstanceState {
   };
   /** A live check is running in this runtime right now. */
   liveCheckRunning = false;
+  /** Who started the browser run of a secret through the agent interface (agent actions v2): only that agent may cancel it. Identity labels, never a value. */
+  readonly agentRuns = new Map<string, AgentIdentity>();
 
   /** Removes every expired wait. Returns the earliest deadline that remains (epoch milliseconds), or null. */
   sweepWaiters(now: Date): number | null {

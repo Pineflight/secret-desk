@@ -129,17 +129,22 @@ describe("browser automation via the API", () => {
     expect((await route(ui(deps, "POST", "automation/runs/sample-dev/cancel"), deps)).status).toBe(409);
   });
 
-  it("agent request for a browser provider becomes only an approval even in dev; the browser opens only after the approval", async () => {
+  it("agent request for a browser provider runs in a direct stage (dev) and needs an approval in a live stage; the browser opens only then", async () => {
     const { deps, opened } = await setup(false);
-    const r = await route(agent(deps, "POST", "renewal-requests", { secretId: "sample-dev" }), deps);
-    const body = await json(r);
-    expect(body).toMatchObject({ status: "pending-approval", secretId: "sample-dev" });
-    expect(opened).toHaveLength(0);
-    const approved = await route(ui(deps, "POST", `approvals/${body.approvalId}/approve`), deps);
-    expect((await json(approved)).state).toBe("approved");
+    const direct = await json(await route(agent(deps, "POST", "renewal-requests", { secretId: "sample-dev" }), deps));
+    expect(direct).toMatchObject({ status: "awaiting-review" });
     expect(opened).toHaveLength(1);
     const reviews = await json(await route(ui(deps, "GET", "reviews"), deps));
     expect(reviews).toHaveLength(1);
     expect(JSON.stringify(reviews)).not.toContain(TOKEN);
+    // A live stage: the same request waits for a human, nothing opens.
+    deps.rt.inventory.getSecret("sample-dev")!.stage = "production";
+    await route(ui(deps, "POST", `reviews/${reviews[0].id}/reject`, { note: "again" }), deps);
+    const live = await json(await route(agent(deps, "POST", "renewal-requests", { secretId: "sample-dev" }), deps));
+    expect(live).toMatchObject({ status: "pending-approval", secretId: "sample-dev" });
+    expect(opened).toHaveLength(1);
+    const approved = await route(ui(deps, "POST", `approvals/${live.approvalId}/approve`), deps);
+    expect((await json(approved)).state).toBe("approved");
+    expect(opened).toHaveLength(2);
   });
 });

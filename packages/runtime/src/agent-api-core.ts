@@ -34,6 +34,7 @@ import {
   readConnectionLabel,
   secretApprovalSnapshot,
   variableApprovalSnapshot,
+  agentDirectStageIds,
   agentStageIds,
   adoptVariable,
   applyVariable,
@@ -66,6 +67,7 @@ import {
 import type { z } from "zod";
 import type { Approval } from "./approvals.js";
 import type { AutomationInfo, AutomationRunState } from "./automation-port.js";
+import { agentsDisabled, type AgentTokenScope } from "./agent-policy.js";
 import { connectionGuide } from "./connection-guides.js";
 import { FACADES, facadeConnectionForRecipe } from "./facade-registry.js";
 import { githubAppKeyStatus } from "./github-crypto-core.js";
@@ -93,6 +95,12 @@ export interface Actor {
    * interprets it: it is stored next to the name and handed to the authorisation hook. Nothing sets it by default.
    */
   principalId?: string;
+  /** Agent actions v2: the session of the agent (header `x-agent-session`), a sanitized label. Only on agent actors. */
+  session?: string;
+  /** Agent actions v2: the work item key the agent works on (header `x-item-key`), a sanitized label. Only on agent actors. */
+  itemKey?: string;
+  /** Agent actions v2: what the bearer token allows. Absent: no scope check (humans, tests). The legacy token carries `FULL_AGENT_SCOPE`. */
+  tokenScope?: AgentTokenScope;
 }
 
 export class PolicyError extends Error {
@@ -113,6 +121,11 @@ export class IssuanceGoneError extends PolicyError {
     this.name = "IssuanceGoneError";
   }
 }
+
+/** The kill switch for the agent routes that predate agent actions v2: an agent action is refused while agents are switched off. */
+export const assertAgentsEnabled = (rt: Pick<RuntimeCore, "config" | "host">, actor: Pick<Actor, "kind">): void => {
+  if (actor.kind === "agent" && agentsDisabled(rt)) throw new PolicyError("Agenten sind abgeschaltet (Notschalter).");
+};
 
 export const requireHuman = (actor: Actor, what: string): void => {
   if (actor.kind !== "human") throw new PolicyError(`${what} darf nur ein Mensch.`);
@@ -274,8 +287,7 @@ const entrySubject = (entry: unknown, idKey: "secretId" | "variableId"): NonNull
   return { ...(typeof e.id === "string" ? { [idKey]: e.id } : {}), ...(typeof e.stage === "string" ? { stage: e.stage } : {}) };
 };
 
-const agentMayRunNow = (rt: RuntimeCore, actor: Actor, stage: Stage, hasPlaces: boolean): boolean =>
-  actor.kind === "human" || (agentStageIds(rt.config, rt.inventory.stages).includes(stage) && hasPlaces);
+const agentMayRunNow = (rt: RuntimeCore, actor: Actor, stage: Stage, hasPlaces: boolean): boolean => actor.kind === "human" || (agentDirectStageIds(rt.config, rt.inventory.stages).includes(stage) && hasPlaces);
 
 // ---------------------------------------------------------------------------------------------- Secrets
 
@@ -720,7 +732,7 @@ export type IssuanceRequestResult =
  * bevor ein Mensch den Pruefbericht bestaetigt hat.
  */
 export async function requestIssuance(rt: RuntimeCore, actor: Actor, secretId: string, options: { reason?: string; dryRun?: boolean } = {}): Promise<IssuanceRequestResult> {
-
+  assertAgentsEnabled(rt, actor);
   const secret = rt.inventory.getSecret(secretId);
   if (!secret) throw new InventoryError(`Secret nicht gefunden: ${secretId}`);
   // Reject a value the provider cannot honour before any plan, approval, run state or provider call.
@@ -733,25 +745,41 @@ export async function requestIssuance(rt: RuntimeCore, actor: Actor, secretId: s
   }
   await authorize(rt, { actor, action: "issuance.prepare", subject: { secretId, stage: secret.stage } });
   const notice = replacesInPlaceNotice(rt.providers.get(secret.provider));
-  // Ein Browser-Lauf oeffnet ein Fenster am Rechner des Menschen: Agenten brauchen dafuer in jeder Stage eine Freigabe.
+  // A browser run opens a window on the human's machine. Since agent actions v2 an agent may start one in a direct stage (the run
+  // waits for a human only where a human is unavoidable: sign-in, 2FA); in every other stage it needs an approval like any other run.
   const isBrowser = rt.automation.isBrowserProvider(rt.providers.get(secret.provider));
-  const browser = actor.kind === "agent" && isBrowser;
   if (actor.kind === "human" && isBrowser) await authorize(rt, { actor, action: "automation.run", subject: { secretId, stage: secret.stage } });
-  if (browser || !agentMayRunNow(rt, actor, secret.stage, secret.places.length > 0)) {
+  if (!agentMayRunNow(rt, actor, secret.stage, secret.places.length > 0)) {
     const approval = rt.approvals.create({ action: "issue", targetId: secretId, requestedBy: actor.name, requestedByRef: actorRef(actor), reason: options.reason ?? null, snapshot: secretApprovalSnapshot(secret) });
     return {
       status: "pending-approval",
       approvalId: approval.id,
       secretId,
-      message: browser ? "Dieser Anbieter oeffnet ein Browserfenster. Das braucht immer eine Freigabe im Portal (Reiter Freigaben)." : `Stage ${secret.stage} braucht eine Freigabe im Portal (Reiter Freigaben).`,
+      message: `Stage ${secret.stage} braucht eine Freigabe im Portal (Reiter Freigaben).`,
       ...(notice ? { notice } : {}),
     };
   }
+  return issueNow(rt, actor, secretId, notice);
+}
+
+/** Issues the value and queues the review: the part of a run that comes after the checks and the approval. */
+async function issueNow(rt: RuntimeCore, actor: Actor, secretId: string, notice: string | undefined, via?: { requestedBy: ActorRef; approvalId: string }): Promise<IssuanceRequestResult> {
   // Aufraeumen abgelaufener Pruefungen passiert beim Start einer neuen Ausstellung (und im Takt des Portals), nie beim Lesen.
   await rt.issuances.sweep(issuanceDeps(rt));
-  const pending = await prepareTracked(rt, actor, secretId);
+  const pending = await prepareTracked(rt, actor, secretId, via);
   await keepOrDiscard(rt, pending);
   return { status: "awaiting-review", issuance: issuanceView(pending), message: "Wert erzeugt und geprueft. Ein Mensch bestaetigt ihn im Portal (Reiter Pruefen), erst dann wird geschrieben.", ...(notice ? { notice } : {}) };
+}
+
+/**
+ * Runs a request for a new value that a user approved (agent actions v2): the same steps as `requestIssuance` after its stage check,
+ * for an approval that `executeApproval` verified. The caller has checked the approval; this only asks the authorisation hook and goes on.
+ */
+export async function issueWithApproval(rt: RuntimeCore, actor: Actor, secretId: string, via: { requestedBy: ActorRef; approvalId: string }): Promise<IssuanceRequestResult> {
+  const secret = rt.inventory.getSecret(secretId);
+  if (!secret) throw new InventoryError(`Secret nicht gefunden: ${secretId}`);
+  await authorize(rt, { actor, action: "issuance.prepare", subject: { secretId, stage: secret.stage, approvalId: via.approvalId, requestedBy: via.requestedBy.name, requestedByRef: via.requestedBy } });
+  return issueNow(rt, actor, secretId, replacesInPlaceNotice(rt.providers.get(secret.provider)), via);
 }
 
 /** Der Mensch gibt den Wert selbst ein (zum Beispiel ein Stripe-Key). Er wird geprueft und wartet auf Bestaetigung. */
@@ -785,6 +813,14 @@ export async function getIssuance(rt: RuntimeCore, id: string): Promise<Issuance
  */
 export async function confirmIssuance(rt: RuntimeCore, actor: Actor, id: string, input: { ticks: string[]; note?: string; force?: boolean }): Promise<CommitResult> {
   requireHuman(actor, "Bestaetigen");
+  return confirmIssuanceAs(rt, actor, id, input);
+}
+
+/**
+ * The confirmation without the human check, for the callers that did their own check (agent actions v2: the policy of
+ * `agent-actions.ts`). `by` is the name recorded as the one who confirmed (default: the actor's name).
+ */
+export async function confirmIssuanceAs(rt: RuntimeCore, actor: Actor, id: string, input: { ticks: string[]; note?: string; force?: boolean; by?: string }): Promise<CommitResult> {
   const pending = rt.issuances.get(id);
   if (!pending) throw new IssuanceGoneError(id);
   // Claimed before the first await: while the hook (or the commit) is pending, no second confirm or reject can start on this review.
@@ -795,7 +831,7 @@ export async function confirmIssuance(rt: RuntimeCore, actor: Actor, id: string,
     await rt.issuances.sweep(issuanceDeps(rt));
     // The hook may have taken a while: only go on with the very same item.
     if (rt.issuances.get(id) !== pending) throw new IssuanceGoneError(id);
-    const result = await commitIssuance(pending, issuanceDeps(rt), { by: actor.name, ...(actor.principalId ? { principalId: actor.principalId } : {}), ticks: input.ticks, ...(input.note ? { note: input.note } : {}) }, { force: Boolean(input.force), signal: rt.issuances.signal(id)!, hardBound: rt.issuances.hardBound(id)!, beforeWrite: () => rt.issuances.markWriteStarted(id) });
+    const result = await commitIssuance(pending, issuanceDeps(rt), { by: input.by ?? actor.name, ...(actor.principalId ? { principalId: actor.principalId } : {}), ticks: input.ticks, ...(input.note ? { note: input.note } : {}) }, { force: Boolean(input.force), signal: rt.issuances.signal(id)!, hardBound: rt.issuances.hardBound(id)!, beforeWrite: () => rt.issuances.markWriteStarted(id) });
     if (result.ok) rt.issuances.delete(id);
     return result;
   } catch (err) {
@@ -831,6 +867,11 @@ export class IssuanceWrittenError extends PolicyError {
 
 export async function rejectIssuance(rt: RuntimeCore, actor: Actor, id: string, note?: string, options: { acknowledgeWritten?: boolean } = {}): Promise<DiscardResult> {
   requireHuman(actor, "Ablehnen");
+  return rejectIssuanceAs(rt, actor, id, note, options);
+}
+
+/** The rejection without the human check, for the callers that did their own check (see `confirmIssuanceAs`). */
+export async function rejectIssuanceAs(rt: RuntimeCore, actor: Actor, id: string, note?: string, options: { acknowledgeWritten?: boolean; by?: string } = {}): Promise<DiscardResult> {
   const pending = rt.issuances.get(id);
   if (!pending) throw new IssuanceGoneError(id);
   if (!rt.issuances.claim(id)) throw new PolicyError("Die Pruefung wird gerade bearbeitet oder ist schon erledigt.");
@@ -842,7 +883,7 @@ export async function rejectIssuance(rt: RuntimeCore, actor: Actor, id: string, 
     // is owed, and tried again by the sweep like the delete of an expired review.
     let result: DiscardResult = { revokedNew: false };
     try {
-      result = await discardIssuance(pending, issuanceDeps(rt), { by: actor.name, ...(actor.principalId ? { principalId: actor.principalId } : {}), why: "rejected", ...(note ? { note } : {}), ...(options.acknowledgeWritten === true ? { acknowledgeWritten: true } : {}) });
+      result = await discardIssuance(pending, issuanceDeps(rt), { by: options.by ?? actor.name, ...(actor.principalId ? { principalId: actor.principalId } : {}), why: "rejected", ...(note ? { note } : {}), ...(options.acknowledgeWritten === true ? { acknowledgeWritten: true } : {}) });
     } finally {
       rt.issuances.delete(id);
       rt.issuances.oweIfNeeded(pending, result, { acknowledgeWritten: options.acknowledgeWritten === true });
@@ -976,7 +1017,7 @@ export type VariableApplyResult =
 
 /** Setzt den Sollwert in GitHub. Agenten nur in freigegebenen Stages, sonst Freigabe. */
 export async function requestApplyVariable(rt: RuntimeCore, actor: Actor, id: string, options: { reason?: string; acknowledgedPublic?: boolean } = {}): Promise<VariableApplyResult> {
-  const v = rt.inventory.getVariable(id);
+  assertAgentsEnabled(rt, actor);  const v = rt.inventory.getVariable(id);
   if (!v) throw new InventoryError(`Variable nicht gefunden: ${id}`);
   await authorize(rt, { actor, action: "variable.apply", subject: { variableId: id, stage: v.stage } });
   if (!agentMayRunNow(rt, actor, v.stage, v.places.length > 0)) {
@@ -998,10 +1039,12 @@ export async function adoptVariableFromGitHub(rt: RuntimeCore, actor: Actor, id:
 // -------------------------------------------------------------------------------------------- Freigaben
 
 export function listApprovals(rt: RuntimeCore) {
+  rt.approvals.expireDue();
   return rt.approvals.list();
 }
 
 export function getApproval(rt: RuntimeCore, id: string): Approval {
+  rt.approvals.expireDue();
   const a = rt.approvals.get(id);
   if (!a) throw new PolicyError(`Anfrage nicht gefunden: ${id}`);
   return a;
@@ -1012,10 +1055,21 @@ export async function resolveApproval(rt: RuntimeCore, actor: Actor, id: string,
   requireHuman(actor, "Freigaben erteilen");
   const approval = rt.approvals.get(id);
   if (!approval) throw new PolicyError(`Anfrage nicht gefunden: ${id}`);
+  rt.approvals.expireDue();
   if (approval.state !== "pending") throw new PolicyError(`Anfrage ist schon erledigt: ${approval.state}`);
-  const target0 = approval.action === "issue" ? { secretId: approval.targetId } : { variableId: approval.targetId };
+  const target0 = approval.action === "issue" || approval.action === "renew" ? { secretId: approval.targetId } : approval.action === "apply-variable" ? { variableId: approval.targetId } : {};
   const origin = { approvalId: id, requestedBy: approval.requestedBy, requestedByRef: approval.requestedByRef };
   await authorize(rt, { actor, action: "approval.resolve", subject: { ...target0, ...origin } });
+  // Agent actions v2: a human decision is only recorded here. The agent that asked runs the action itself (`executeApproval`), so
+  // nothing starts on behalf of the approving human.
+  if (approval.approvalMode !== undefined) {
+    if (decision === "approve") {
+      rt.approvals.approve(id, actor.name, actorRef(actor));
+      return approval;
+    }
+    if (!rt.approvals.begin(id)) throw new PolicyError("Anfrage wird gerade bearbeitet oder ist schon erledigt.");
+    return rt.approvals.resolve(id, "denied", undefined, actorRef(actor));
+  }
   // An approval carries out what was asked for, on behalf of the approving actor: the hook is asked for that too, before anything
   // starts. A refusal leaves the request open, nothing is consumed.
   if (decision === "approve") {

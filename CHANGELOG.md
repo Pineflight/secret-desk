@@ -12,6 +12,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- **Agent actions v2, runtime core (SD-129):** new `policy.agents` section in the host configuration (`enabled` kill switch, `directKinds`, `liveApproval` code|portal|chat, `approvalTtlMinutes`, `requireSeparateConfirmer`, `auditFile`) and the host variable `SECRET_DESK_AGENTS_OFF=1`. Agents now work directly in stages of the kinds `dev`, `test` and `shared` (before: `dev` only) and, for browser providers, also in direct stages; every mutating action in a live stage and every revoke needs a single-use user approval (one-time code, portal decision or chat). New in `@secret-desk/runtime`: `decideAgentAction`, the operations of `agent-actions.ts` (`startRun`, `runStatus`, `confirmReview`, `syncToGitHub`, `teamPull`, `executeApproval`, ...), an audit sink (`AuditSink`, `FileAuditSink`: append-only JSON Lines, mode 600, an action that cannot be logged does not run) and `AgentTokenStore` (scoped tokens, hashes only). See `docs/AGENTS.md`.
+
 - **Apple recipes have a guided sign-in (NOT VERIFIED against the live page):** `apple-push-key`, `apple-sign-in-key` and `app-store-connect-team-key` type the Apple ID and password the human gave the portal for the run, then the six-digit code. Selectors accept `frame`; `login.form.mfa` accepts `split` and an optional `submit`; `login.form.trust` is new. The Apple vendors show their logos.
 - **Recipe rows carry `signInForm` and `signInMessage`:** a recipe without `login.form` (browser-window sign-in) gets a dialog with its message and a *Check sign-in* button, no password form. A sign-in request for such a recipe answers with the code `no-sign-in-form`, which the desk shows in the interface language.
 

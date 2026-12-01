@@ -50,6 +50,11 @@ export interface GitHubSyncRequest {
  */
 export async function runGitHubSync(rt: Runtime, actor: Actor, request: GitHubSyncRequest): Promise<SyncResult> {
   requireHuman(actor, "Alles nach GitHub schreiben");
+  return applyGitHubSync(rt, actor, request);
+}
+
+/** The same without the human check, for the callers that did their own check (agent actions v2: the policy and the approval of `agent-actions.ts`). */
+export async function applyGitHubSync(rt: Runtime, actor: Actor, request: GitHubSyncRequest): Promise<SyncResult> {
   await authorize(rt, { actor, action: "github.sync" });
   const plan = await buildSyncPlan(planDeps(rt, request.repo));
   const values = secretValueSource(rt);

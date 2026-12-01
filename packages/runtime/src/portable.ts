@@ -18,6 +18,9 @@ export type { PortableAutomationContext, PortableRuntimeOptions, PortableRuntime
 export * from "./instance-state.js";
 export * from "./issuances.js";
 export * from "./approvals.js";
+// Agent actions v2: the policy (pure) and the audit interface. The operations (`agent-actions.ts`) and the Node parts (file audit log, token store) stay on the root entry.
+export * from "./agent-policy.js";
+export * from "./audit.js";
 // The GitHub cryptography on the portable client: the embedder injects `seal` and `sign`.
 export { assertCanSeal, createAppTokenProvider, createGitHubClient, githubAppKeyStatus, githubAppUsable } from "./github-crypto-core.js";
 export type { GitHubCrypto, GitHubCryptoDefaults } from "./github-crypto-core.js";

@@ -4,7 +4,7 @@
 - **Never touch, read, log or hard-code a value in tests/fixtures.** Test values are made-up strings. Never bypass `SecretValue` in
   outputs (call `reveal()` only where the value is actually passed on).
 - Every new response, report and error message gets a test asserting that no value and no connection token appears in it.
-- Policy lives in `packages/runtime/src/agent-api.ts` (agents: only `policy.agentStages` directly, never confirm, no values).
+- Policy lives in `packages/runtime/src/agent-policy.ts` (`decideAgentAction`, configured in `config.policy.agents`) and `agent-actions.ts`: agents act directly only in direct stages, every mutating action in a live stage and every revoke needs a single-use user approval, an action that cannot be audited does not run, no values.
 - GitHub is written only after a human confirms; the old value is revoked only after that.
 - Variables: never weaken the secret guard (`guards.ts`).
 - Before committing, run `pnpm run verify`.

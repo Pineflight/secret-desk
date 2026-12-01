@@ -1,0 +1,764 @@
+import { InventoryError, applyVariable, hashOf, secretApprovalSnapshot, variableApprovalSnapshot, type ApprovalSnapshot, type CommitResult, type DiscardResult, type SyncLine, type SyncResult, type VerificationReport } from "@secret-desk/core";
+import {
+  IssuanceGoneError,
+  PolicyError,
+  actorRef,
+  authorize,
+  confirmIssuanceAs,
+  getEvidence,
+  issueWithApproval,
+  rejectIssuanceAs,
+  requestApplyVariable,
+  requestIssuance,
+  type Actor,
+  type IssuanceRequestResult,
+  type IssuanceView,
+} from "./agent-api-core.js";
+import { agentDirectStages, agentIdentityOf, agentsDisabled, decideAgentAction, isLiveStage, sameAgent, separateConfirmerRequired, toolId, type AgentDecision } from "./agent-policy.js";
+import {
+  agentApprovalView,
+  type AgentApprovalView,
+  type Approval,
+  type ApprovalAction,
+  type ApprovalMode,
+} from "./approvals.js";
+import { recordAudit, type AuditEntry, type AuditFilter, type AuditOutcome } from "./audit.js";
+import { applyGitHubSync, planGitHubSync } from "./github-sync.js";
+import type { Runtime } from "./runtime.js";
+import { applyTeamSync, checkTeamSync, planTeamPush, pushTeamSync } from "./team-sync.js";
+
+// Agent actions v2 (SD-129): the operations an agent calls through the MCP server, with the policy of `agent-policy.ts` applied to each.
+// Every mutating operation either runs now (the stage is one the agent works on directly), or turns into a pending approval that the user
+// proves (one-time code, portal decision or chat) and the agent then executes with `executeApproval`. No operation takes or returns a value.
+
+// ---------------------------------------------------------------------------------------------------- Results
+
+/** What an agent gets back when its action needs a user approval: nothing has happened yet. */
+export interface PendingApprovalResult {
+  status: "pending-approval";
+  approvalId: string;
+  /** What will happen, in plain words (stage, target ids, never a value). Show it to the user. */
+  summary: string;
+  stage: string;
+  targets: string[];
+  expiresAt: string;
+  approvalMode: ApprovalMode;
+  /** How the approval goes on, as an instruction for the agent. */
+  approveWith: string;
+}
+
+/** A browser run was started in the background: poll `runStatus`. The review appears when the run is done. */
+export interface RunStartedResult {
+  status: "run-started";
+  secretId: string;
+  message: string;
+}
+
+export type RunStartResult = Extract<IssuanceRequestResult, { status: "awaiting-review" }> | RunStartedResult | PendingApprovalResult;
+
+/** A second browser run was asked for while one holds the browser (`409 run-in-progress`). */
+export class RunInProgressError extends PolicyError {
+  readonly code = "run-in-progress";
+  constructor() {
+    super("Es laeuft schon ein Browser-Lauf. Immer nur einer gleichzeitig.");
+    this.name = "RunInProgressError";
+  }
+}
+
+const APPROVE_WITH: Readonly<Record<ApprovalMode, string>> = Object.freeze({
+  code: "Zeige dem Nutzer die Zusammenfassung und frage ihn. Der Nutzer liest den Einmal-Code im Portal (Reiter Freigaben) und nennt ihn dir. Dann rufe execute_approval mit approvalId und code auf.",
+  portal: "Zeige dem Nutzer die Zusammenfassung und frage ihn. Der Nutzer gibt die Anfrage im Portal frei (Reiter Freigaben). Dann rufe execute_approval mit approvalId auf.",
+  chat: "Zeige dem Nutzer die Zusammenfassung und frage ihn im Chat. Nach seinem Ja rufe execute_approval mit approvalId auf.",
+});
+
+/** The payload kept with an approval: the exact input of the action, and the tool that asked. Never a value. */
+interface ApprovalPayload {
+  ticks?: string[];
+  note?: string;
+  reason?: string | null;
+  repo?: string;
+  keys?: string[];
+  expectSha?: string;
+  expectLocalHash?: string;
+  expectRemoteSha?: string | null;
+}
+
+interface ApprovalRequest {
+  action: ApprovalAction;
+  targetId: string;
+  snapshot: ApprovalSnapshot;
+  summary: string;
+  payload?: ApprovalPayload;
+  reason?: string | null;
+}
+
+interface Spec<T> {
+  tool: string;
+  stage?: string | undefined;
+  targetIds: string[];
+  /** The decision was made elsewhere (several stages, see `decideStages`). */
+  decision?: AgentDecision;
+  run: () => Promise<T>;
+  /** What to ask the user to approve. Absent: the action never needs an approval (cancel). */
+  request?: () => Promise<ApprovalRequest>;
+}
+
+// ---------------------------------------------------------------------------------------------------- Plumbing
+
+/** The summary of an approval. An approval is only asked for in a stage, so there is always one. */
+const summarize = (head: string, stage: string, targets: readonly string[]): string => `${head} [Stage: ${stage}; Ziele: ${targets.length > 0 ? targets.join(", ") : "-"}]`;
+
+/** The text of an error for the audit log. */
+const errorText = (err: unknown): string => (err as Error).message ?? "Fehler";
+
+/** A failed audit entry about a denial changes nothing (the action is refused anyway): written when possible. */
+async function auditDenied(rt: Runtime, actor: Actor, tool: string, stage: string | undefined, targetIds: readonly string[], message: string): Promise<void> {
+  try {
+    await recordAudit(rt, actor, { tool, stage, targetIds, outcome: "denied", message });
+  } catch {
+    /* the refusal below is the answer; there is nothing to protect by failing differently */
+  }
+}
+
+async function auditAfter(rt: Runtime, actor: Actor, tool: string, stage: string | undefined, targetIds: readonly string[], outcome: AuditOutcome, message: string, extra: { approvalId?: string; mode?: string } = {}): Promise<void> {
+  try {
+    await recordAudit(rt, actor, { tool, stage, targetIds, outcome, message, ...extra });
+  } catch {
+    /* the original error is the one to report */
+  }
+}
+
+/** The checks that come first, before anything is read or planned: kill switch, human-only, scope of the token. Writes the denial to the audit log. */
+async function gate(rt: Runtime, actor: Actor, tool: string): Promise<void> {
+  if (actor.kind !== "agent") return;
+  const decision = decideAgentAction(rt, actor, { tool });
+  if (decision.decision === "deny") {
+    await auditDenied(rt, actor, tool, undefined, [], decision.reason);
+    throw new PolicyError(decision.reason);
+  }
+}
+
+/** Combines the decisions for several stages: a denial wins, then an approval, else allow. */
+export function decideStages(rt: Runtime, actor: Actor, tool: string, stages: readonly string[]): AgentDecision {
+  const list = stages.length > 0 ? stages : [undefined];
+  const all = list.map((stage) => decideAgentAction(rt, actor, { tool, stage }));
+  return all.find((d) => d.decision === "deny") ?? all.find((d) => d.decision === "approval") ?? all[0]!;
+}
+
+async function requestApproval(rt: Runtime, actor: Actor, spec: Spec<unknown>, req: ApprovalRequest): Promise<PendingApprovalResult> {
+  rt.approvals.expireDue();
+  const mode = rt.config.policy.agents.liveApproval;
+  const approval = rt.approvals.create({
+    action: req.action,
+    targetId: req.targetId,
+    requestedBy: actor.name,
+    requestedByRef: actorRef(actor),
+    reason: req.reason ?? null,
+    snapshot: req.snapshot,
+    v2: { tool: toolId(spec.tool), stage: spec.stage, targetIds: spec.targetIds, summary: req.summary, ttlMs: rt.config.policy.agents.approvalTtlMinutes * 60_000, mode, agent: agentIdentityOf(actor), ...(req.payload ? { payload: req.payload } : {}) },
+  });
+  await recordAudit(rt, actor, { tool: spec.tool, stage: spec.stage, targetIds: spec.targetIds, approvalId: approval.id, mode, outcome: "pending-approval", message: req.summary });
+  return {
+    status: "pending-approval",
+    approvalId: approval.id,
+    summary: approval.summary!,
+    stage: approval.stage!,
+    targets: [...approval.targetIds!],
+    expiresAt: approval.expiresAt!,
+    approvalMode: mode,
+    approveWith: APPROVE_WITH[mode],
+  };
+}
+
+/**
+ * The shape of every mutating operation. A human runs it directly (the human rules of the callee apply). An agent is checked by
+ * `decideAgentAction`: denied -> `PolicyError` and an audit entry; needs approval -> a pending approval; allowed -> the audit entry is
+ * written FIRST (an action that cannot be logged does not happen), then the operation runs and a failure is logged as well.
+ */
+async function perform<T>(rt: Runtime, actor: Actor, spec: Spec<T>): Promise<T | PendingApprovalResult> {
+  if (actor.kind !== "agent") return spec.run();
+  const decision = spec.decision ?? decideAgentAction(rt, actor, { tool: spec.tool, stage: spec.stage });
+  if (decision.decision === "deny") {
+    await auditDenied(rt, actor, spec.tool, spec.stage, spec.targetIds, decision.reason);
+    throw new PolicyError(decision.reason);
+  }
+  if (decision.decision === "approval") return requestApproval(rt, actor, spec, await spec.request!());
+  await recordAudit(rt, actor, { tool: spec.tool, stage: spec.stage, targetIds: spec.targetIds, outcome: "ok" });
+  try {
+    return await spec.run();
+  } catch (err) {
+    await auditAfter(rt, actor, spec.tool, spec.stage, spec.targetIds, "error", errorText(err));
+    throw err;
+  }
+}
+
+/** The shape of every read operation: checked by the policy (kill switch, token scope), not logged unless denied. */
+async function readOp<T>(rt: Runtime, actor: Actor, spec: { tool: string; stage?: string | undefined; targetIds: string[]; run: () => Promise<T> | T }): Promise<T> {
+  if (actor.kind === "agent") {
+    const decision = decideAgentAction(rt, actor, { tool: spec.tool, stage: spec.stage });
+    if (decision.decision === "deny") {
+      await auditDenied(rt, actor, spec.tool, spec.stage, spec.targetIds, decision.reason);
+      throw new PolicyError(decision.reason);
+    }
+  }
+  return spec.run();
+}
+
+const stageOfSecret = (rt: Runtime, id: string): string | undefined => rt.inventory.getSecret(id)?.stage;
+
+/** A live stage that holds entries: the stage to ask the policy about for actions that touch the whole inventory (team pull and push). */
+const liveStageInUse = (rt: Runtime): string | undefined =>
+  rt.inventory.stages.find((d) => d.kind === "live" && (rt.inventory.data.secrets.some((s) => s.stage === d.id) || rt.inventory.data.variables.some((v) => v.stage === d.id)))?.id;
+
+const placesOf = (view: ApprovalSnapshot["view"]): string[] => view["places"] as string[];
+
+// ---------------------------------------------------------------------------------------------------- Runs
+
+/** Dry run: what a run would do (steps, targets, provider, what needs a human). Read-only. */
+export async function planRun(rt: Runtime, actor: Actor, secretId: string): Promise<Extract<IssuanceRequestResult, { status: "dry-run" }>> {
+  return readOp(rt, actor, { tool: "plan_run", stage: stageOfSecret(rt, secretId), targetIds: [secretId], run: () => requestIssuance(rt, actor, secretId, { dryRun: true }) as Promise<Extract<IssuanceRequestResult, { status: "dry-run" }>> });
+}
+
+async function startRunAs(rt: Runtime, actor: Actor, tool: "start_run" | "renew", secretId: string, options: { reason?: string; dryRun?: boolean }): Promise<RunStartResult | Extract<IssuanceRequestResult, { status: "dry-run" }>> {
+  if (options.dryRun) return planRun(rt, actor, secretId);
+  await gate(rt, actor, tool);
+  const secret = rt.inventory.getSecret(secretId);
+  if (!secret) throw new InventoryError(`Secret nicht gefunden: ${secretId}`);
+  const provider = rt.providers.get(secret.provider);
+  if (actor.kind === "agent" && secret.places.length === 0) throw new PolicyError("Der Eintrag hat keine Ziele: es gibt nichts zu schreiben.");
+  if (tool === "renew" && !provider?.issue) throw new PolicyError("Dieser Anbieter kann den Wert nicht selbst erneuern.");
+  const isBrowser = rt.automation.isBrowserProvider(provider);
+  const stage = secret.stage;
+  const runOptions = options.reason ? { reason: options.reason } : {};
+  return perform<RunStartResult>(rt, actor, {
+    tool,
+    stage,
+    targetIds: [secretId],
+    run: async () => {
+      if (actor.kind === "agent" && isBrowser) return startInBackground(rt, actor, secretId, () => requestIssuance(rt, actor, secretId, runOptions));
+      return (await requestIssuance(rt, actor, secretId, runOptions)) as Extract<IssuanceRequestResult, { status: "awaiting-review" }>;
+    },
+    request: async () => {
+      const snapshot = secretApprovalSnapshot(secret);
+      return { action: tool === "renew" ? "renew" : "issue", targetId: secretId, snapshot, reason: options.reason ?? null, summary: summarize(tool === "renew" ? `Wert erneuern: Secret ${secret.name}` : `Neuen Wert ausstellen: Secret ${secret.name}`, stage, placesOf(snapshot.view)) };
+    },
+  });
+}
+
+/** Starts a run of the recipe for a secret (dry run: the plan). Browser providers run in the background: poll `runStatus`. */
+export function startRun(rt: Runtime, actor: Actor, secretId: string, options: { reason?: string; dryRun?: boolean } = {}) {
+  return startRunAs(rt, actor, "start_run", secretId, options);
+}
+
+/** Renews the value of a secret whose provider can issue by itself. Same flow and policy as `startRun`. */
+export function renew(rt: Runtime, actor: Actor, secretId: string, options: { reason?: string; dryRun?: boolean } = {}) {
+  return startRunAs(rt, actor, "renew", secretId, options);
+}
+
+/** Runs `work` (a browser run) without waiting for it: the agent polls `runStatus`. A failure ends in the run state and in the audit log. */
+function startInBackground(rt: Runtime, actor: Actor, secretId: string, work: () => Promise<unknown>): RunStartedResult {
+  if (rt.automation.isBusy()) throw new RunInProgressError();
+  rt.instance.agentRuns.set(secretId, agentIdentityOf(actor));
+  work().catch((err: unknown) => auditAfter(rt, actor, "start_run", undefined, [secretId], "error", errorText(err)));
+  return { status: "run-started", secretId, message: "Der Browser-Lauf laeuft. Mit run_status den Stand abfragen; ein Mensch muss sich dort anmelden, wo der Lauf es verlangt." };
+}
+
+export type AgentWaitReason = "sign-in" | "2fa" | "paste-in";
+
+export interface RunStatusView {
+  secretId: string;
+  /** The state of the run, or `waiting-human` when only a human can go on (see `reason`). */
+  state: "idle" | "running" | "waiting-human" | "done" | "failed" | "cancelled";
+  reason: AgentWaitReason | null;
+  text: string;
+  /** Only the host of the page where the human is needed. */
+  host: string | null;
+  step: { index: number; total: number } | null;
+  /** The review the run produced, once done. */
+  issuanceId: string | null;
+  failure: { code: string; message: string } | null;
+}
+
+/** The state of a browser run, with the reason a human is needed. Names and states only. */
+export async function runStatus(rt: Runtime, actor: Actor, secretId: string): Promise<RunStatusView> {
+  return readOp(rt, actor, {
+    tool: "run_status",
+    stage: stageOfSecret(rt, secretId),
+    targetIds: [secretId],
+    run: () => {
+      const run = rt.automation.state(secretId);
+      const manual = rt.providers.get(rt.inventory.getSecret(secretId)?.provider ?? "")?.kind === "manual";
+      const needsSignIn = run.failure?.code === "needs-sign-in";
+      let state: RunStatusView["state"] = run.status;
+      let reason: AgentWaitReason | null = null;
+      if (run.status === "waiting-human") reason = run.needs ? "2fa" : "sign-in";
+      else if (needsSignIn) reason = "sign-in";
+      else if (manual && run.status === "idle") reason = "paste-in";
+      if (reason) state = "waiting-human";
+      return { secretId, state, reason, text: run.text, host: run.host, step: run.step, issuanceId: run.issuanceId ?? null, failure: run.failure ? { code: run.failure.code, message: run.failure.message } : null };
+    },
+  });
+}
+
+/** Cancels the run an agent started. Only the same agent (name, session, token) may cancel it; a run a human started is theirs. */
+export async function cancelRun(rt: Runtime, actor: Actor, secretId: string): Promise<RunStatusView> {
+  const out = await perform<RunStatusView>(rt, actor, {
+    tool: "cancel_run",
+    targetIds: [secretId],
+    run: async () => {
+      const owner = rt.instance.agentRuns.get(secretId);
+      if (actor.kind === "agent" && !(owner && sameAgent(owner, agentIdentityOf(actor)))) throw new PolicyError("Einen Lauf bricht nur der Agent ab, der ihn gestartet hat.");
+      rt.automation.cancel(secretId);
+      return runStatus(rt, { ...actor, kind: "human" }, secretId);
+    },
+  });
+  return out as RunStatusView;
+}
+
+// ---------------------------------------------------------------------------------------------------- Reviews
+
+export interface ReviewInput {
+  ticks: string[];
+  note?: string;
+  /** Humans only: confirm although the automatic check failed. An agent that sends it is refused. */
+  force?: boolean;
+}
+
+async function reviewConfirm(rt: Runtime, actor: Actor, reviewId: string, input: ReviewInput, tool: "confirm_review" | "write_targets"): Promise<CommitResult | PendingApprovalResult> {
+  await gate(rt, actor, tool);
+  const pending = rt.issuances.get(reviewId);
+  if (!pending) throw new IssuanceGoneError(reviewId);
+  const stage = pending.report.stage;
+  if (actor.kind === "agent") {
+    if (input.force) {
+      await auditDenied(rt, actor, tool, stage, [pending.secretId], "force ist Menschen vorbehalten");
+      throw new PolicyError("Trotz fehlgeschlagener Pruefung bestaetigen darf nur ein Mensch.");
+    }
+    const unknown = input.ticks.filter((t) => !pending.report.checklist.some((c) => c.id === t));
+    if (unknown.length > 0) throw new PolicyError(`Diese Pruefpunkte gibt es im Bericht nicht: ${unknown.join(", ")}`);
+    if (separateConfirmerRequired(rt, stage) && pending.preparedBy?.kind === "agent" && pending.preparedBy.name === actor.name) {
+      await auditDenied(rt, actor, tool, stage, [pending.secretId], "derselbe Agent hat gestartet und bestaetigt");
+      throw new PolicyError("Der bestaetigende Agent muss ein anderer sein als der Agent, der den Lauf gestartet hat.");
+    }
+  }
+  const payload: ApprovalPayload = { ticks: [...input.ticks], ...(input.note ? { note: input.note } : {}) };
+  return perform<CommitResult>(rt, actor, {
+    tool,
+    stage,
+    targetIds: [pending.secretId],
+    run: () => confirmIssuanceAs(rt, actor, reviewId, { ticks: input.ticks, ...(input.note ? { note: input.note } : {}), ...(input.force ? { force: true } : {}), ...(actor.kind === "agent" ? { by: `agent:${actor.name}` } : {}) }),
+    request: async () => {
+      const snapshot = (await bindingFor(rt, tool === "write_targets" ? "write-targets" : "confirm-review", reviewId, payload))!;
+      return { action: tool === "write_targets" ? "write-targets" : "confirm-review", targetId: reviewId, snapshot, payload, summary: summarize(`Pruefung bestaetigen und den neuen Wert in die Ziele schreiben: Secret ${pending.report.secretName}`, stage, [pending.secretId]) };
+    },
+  });
+}
+
+/**
+ * Ticks the checklist of a review (the actor is recorded as `agent:<name>`). Confirming is also the write step: the value goes to its
+ * targets when the review is confirmed, so there is no second write call. In a live stage the user approves first.
+ */
+export function confirmReview(rt: Runtime, actor: Actor, reviewId: string, input: ReviewInput) {
+  return reviewConfirm(rt, actor, reviewId, input, "confirm_review");
+}
+
+/** Same operation as `confirmReview`, under the name of the write step (`write_targets`): the policy and the token scope know both. */
+export function writeTargets(rt: Runtime, actor: Actor, reviewId: string, input: ReviewInput) {
+  return reviewConfirm(rt, actor, reviewId, input, "write_targets");
+}
+
+async function reviewDiscard(rt: Runtime, actor: Actor, reviewId: string, note: string | undefined, tool: "reject_review" | "revoke"): Promise<DiscardResult | PendingApprovalResult> {
+  await gate(rt, actor, tool);
+  const pending = rt.issuances.get(reviewId);
+  if (!pending) throw new IssuanceGoneError(reviewId);
+  const stage = pending.report.stage;
+  if (tool === "revoke" && !rt.providers.get(pending.report.provider)?.revoke) throw new PolicyError("Dieser Anbieter kann Werte nicht widerrufen.");
+  return perform<DiscardResult>(rt, actor, {
+    tool,
+    stage,
+    targetIds: [pending.secretId],
+    run: () => rejectIssuanceAs(rt, actor, reviewId, note, actor.kind === "agent" ? { by: `agent:${actor.name}` } : {}),
+    request: async () => {
+      const payload: ApprovalPayload = { ...(note ? { note } : {}) };
+      const snapshot = (await bindingFor(rt, "revoke", reviewId, payload))!;
+      return { action: "revoke", targetId: reviewId, snapshot, payload, summary: summarize(`Neuen Wert verwerfen und beim Anbieter widerrufen: Secret ${pending.report.secretName}`, stage, [pending.secretId]) };
+    },
+  });
+}
+
+/** Rejects a review and revokes its new value (nothing was written). Stage policy; a review a write was started for stays with a human. */
+export function rejectReview(rt: Runtime, actor: Actor, reviewId: string, note?: string) {
+  return reviewDiscard(rt, actor, reviewId, note, "reject_review");
+}
+
+/**
+ * Revokes the new, unconfirmed value of a review at the provider (the revoke gate never revokes a value that is in use). Needs a user
+ * approval in EVERY stage. Where the provider cannot revoke, it is refused.
+ */
+export function revoke(rt: Runtime, actor: Actor, reviewId: string, note?: string) {
+  return reviewDiscard(rt, actor, reviewId, note, "revoke");
+}
+
+/** The review report with findings and checklist (never a value). */
+export async function agentEvidence(rt: Runtime, actor: Actor, secretId: string, reportId: string): Promise<VerificationReport> {
+  return readOp(rt, actor, { tool: "get_evidence", stage: stageOfSecret(rt, secretId), targetIds: [secretId], run: () => getEvidence(rt, secretId, reportId) });
+}
+
+// ---------------------------------------------------------------------------------------------------- Variables and sync
+
+/** Sets the expected value of a variable in GitHub. Direct in a direct stage, otherwise after a user approval. */
+export async function applyVariableAs(rt: Runtime, actor: Actor, id: string, options: { reason?: string; acknowledgedPublic?: boolean } = {}): Promise<Awaited<ReturnType<typeof requestApplyVariable>> | PendingApprovalResult> {
+  await gate(rt, actor, "apply_variable");
+  const v = rt.inventory.getVariable(id);
+  if (!v) throw new InventoryError(`Variable nicht gefunden: ${id}`);
+  if (actor.kind === "agent" && v.places.length === 0) throw new PolicyError("Der Eintrag hat keine Ziele: es gibt nichts zu schreiben.");
+  return perform(rt, actor, {
+    tool: "apply_variable",
+    stage: v.stage,
+    targetIds: [id],
+    run: () => requestApplyVariable(rt, actor, id, options),
+    request: async () => {
+      const snapshot = variableApprovalSnapshot(v);
+      return { action: "apply-variable", targetId: id, snapshot, reason: options.reason ?? null, summary: summarize(`Variable ${v.name} in GitHub setzen`, v.stage, placesOf(snapshot.view)) };
+    },
+  });
+}
+
+/** What the plan of a sync shows an agent: names, places, actions and reasons. Never a value. */
+export interface SyncLineView {
+  key: string;
+  kind: "variable" | "secret";
+  entryId: string;
+  name: string;
+  repo: string;
+  place: string;
+  stage: string;
+  production: boolean;
+  action: string;
+  reason: string;
+}
+
+const lineView = (l: SyncLine): SyncLineView => ({ key: l.key, kind: l.kind, entryId: l.entryId, name: l.name, repo: l.repo, place: l.placeLabel, stage: l.stage, production: l.production, action: l.action, reason: l.reason });
+
+export type SyncToGitHubResult = { status: "dry-run"; lines: SyncLineView[]; counts: { set: number; write: number; skip: number; unchanged: number }; hasProduction: boolean } | { status: "synced"; result: SyncResult } | PendingApprovalResult;
+
+/**
+ * Brings GitHub in line with the inventory. `dryRun` returns the plan (names, places, actions); without it the selected lines are written
+ * (default: the lines the plan marks as on). In a live stage the user approves first. Nothing is ever deleted in GitHub.
+ */
+export async function syncToGitHub(rt: Runtime, actor: Actor, options: { dryRun?: boolean; keys?: string[]; repo?: string } = {}): Promise<SyncToGitHubResult> {
+  await gate(rt, actor, "sync_to_github");
+  const plan = await planGitHubSync(rt, actor, options.repo ? { repo: options.repo } : {});
+  if (options.dryRun) {
+    return readOp(rt, actor, { tool: "sync_to_github", targetIds: [], run: () => ({ status: "dry-run" as const, lines: plan.lines.map(lineView), counts: plan.counts, hasProduction: plan.hasProduction }) });
+  }
+  const wanted = options.keys ?? plan.lines.filter((l) => l.defaultOn).map((l) => l.key);
+  const lines = wanted.map((k) => plan.lines.find((l) => l.key === k));
+  if (lines.some((l) => !l || l.action === "skip")) throw new PolicyError("Eine gewaehlte Zeile gibt es im Plan nicht oder sie wird uebersprungen.");
+  const chosen = lines as SyncLine[];
+  const stages = [...new Set(chosen.map((l) => l.stage))];
+  const payload: ApprovalPayload = { keys: chosen.map((l) => l.key), ...(options.repo ? { repo: options.repo } : {}) };
+  const stage = stages.find((s) => isLiveStage(rt, s)) ?? stages[0];
+  const out = await perform<SyncToGitHubResult>(rt, actor, {
+    tool: "sync_to_github",
+    stage,
+    targetIds: chosen.map((l) => l.entryId),
+    decision: decideStages(rt, actor, "sync_to_github", stages),
+    run: async () => ({ status: "synced", result: await applyGitHubSync(rt, actor, { keys: payload.keys!, confirmProduction: actor.kind === "agent" ? false : chosen.some((l) => l.production), ...(options.repo ? { repo: options.repo } : {}) }) }),
+    request: async () => {
+      const snapshot = (await bindingFor(rt, "sync-to-github", "github-sync", payload))!;
+      return { action: "sync-to-github", targetId: "github-sync", snapshot, payload, summary: summarize(`${chosen.length} Zeilen nach GitHub schreiben`, stage!, [...new Set(chosen.map((l) => l.entryId))]) };
+    },
+  });
+  return out;
+}
+
+// ---------------------------------------------------------------------------------------------------- Team sync
+
+/** Merges the team file of the repository into the inventory (add only; `replace` is refused for everyone here, a human does it in the portal). Names only, no values. */
+export async function teamPull(rt: Runtime, actor: Actor, options: { resolution?: "merge" | "replace" } = {}) {
+  if (options.resolution === "replace") {
+    const message = "Ersetzen des Inventars durch die Team-Datei darf nur ein Mensch im Portal.";
+    await auditDenied(rt, actor, "team_pull", undefined, [], message);
+    throw new PolicyError(message);
+  }
+  await gate(rt, actor, "team_pull");
+  const check = await checkTeamSync(rt);
+  if (!check.remoteSha) throw new PolicyError("Im Team-Repository gibt es keine Team-Datei.");
+  const expectSha = check.remoteSha;
+  const stage = liveStageInUse(rt);
+  return perform(rt, actor, {
+    tool: "team_pull",
+    stage,
+    targetIds: [],
+    run: async () => {
+      await authorize(rt, { actor, action: "team.sync.apply", subject: { mode: "merge" } });
+      return applyTeamSync(rt, { expectSha, resolution: "merge" });
+    },
+    request: async () => {
+      const payload: ApprovalPayload = { expectSha };
+      const snapshot = (await bindingFor(rt, "team-pull", "team-sync", payload))!;
+      return { action: "team-pull", targetId: "team-sync", snapshot, payload, summary: summarize("Team-Datei aus dem Repository in das Inventar uebernehmen (nur Hinzufuegen)", stage!, []) };
+    },
+  });
+}
+
+/** Pushes the inventory (names, no values) as the team file. */
+export async function teamPush(rt: Runtime, actor: Actor) {
+  await gate(rt, actor, "team_push");
+  const plan = await planTeamPush(rt);
+  const stage = liveStageInUse(rt);
+  return perform(rt, actor, {
+    tool: "team_push",
+    stage,
+    targetIds: [],
+    run: async () => {
+      await authorize(rt, { actor, action: "team.sync.push" });
+      return pushTeamSync(rt, { confirm: true, expectLocalHash: plan.localHash, expectRemoteSha: plan.remoteSha });
+    },
+    request: async () => {
+      const payload: ApprovalPayload = { expectLocalHash: plan.localHash, expectRemoteSha: plan.remoteSha };
+      const snapshot = (await bindingFor(rt, "team-push", "team-sync", payload))!;
+      return { action: "team-push", targetId: "team-sync", snapshot, payload, summary: summarize("Inventar (ohne Werte) als Team-Datei ins Repository schieben", stage!, []) };
+    },
+  });
+}
+
+// ---------------------------------------------------------------------------------------------------- Binding
+
+/**
+ * What an approval is bound to, for each action: a hash that changes when anything the action depends on changes. Computed when the
+ * approval is made and again when it is executed; a difference makes the approval stale. Null: what it was for is gone.
+ */
+export async function bindingFor(rt: Runtime, action: ApprovalAction, targetId: string, payload: ApprovalPayload = {}): Promise<ApprovalSnapshot | null> {
+  switch (action) {
+    case "issue":
+    case "renew": {
+      const secret = rt.inventory.getSecret(targetId);
+      return secret ? secretApprovalSnapshot(secret) : null;
+    }
+    case "apply-variable": {
+      const variable = rt.inventory.getVariable(targetId);
+      return variable ? variableApprovalSnapshot(variable) : null;
+    }
+    case "confirm-review":
+    case "write-targets":
+    case "revoke": {
+      const pending = rt.issuances.get(targetId);
+      if (!pending) return null;
+      const secret = rt.inventory.getSecret(pending.secretId);
+      const hash = hashOf({ review: pending.id, report: pending.report.id, secret: secret ? secretApprovalSnapshot(secret).hash : null, ticks: [...(payload.ticks ?? [])].sort(), revoke: action === "revoke" });
+      return { hash, view: { review: pending.id, secret: pending.secretId, stage: pending.report.stage } };
+    }
+    case "sync-to-github": {
+      const plan = await planGitHubSync(rt, { kind: "human", name: "binding" }, payload.repo ? { repo: payload.repo } : {});
+      const lines = (payload.keys!).map((k) => plan.lines.find((l) => l.key === k));
+      if (lines.some((l) => !l || l.action === "skip")) return null;
+      const chosen = lines as SyncLine[];
+      return { hash: hashOf(chosen.map((l) => [l.key, l.action, l.reason, l.stage, l.production])), view: { lines: chosen.length, stages: [...new Set(chosen.map((l) => l.stage))] } };
+    }
+    case "team-pull": {
+      const check = await checkTeamSync(rt);
+      return check.remoteSha ? { hash: hashOf({ pull: check.remoteSha }), view: { remote: check.remoteSha } } : null;
+    }
+    case "team-push": {
+      const plan = await planTeamPush(rt);
+      return { hash: hashOf({ push: plan.localHash, remote: plan.remoteSha }), view: { local: plan.localHash } };
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------- Approvals
+
+/** Pending and approved (not yet executed) approvals of the calling agent, as the agent may see them: no code, no hash. */
+export async function listPendingApprovals(rt: Runtime, actor: Actor): Promise<AgentApprovalView[]> {
+  return readOp(rt, actor, {
+    tool: "list_approvals",
+    targetIds: [],
+    run: () => {
+      rt.approvals.expireDue();
+      return rt.approvals
+        .list()
+        .filter((a) => a.agent !== undefined && (a.state === "pending" || (a.state === "approved" && a.used !== true)) && actor.kind === "agent" && sameAgent(a.agent, agentIdentityOf(actor)))
+        .map(agentApprovalView);
+    },
+  });
+}
+
+/** One approval of the calling agent (its own, as the agent view). */
+export async function getAgentApproval(rt: Runtime, actor: Actor, approvalId: string): Promise<AgentApprovalView> {
+  return readOp(rt, actor, {
+    tool: "list_approvals",
+    targetIds: [],
+    run: () => {
+      rt.approvals.expireDue();
+      const a = rt.approvals.get(approvalId);
+      if (!a || !a.agent || actor.kind !== "agent" || !sameAgent(a.agent, agentIdentityOf(actor))) throw new PolicyError(`Anfrage nicht gefunden: ${approvalId}`);
+      return agentApprovalView(a);
+    },
+  });
+}
+
+export interface ApprovalCodeView {
+  approvalId: string;
+  /** The one-time code. Shown to the human only; the portal never sends it on an agent route. */
+  code: string;
+  validUntil: string;
+  summary: string;
+}
+
+/**
+ * Shows the human the one-time code of a pending approval (a new one each time; the count of wrong tries carries over). HUMAN ONLY:
+ * the router offers it on the portal route with the launch secret and CSRF, never on an agent route, and this refuses an agent actor.
+ */
+export async function revealApprovalCode(rt: Runtime, actor: Actor, approvalId: string): Promise<ApprovalCodeView> {
+  if (actor.kind !== "human") throw new PolicyError("Den Freigabe-Code zeigt nur ein Mensch im Portal.");
+  rt.approvals.expireDue();
+  const a = rt.approvals.get(approvalId);
+  if (!a) throw new PolicyError(`Anfrage nicht gefunden: ${approvalId}`);
+  if (a.state !== "pending" || a.approvalMode !== "code") throw new PolicyError("Fuer diese Anfrage gibt es keinen Code.");
+  await authorize(rt, { actor, action: "approval.resolve", subject: { approvalId, requestedBy: a.requestedBy, requestedByRef: a.requestedByRef } });
+  const shown = rt.approvals.showCode(approvalId);
+  return { approvalId, code: shown.code, validUntil: shown.validUntil, summary: a.summary! };
+}
+
+export type ExecuteApprovalResult = { status: "executed"; approvalId: string; action: ApprovalAction; result: unknown };
+
+const NOT_USABLE: Readonly<Record<string, string>> = Object.freeze({
+  denied: "Die Freigabe wurde abgelehnt.",
+  stale: "Die Freigabe ist verfallen: der Eintrag hat sich seit der Anfrage geaendert.",
+  expired: "Die Freigabe ist abgelaufen.",
+  failed: "Die Freigabe wurde schon ausgefuehrt und ist gescheitert. Eine neue anfragen.",
+});
+
+/**
+ * Runs an approved action as the agent that asked. Checks, in this order: kill switch and token scope, that the agent is the one that
+ * asked (name, session, token), that the approval is open, unexpired and unused, the proof of the mode (code with at most three tries,
+ * the portal decision, or the chat when the configuration allows it), and that what it was bound to is unchanged. Then it marks the
+ * approval used (single use, whatever the outcome) and runs the action; the audit entry is written before.
+ */
+export async function executeApproval(rt: Runtime, actor: Actor, input: { approvalId: string; code?: string }): Promise<ExecuteApprovalResult> {
+  if (actor.kind !== "agent") throw new PolicyError("Freigaben fuehrt ein Agent aus. Ein Mensch gibt sie im Portal frei.");
+  const deny = async (message: string, a?: Approval): Promise<never> => {
+    await auditDenied(rt, actor, a?.tool ?? "execute_approval", a?.stage, a?.targetIds ?? [], message);
+    throw new PolicyError(message);
+  };
+  const first = decideAgentAction(rt, actor, { tool: "execute_approval" });
+  if (first.decision === "deny") return deny(first.reason);
+  rt.approvals.expireDue();
+  const a = rt.approvals.get(input.approvalId);
+  if (!a || a.approvalMode === undefined || !a.agent || !sameAgent(a.agent, agentIdentityOf(actor))) return deny(`Anfrage nicht gefunden: ${input.approvalId}`);
+  if (a.used) return deny("Die Freigabe wurde schon benutzt.", a);
+  if (a.state !== "pending" && a.state !== "approved") return deny(NOT_USABLE[a.state]!, a);
+  const again = decideAgentAction(rt, actor, { tool: a.tool!, stage: a.stage });
+  if (again.decision === "deny") return deny(again.reason, a);
+  if (a.state === "pending") {
+    if (a.approvalMode === "portal") return deny("Der Nutzer hat die Freigabe im Portal noch nicht erteilt.", a);
+    if (a.approvalMode === "chat") {
+      if (rt.config.policy.agents.liveApproval !== "chat") return deny("Der Chat-Modus ist in der Konfiguration nicht eingeschaltet.", a);
+      rt.approvals.approve(a.id, "chat");
+    } else {
+      if (!input.code) return deny("Es fehlt der Code. Der Nutzer liest ihn im Portal (Reiter Freigaben).", a);
+      const check = rt.approvals.checkCode(a.id, input.code);
+      if (check === "wrong") return deny("Der Code ist falsch.", a);
+      if (check === "locked") return deny("Zu viele falsche Codes: die Freigabe ist abgelehnt.", a);
+      if (check === "no-code") return deny("Der Nutzer hat den Code im Portal noch nicht angezeigt.", a);
+      if (check === "expired") return deny("Der Code ist abgelaufen. Der Nutzer zeigt im Portal einen neuen an.", a);
+      rt.approvals.approve(a.id, "code");
+    }
+  }
+  const payload = (rt.approvals.payloadOf(a.id) ?? {}) as ApprovalPayload;
+  const bound = await bindingFor(rt, a.action, a.targetId, payload);
+  if (!bound || bound.hash !== a.snapshotHash) {
+    rt.approvals.markStale(a.id, "Der Eintrag hat sich seit der Anfrage geaendert, Freigabe verworfen.");
+    return deny(NOT_USABLE["stale"]!, a);
+  }
+  await recordAudit(rt, actor, { tool: a.tool!, stage: a.stage, targetIds: a.targetIds!, approvalId: a.id, mode: a.approvalMode, outcome: "ok", message: `approver: ${a.approver}` });
+  if ((a.action === "issue" || a.action === "renew") && rt.automation.isBrowserProvider(rt.providers.get(rt.inventory.getSecret(a.targetId)!.provider)) && rt.automation.isBusy()) throw new RunInProgressError();
+  if (!rt.approvals.beginExecution(a.id)) return deny("Die Freigabe wird gerade ausgefuehrt oder wurde schon benutzt.", a);
+  try {
+    const result = await runApproved(rt, actor, a, payload);
+    rt.approvals.finishExecution(a.id, "approved", "ausgefuehrt");
+    return { status: "executed", approvalId: a.id, action: a.action, result };
+  } catch (err) {
+    const message = errorText(err);
+    rt.approvals.finishExecution(a.id, "failed", message.slice(0, 200));
+    await auditAfter(rt, actor, a.tool!, a.stage, a.targetIds!, "error", message, { approvalId: a.id, mode: a.approvalMode });
+    throw err;
+  }
+}
+
+/** Does what the approval was for, as the agent. The approval was verified by the caller. */
+async function runApproved(rt: Runtime, actor: Actor, a: Approval, payload: ApprovalPayload): Promise<unknown> {
+  const via = { requestedBy: a.requestedByRef, approvalId: a.id };
+  switch (a.action) {
+    case "issue":
+    case "renew": {
+      const secret = rt.inventory.getSecret(a.targetId)!;
+      if (rt.automation.isBrowserProvider(rt.providers.get(secret.provider))) return startInBackground(rt, actor, a.targetId, () => issueWithApproval(rt, actor, a.targetId, via));
+      return issueWithApproval(rt, actor, a.targetId, via);
+    }
+    case "apply-variable": {
+      const variable = rt.inventory.getVariable(a.targetId)!;
+      await authorize(rt, { actor, action: "variable.apply", subject: { variableId: a.targetId, stage: variable.stage, approvalId: a.id, requestedBy: a.requestedBy, requestedByRef: a.requestedByRef } });
+      const outcomes = await applyVariable(rt.github, rt.owner, variable, { acknowledgedPublic: false });
+      return { status: "applied", outcomes };
+    }
+    case "confirm-review":
+    case "write-targets":
+      return confirmIssuanceAs(rt, actor, a.targetId, { ticks: payload.ticks!, ...(payload.note ? { note: payload.note } : {}), by: `agent:${actor.name}` });
+    case "revoke":
+      return rejectIssuanceAs(rt, actor, a.targetId, payload.note, { by: `agent:${actor.name}` });
+    case "sync-to-github":
+      return applyGitHubSync(rt, actor, { keys: payload.keys!, confirmProduction: true, ...(payload.repo ? { repo: payload.repo } : {}) });
+    case "team-pull":
+      await authorize(rt, { actor, action: "team.sync.apply", subject: { mode: "merge", approvalId: a.id } });
+      return applyTeamSync(rt, { expectSha: payload.expectSha!, resolution: "merge" });
+    case "team-push":
+      await authorize(rt, { actor, action: "team.sync.push", subject: { approvalId: a.id } });
+      return pushTeamSync(rt, { confirm: true, expectLocalHash: payload.expectLocalHash!, expectRemoteSha: payload.expectRemoteSha ?? null });
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------- Policy and audit views
+
+export interface AgentPolicyView {
+  enabled: boolean;
+  directStages: string[];
+  liveApproval: ApprovalMode;
+  approvalTtlMinutes: number;
+  /** Whether the confirming agent must differ from the starting one, per stage kind. */
+  separateConfirmer: { live: boolean; other: boolean };
+  token: { name: string; tools: string[]; stages: string[] } | null;
+}
+
+/** What the calling agent may do: the resolved policy and the scope of its token. */
+export async function describeAgentPolicy(rt: Runtime, actor: Actor): Promise<AgentPolicyView> {
+  return readOp(rt, actor, {
+    tool: "agent_policy",
+    targetIds: [],
+    run: () => {
+      const cfg = rt.config.policy.agents;
+      return {
+        enabled: !agentsDisabled(rt),
+        directStages: agentDirectStages(rt),
+        liveApproval: cfg.liveApproval,
+        approvalTtlMinutes: cfg.approvalTtlMinutes,
+        separateConfirmer: { live: cfg.requireSeparateConfirmer ?? true, other: cfg.requireSeparateConfirmer ?? false },
+        token: actor.tokenScope ? { name: actor.tokenScope.name, tools: [...actor.tokenScope.tools], stages: [...actor.tokenScope.stages] } : null,
+      };
+    },
+  });
+}
+
+/** Recent audit entries, newest first, optionally of one item key or one agent. */
+export async function agentAuditLog(rt: Runtime, actor: Actor, filter: AuditFilter = {}): Promise<AuditEntry[]> {
+  return readOp(rt, actor, {
+    tool: "audit_log",
+    targetIds: [],
+    run: async () => {
+      if (!rt.audit?.recent) throw new PolicyError("Das Audit-Log kann nicht gelesen werden.");
+      return rt.audit.recent(filter);
+    },
+  });
+}

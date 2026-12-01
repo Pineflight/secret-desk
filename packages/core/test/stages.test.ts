@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentStageIds, ConfigSchema } from "../src/config.js";
+import { agentDirectStageIds, agentStageIds, ConfigSchema } from "../src/config.js";
 import { InventoryError, InventoryStore } from "../src/inventory.js";
 import { contextKind, DEFAULT_STAGES, effectiveStages, resolvePlaces, stageEnvironment, stageKind, stageLabel, stageTone, StageError } from "../src/stages.js";
 import { exportTeamBundle, mergeTeamBundle, parseTeamBundle } from "../src/team.js";
@@ -118,5 +118,38 @@ describe("policy and team", () => {
     const target = InventoryStore.fromText(INVENTORY_YAML);
     target.replaceData(parseTeamBundle(exportTeamBundle(src.data)).secrets.length === 0 ? parseTeamBundle(exportTeamBundle(src.data)) : src.data);
     expect(target.stages.map((d) => d.id)).toEqual(["dev", "qa", "prod", "gemeinsam"]);
+  });
+});
+
+describe("policy.agents (agent actions v2)", () => {
+  const parse = (policy?: unknown) => ConfigSchema.parse({ inventory: "i", github: { owner: "o", auth: { type: "pat" } }, ...(policy ? { policy } : {}) });
+  const defs = InventoryStore.fromText(WITH_STAGES).stages;
+
+  it("has the documented defaults, with and without a policy section", () => {
+    const expected = { enabled: true, directKinds: ["dev", "test", "shared"], liveApproval: "code", approvalTtlMinutes: 10 };
+    expect(parse().policy.agents).toEqual(expected);
+    expect(parse({ envRoots: ["a"] }).policy.agents).toEqual(expected);
+    expect(parse().policy.envRoots).toEqual([]);
+  });
+
+  it("takes every key and rejects values out of range", () => {
+    const agents = parse({ agents: { enabled: false, directKinds: ["dev"], liveApproval: "portal", approvalTtlMinutes: 3, requireSeparateConfirmer: true, auditFile: "/data/audit.jsonl" } }).policy.agents;
+    expect(agents).toEqual({ enabled: false, directKinds: ["dev"], liveApproval: "portal", approvalTtlMinutes: 3, requireSeparateConfirmer: true, auditFile: "/data/audit.jsonl" });
+    expect(() => parse({ agents: { liveApproval: "sms" } })).toThrow();
+    expect(() => parse({ agents: { approvalTtlMinutes: 0 } })).toThrow();
+    expect(() => parse({ agents: { directKinds: ["moon"] } })).toThrow();
+  });
+
+  it("agentDirectStageIds: kinds from the policy, explicit ids win, live is never direct", () => {
+    const ids = defs.map((d) => d.id);
+    const live = defs.filter((d) => d.kind === "live").map((d) => d.id);
+    const direct = agentDirectStageIds(parse(), defs);
+    expect(direct).toEqual(defs.filter((d) => d.kind !== "live").map((d) => d.id));
+    expect(live.every((id) => !direct.includes(id))).toBe(true);
+    expect(agentDirectStageIds(parse({ agents: { directKinds: ["dev"] } }), defs)).toEqual(defs.filter((d) => d.kind === "dev").map((d) => d.id));
+    expect(agentDirectStageIds(parse({ agents: { directKinds: ["live", "dev"] } }), defs).some((id) => live.includes(id))).toBe(false);
+    expect(agentDirectStageIds(parse({ agentStages: undefined, agents: { directKinds: [] } }), defs)).toEqual([]);
+    const explicit = parse({ agentStages: [ids[0]!, ...live] });
+    expect(agentDirectStageIds(explicit, defs)).toEqual([ids[0]]);
   });
 });

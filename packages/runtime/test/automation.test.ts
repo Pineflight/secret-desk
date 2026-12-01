@@ -359,18 +359,17 @@ describe("run", () => {
 });
 
 describe("agents", () => {
-  it("always need an approval for a browser provider, even in an approved stage", async () => {
+  it("run a browser provider directly in a direct stage (agent actions v2), and need an approval in a live stage", async () => {
     const { rt, drivers } = await setup();
-    const r = await requestIssuance(rt, agent, "sample-b"); // dev, agentStages=[dev]
-    expect(r).toMatchObject({ status: "pending-approval", secretId: "sample-b" });
-    expect((r as { message: string }).message).toMatch(/Browserfenster/);
-    expect(drivers).toHaveLength(0);
-    expect(rt.automation.state("sample-b").status).toBe("idle");
-    // Ein Mensch gibt frei: erst dann laeuft der Browser.
-    const approval = await resolveApproval(rt, human, (r as { approvalId: string }).approvalId, "approve");
-    expect(approval.state).toBe("approved");
+    const r = await requestIssuance(rt, agent, "sample-b"); // dev, a direct stage
+    expect(r).toMatchObject({ status: "awaiting-review" });
     expect(drivers).toHaveLength(1);
     expect(rt.automation.state("sample-b").status).toBe("done");
+    // Live: nothing runs until a human approves.
+    const live = await requestIssuance(rt, agent, "sample-a");
+    expect(live).toMatchObject({ status: "pending-approval", secretId: "sample-a" });
+    expect(drivers).toHaveLength(1);
+    expect(rt.automation.state("sample-a").status).toBe("idle");
   });
 
   it("may not call state and cancel", async () => {
