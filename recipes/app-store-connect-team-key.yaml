@@ -125,6 +125,15 @@ login:
       role: button
       name: '/^(Trust|Vertrauen|Trust this browser|Diesem Browser vertrauen)$/i'
       first: true
+    # SD-127: Apple shows its error inside the idmsa frame while the page stays on the sign-in form. Without these entries the run
+    # waited for a code that was never sent. English wording seen live on 2026-12-01; the German wording is NOT VERIFIED.
+    failure:
+      - detect: { visible: { frame: 'iframe[src*="idmsa.apple.com"]', text: '/(Check the account information you entered|account or password is incorrect|Apple Account or password was incorrect|Überprüfe die eingegebenen|Account oder Passwort (ist )?nicht korrekt)/i', first: true } }
+        message: Apple hat E-Mail oder Passwort abgelehnt.
+        messageEn: Apple rejected the email or the password.
+      - detect: { visible: { frame: 'iframe[src*="idmsa.apple.com"]', text: '/(account (has been|is) locked|too many failed|Account wurde gesperrt|Account ist gesperrt)/i', first: true } }
+        message: Apple hat das Konto gesperrt. Spaeter erneut versuchen.
+        messageEn: Apple has locked the account. Try again later.
   # The sign-in check loads the key page and tests the shell above.
   checkUrl: "https://appstoreconnect.apple.com/access/integrations/api"
   message: Bei Apple anmelden (Apple-ID, Passwort, Zwei-Faktor-Code), bis App Store Connect geladen ist.
