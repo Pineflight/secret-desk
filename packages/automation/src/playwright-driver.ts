@@ -2,7 +2,7 @@ import { readdir, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { ensurePrivateDir } from "@secret-desk/core";
-import type { Browser, BrowserContext, FrameLocator, Locator, Page } from "playwright-core";
+import type { Browser, BrowserContext, Download, FrameLocator, Locator, Page } from "playwright-core";
 import { redactCdpEndpoint } from "@secret-desk/core";
 import { resolveCdpEndpoint } from "./cdp.js";
 import { ChromeNotFoundError, findChrome } from "./chrome.js";
@@ -35,6 +35,31 @@ export interface PlaywrightDriverOptions {
 /** The default browser profile folder in the home folder of the process. Looked up when called, never when the module is imported. */
 export function defaultProfileDir(): string {
   return join(homedir(), ".secret-desk", "browser-profile");
+}
+
+/** The part of a CDP Fetch.requestPaused event used here. */
+interface FetchRequestPaused {
+  requestId: string;
+  responseHeaders?: Array<{ name: string; value: string }>;
+}
+
+/** Does the response ask for a download (Content-Disposition: attachment)? */
+function isAttachment(headers: FetchRequestPaused["responseHeaders"]): boolean {
+  return (headers ?? []).some((h) => h.name.toLowerCase() === "content-disposition" && /^\s*attachment/i.test(h.value));
+}
+
+/** The downloaded file as text, read from the stream the library gives (local files only). Never longer than MAX_DOWNLOAD_BYTES. */
+async function readDownload(download: Download): Promise<string> {
+  const stream = await download.createReadStream();
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of stream as AsyncIterable<Buffer | string>) {
+    const part = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+    size += part.length;
+    if (size > MAX_DOWNLOAD_BYTES) throw new Error("Download too large");
+    chunks.push(part);
+  }
+  return Buffer.concat(chunks).toString("utf8");
 }
 
 type Role = Parameters<Page["getByRole"]>[0];
@@ -258,22 +283,78 @@ export class PlaywrightDriver implements BrowserDriver {
   }
 
   async download(sel: Selector, timeoutMs: number): Promise<string> {
+    if (this.#remote) return this.#downloadRemote(sel, timeoutMs);
     // The waiter is armed before the click, so a download that starts at once is not missed.
     const [download] = await Promise.all([this.#p.waitForEvent("download", { timeout: timeoutMs }), this.#loc(sel).click()]);
     try {
-      const stream = await download.createReadStream();
-      const chunks: Buffer[] = [];
-      let size = 0;
-      for await (const chunk of stream as AsyncIterable<Buffer | string>) {
-        const part = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
-        size += part.length;
-        if (size > MAX_DOWNLOAD_BYTES) throw new Error("Download too large");
-        chunks.push(part);
-      }
-      return Buffer.concat(chunks).toString("utf8");
+      return await readDownload(download);
     } finally {
       // The file sits in the browser's downloads folder until now. A failing delete is logged by error type only (never content).
       await download.delete().catch((err: unknown) => console.warn(`secret-desk: deleting a downloaded file failed with ${(err as Error).name}`));
+    }
+  }
+
+  /**
+   * Remote browser: Chrome writes a download to ITS OWN disk, which this process cannot read (the stream is empty). So the
+   * response of the click is captured over CDP (Fetch domain, response stage): the body is read from memory and the request is
+   * then failed, so Chrome never writes the file anywhere. The click happens exactly once; no second request is made, which
+   * matters for one-time download links. Responses that are no attachment are continued unchanged.
+   */
+  async #downloadRemote(sel: Selector, timeoutMs: number): Promise<string> {
+    const page = this.#p;
+    const session = await this.#context!.newCDPSession(page);
+    let capturing = false;
+    let resolveBody!: (text: string) => void;
+    let rejectBody!: (err: Error) => void;
+    const body = new Promise<string>((resolve, reject) => {
+      resolveBody = resolve;
+      rejectBody = reject;
+    });
+    body.catch(() => undefined);
+    session.on("Fetch.requestPaused", (event: FetchRequestPaused) => {
+      const { requestId } = event;
+      if (capturing || !isAttachment(event.responseHeaders)) {
+        // Not the download (or a second one): let it through untouched.
+        void session.send("Fetch.continueResponse", { requestId }).catch(() => undefined);
+        return;
+      }
+      capturing = true;
+      void (async () => {
+        try {
+          const read = await session.send("Fetch.getResponseBody", { requestId });
+          const bytes = Buffer.from(read.body, read.base64Encoded ? "base64" : "utf8");
+          if (bytes.length > MAX_DOWNLOAD_BYTES) rejectBody(new Error("Download too large"));
+          else resolveBody(bytes.toString("utf8"));
+        } catch {
+          rejectBody(new Error("The download response could not be read over the DevTools protocol."));
+        } finally {
+          // Failing the request keeps Chrome from writing the file to its disk.
+          await session.send("Fetch.failRequest", { requestId, errorReason: "BlockedByClient" }).catch(() => undefined);
+        }
+      })();
+    });
+    // Data: and blob: URLs are not interceptable; for them the library's own download event is the only signal.
+    let download: Download | undefined;
+    const started = page.waitForEvent("download", { timeout: timeoutMs }).then((d) => {
+      download = d;
+    });
+    started.catch(() => undefined);
+    try {
+      await session.send("Fetch.enable", { patterns: [{ urlPattern: "*", requestStage: "Response" }] });
+      await this.#loc(sel).click();
+      // A captured attachment wins. Otherwise the download event ends the wait (the file then sits in the browser).
+      const first = await Promise.race([body.then((text) => ({ text })), started.then(() => ({ text: undefined }))]);
+      if (first.text !== undefined) return first.text;
+      // The event can come a moment before the paused response; give a capture that is under way time to finish.
+      const late = await Promise.race([body, new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 500))]);
+      if (late !== undefined) return late;
+      const text = await readDownload(download!);
+      if (text === "") throw new Error("The remote browser's download has no readable content (it is not a plain HTTP response).");
+      return text;
+    } finally {
+      await download?.delete().catch(() => undefined);
+      await session.send("Fetch.disable").catch(() => undefined);
+      await session.detach().catch(() => undefined);
     }
   }
 
