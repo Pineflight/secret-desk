@@ -1,6 +1,6 @@
 import { SecretValue, redact } from "@secret-desk/core";
 import type { BrowserDriver, ResolvedCondition } from "./driver.js";
-import { hostAllowed, paramValueProblem, resolveRecipe, type CaptureValue, type Condition, type Recipe, type Step, type When } from "./recipe.js";
+import { hostAllowed, isCreating, paramValueProblem, resolveRecipe, type CaptureValue, type Condition, type Recipe, type Step, type When } from "./recipe.js";
 import { describeSelector, pickSelector, type Selector } from "./selector.js";
 import { SUDO_FLOWS, SudoError, confirmAccess, sudoPageShown, type SudoHooks } from "./sudo.js";
 import { renderTemplate } from "./template.js";
@@ -73,7 +73,7 @@ export interface RunResult {
   values?: Record<string, SecretValue>;
   externalId?: string;
   /** kind create: values read next to the token, each for the inventory entry whose id the recipe parameter `entryParam` held. */
-  companions?: { name: string; entryParam: string; value: SecretValue }[];
+  companions?: { name: string; entryParam: string; value: SecretValue; kind?: "secret" | "variable" }[];
   /** JJJJ-MM-TT */
   expiresAt?: string;
   screenshots: Screenshot[];
@@ -268,7 +268,7 @@ class Runner {
       this.#index = i + 1;
       this.#aborted();
       // A dry run stops at the first marked step before its `when` is looked at: a false `when` must not let it pass.
-      if (stopAtCreate && "click" in step && (step.click.createsToken || step.click.stopsDryRun)) return true;
+      if (stopAtCreate && (isCreating(step) || ("click" in step && step.click.stopsDryRun))) return true;
       if ("when" in step && step.when) {
         let holds: boolean;
         try {
@@ -443,6 +443,7 @@ class Runner {
 
   /** Clicks the element and keeps the downloaded file's text (in memory) for the capture. A file that does not match ends the run. */
   async #download(spec: Extract<Step, { download: unknown }>["download"], vars: Vars): Promise<void> {
+    if (spec.createsToken) this.createdName = spec.createdName === undefined ? vars["name"] : renderTemplate(spec.createdName, vars);
     let raw: string;
     try {
       raw = await this.driver.download(pickSelector(renderValue(spec, vars)), (spec.timeoutSeconds ?? TIMEOUT_DEFAULT_S) * 1000);
@@ -761,7 +762,7 @@ async function capture(r: Runner, recipe: Recipe, vars: Vars, driver: BrowserDri
     if (value === token || r.equalsParam(value, vars) || companions.some((c) => c.value.reveal() === value)) return r.fail("capture", `Value ${name} equals the token, a parameter or another value: the page is not as expected.`);
     r.addSecret(value);
     companionFinds.push(find);
-    companions.push({ name, entryParam: spec.entryParam, value: SecretValue.from(value) });
+    companions.push({ name, entryParam: spec.entryParam, value: SecretValue.from(value), ...(spec.kind ? { kind: spec.kind } : {}) });
   }
 
   // Beleg nach dem Erzeugen, Wert verdeckt. Scheitert er, geht der Token trotzdem nicht verloren.

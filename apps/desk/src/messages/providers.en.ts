@@ -22,6 +22,7 @@ export default {
   "vendor.vesselapi.purpose": "Vessel and port data API keys",
   "vendor.app-store-connect.purpose": "API team key for App Store publishing and CI",
   "vendor.apple-developer.purpose": "Push (APNs) and Sign in with Apple keys for app development",
+  "vendor.google-play.purpose": "Service account key for the Play Developer API and Play Console access",
   "vendor.peecho.purpose": "Print-on-demand orders and API keys",
   "providers.custom.purpose": "Added by hand",
   "providers.pickTitle": "Add integration",
