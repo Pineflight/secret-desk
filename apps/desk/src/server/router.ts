@@ -29,6 +29,30 @@ import {
 } from "@secret-desk/core";
 import {
   AutomationError,
+  FULL_AGENT_SCOPE,
+  RunInProgressError,
+  agentAuditLog,
+  agentEvidence,
+  agentsDisabled,
+  applyVariableAs,
+  cancelRun,
+  confirmReview,
+  describeAgentPolicy,
+  executeApproval,
+  getAgentApproval,
+  listPendingApprovals,
+  planRun,
+  rejectReview,
+  renew,
+  revealApprovalCode,
+  revoke,
+  runStatus,
+  sanitizeAgentLabel,
+  startRun,
+  syncToGitHub,
+  teamPull,
+  teamPush,
+  writeTargets,
   authorize,
   LiveCheckBusyError,
   IssuanceGoneError,
@@ -146,6 +170,8 @@ import {
   updateSecretMeta,
   updateVariable,
   type Actor,
+  type AgentTokenScope,
+  type AgentTokenStore,
   type AuthorizationRequest,
   type AuthorizedAction,
   type Runtime,
@@ -166,6 +192,8 @@ export interface RouterDeps {
   rt: Runtime;
   session: PortalSession;
   agentToken: string;
+  /** Scoped agent tokens (SD-129). Absent: only the legacy token works. */
+  agentTokens?: Pick<AgentTokenStore, "verify">;
   hosts: Set<string>;
 }
 
@@ -299,6 +327,136 @@ const common: [string, RegExp, Handler][] = [
   ["POST", /^env-export$/, ({ rt, actor, body }) => exportEnv(rt, actor, { repo: str(body, "repo"), ...(optStr(body, "path") ? { path: optStr(body, "path")! } : {}), ...(optStr(body, "template") ? { template: optStr(body, "template")! } : {}), ...(optStr(body, "stage") ? { stage: optStr(body, "stage") as Stage } : {}), overwrite: body.overwrite === true, ...(body.prompts && typeof body.prompts === "object" ? { prompts: body.prompts as Record<string, string> } : {}) })],
 ];
 
+
+// ---------------------------------------------------------------------------------------------------- Agent actions v2 (SD-129)
+
+/** Strict input: a field outside `allowed` is a 400 (never silently ignored). */
+function onlyFields(b: Body, allowed: readonly string[]): void {
+  const extra = Object.keys(b).filter((k) => !allowed.includes(k));
+  if (extra.length > 0) throw new InventoryError(`Feld nicht erlaubt: ${extra.join(", ")}`);
+}
+const invalid = (k: string): InventoryError => new InventoryError(`Feld ungueltig: ${k}`);
+/** A text field: absent is fine, a value that is not a non-empty string is a 400. */
+function textField(b: Body, k: string): string | undefined {
+  const v = b[k];
+  if (v === undefined) return undefined;
+  if (typeof v !== "string" || v === "") throw invalid(k);
+  return v;
+}
+function boolField(b: Body, k: string): boolean | undefined {
+  const v = b[k];
+  if (v === undefined) return undefined;
+  if (typeof v !== "boolean") throw invalid(k);
+  return v;
+}
+function listField(b: Body, k: string): string[] | undefined {
+  const v = b[k];
+  if (v === undefined) return undefined;
+  if (!Array.isArray(v) || v.some((x) => typeof x !== "string" || x === "")) throw invalid(k);
+  return v as string[];
+}
+/** A path id (percent-decoded). A malformed escape is a 400, not a crash. */
+function pathId(c: Ctx, index = 0): string {
+  try {
+    return decodeURIComponent(c.params[index]!);
+  } catch {
+    throw invalid("id");
+  }
+}
+/** The ticks of a review confirmation: required, a list of check ids. */
+function ticksField(b: Body): string[] {
+  const ticks = listField(b, "ticks");
+  if (!ticks) throw new InventoryError("Feld fehlt: ticks");
+  return ticks;
+}
+const required = (b: Body, k: string): string => {
+  const v = textField(b, k);
+  if (v === undefined) throw new InventoryError(`Feld fehlt: ${k}`);
+  return v;
+};
+/** Optional text fields as the object the runtime options expect (absent stays absent). */
+const some = <K extends string>(k: K, v: string | undefined): { [P in K]?: string } => (v === undefined ? {} : ({ [k]: v } as { [P in K]?: string }));
+
+/** `GET audit` filter: item, agent and limit (1..500, whole number). Anything else is a 400. */
+function auditFilter(q: URLSearchParams): { itemKey?: string; agentName?: string; limit?: number } {
+  for (const k of q.keys()) if (k !== "item" && k !== "agent" && k !== "limit") throw new InventoryError(`Feld nicht erlaubt: ${k}`);
+  const limit = q.get("limit");
+  if (limit !== null && !/^\d{1,3}$/.test(limit)) throw invalid("limit");
+  return { ...some("itemKey", optQ(q, "item")), ...some("agentName", optQ(q, "agent")), ...(limit !== null ? { limit: Number(limit) } : {}) };
+}
+
+/**
+ * Agent actions v2: the routes only agents use, tried BEFORE `common` (so `GET approvals`, `GET evidence/:s/:r` and
+ * `POST variables/:id/apply` answer the agent view). Every handler passes the actor to the runtime, which applies the policy of the
+ * token (scope), the stage and the kill switch; a pending approval comes back as the result and is answered with 202.
+ */
+const agentOnly: [string, RegExp, Handler][] = [
+  ["GET", /^policy$/, ({ rt, actor }) => describeAgentPolicy(rt, actor)],
+  ["GET", /^audit$/, ({ rt, actor, query }) => agentAuditLog(rt, actor, auditFilter(query))],
+  ["GET", /^approvals$/, ({ rt, actor }) => listPendingApprovals(rt, actor)],
+  ["GET", /^approvals\/([^/]+)$/, (c) => getAgentApproval(c.rt, c.actor, pathId(c))],
+  ["POST", /^approvals\/([^/]+)\/execute$/, (c) => {
+    onlyFields(c.body, ["code"]);
+    return executeApproval(c.rt, c.actor, { approvalId: pathId(c), ...some("code", textField(c.body, "code")) });
+  }],
+  ["POST", /^runs\/plan$/, ({ rt, actor, body }) => {
+    onlyFields(body, ["secretId"]);
+    return planRun(rt, actor, required(body, "secretId"));
+  }],
+  ["POST", /^runs$/, ({ rt, actor, body }) => {
+    onlyFields(body, ["secretId", "reason"]);
+    return startRun(rt, actor, required(body, "secretId"), some("reason", textField(body, "reason")));
+  }],
+  ["GET", /^runs\/([^/]+)$/, (c) => runStatus(c.rt, c.actor, pathId(c))],
+  ["POST", /^runs\/([^/]+)\/cancel$/, (c) => {
+    onlyFields(c.body, []);
+    return cancelRun(c.rt, c.actor, pathId(c));
+  }],
+  ["POST", /^reviews\/([^/]+)\/confirm$/, (c) => {
+    onlyFields(c.body, ["ticks", "note"]);
+    return confirmReview(c.rt, c.actor, pathId(c), { ticks: ticksField(c.body), ...some("note", textField(c.body, "note")) });
+  }],
+  ["POST", /^reviews\/([^/]+)\/write-targets$/, (c) => {
+    onlyFields(c.body, ["ticks", "note"]);
+    return writeTargets(c.rt, c.actor, pathId(c), { ticks: ticksField(c.body), ...some("note", textField(c.body, "note")) });
+  }],
+  ["POST", /^reviews\/([^/]+)\/reject$/, (c) => {
+    onlyFields(c.body, ["note"]);
+    return rejectReview(c.rt, c.actor, pathId(c), textField(c.body, "note"));
+  }],
+  ["POST", /^secrets\/([^/]+)\/renew$/, (c) => {
+    onlyFields(c.body, ["reason"]);
+    return renew(c.rt, c.actor, pathId(c), some("reason", textField(c.body, "reason")));
+  }],
+  ["POST", /^secrets\/([^/]+)\/revoke$/, (c) => {
+    onlyFields(c.body, ["reviewId", "note"]);
+    const reviewId = required(c.body, "reviewId");
+    const review = c.rt.issuances.get(reviewId);
+    if (review && review.secretId !== pathId(c)) throw new InventoryError("Die Pruefung gehoert nicht zu diesem Secret.");
+    return revoke(c.rt, c.actor, reviewId, textField(c.body, "note"));
+  }],
+  ["POST", /^variables\/([^/]+)\/apply$/, (c) => {
+    onlyFields(c.body, ["reason", "acknowledgedPublic"]);
+    return applyVariableAs(c.rt, c.actor, pathId(c), { ...some("reason", textField(c.body, "reason")), acknowledgedPublic: boolField(c.body, "acknowledgedPublic") === true });
+  }],
+  ["POST", /^sync$/, ({ rt, actor, body }) => {
+    onlyFields(body, ["dryRun", "repo", "keys"]);
+    const keys = listField(body, "keys");
+    return syncToGitHub(rt, actor, { dryRun: boolField(body, "dryRun") === true, ...some("repo", textField(body, "repo")), ...(keys ? { keys } : {}) });
+  }],
+  ["POST", /^team\/pull$/, ({ rt, actor, body }) => {
+    onlyFields(body, ["resolution"]);
+    const resolution = textField(body, "resolution");
+    if (resolution !== undefined && resolution !== "merge" && resolution !== "replace") throw invalid("resolution");
+    return teamPull(rt, actor, resolution ? { resolution } : {});
+  }],
+  ["POST", /^team\/push$/, ({ rt, actor, body }) => {
+    onlyFields(body, []);
+    return teamPush(rt, actor);
+  }],
+  ["GET", /^evidence\/([^/]+)\/([^/]+)$/, (c) => agentEvidence(c.rt, c.actor, pathId(c, 0), pathId(c, 1))],
+];
+
 /** Nur im Portal (Mensch): Bestaetigen, Eingeben, Freigeben, Verbindungen, Anlagen, Browser-Laeufe ansehen und abbrechen. */
 const humanOnly: [string, RegExp, Handler][] = [
   // Team-Sync: Status liest auch der Agent (common). Abfragen, Uebernehmen und Schieben macht nur ein Mensch.
@@ -377,6 +535,12 @@ const humanOnly: [string, RegExp, Handler][] = [
   ["POST", /^reviews\/([^/]+)\/reject$/, ({ rt, actor, params, body }) => rejectIssuance(rt, actor, params[0]!, optStr(body, "note"), { acknowledgeWritten: body.acknowledgeWritten === true })],
   ["POST", /^secrets\/([^/]+)\/manual-value$/, ({ rt, actor, params, body }) => submitManualValue(rt, actor, params[0]!, str(body, "value"))],
   ["POST", /^approvals\/([^/]+)\/(approve|deny)$/, ({ rt, actor, params }) => resolveApproval(rt, actor, params[0]!, params[1] as "approve" | "deny")],
+  // The one-time code of a pending approval of agent actions v2 (see docs/AGENTS.md). Human only, behind the portal session: no agent
+  // route exists for it, and a response carries it only here (cache-control: no-store comes from `json`).
+  ["POST", /^approvals\/([^/]+)\/reveal-code$/, (c) => {
+    onlyFields(c.body, []);
+    return revealApprovalCode(c.rt, c.actor, pathId(c));
+  }],
   // Writes the selected lines of a fresh plan to GitHub. The production confirmation is the existing checklist item "this affects production".
   ["POST", /^compare\/sync$/, ({ rt, actor, body }) => {
     const keys = Array.isArray(body["keys"]) ? (body["keys"] as unknown[]).filter((k): k is string => typeof k === "string") : [];
@@ -478,7 +642,7 @@ const rawHuman: [string, RegExp, Raw][] = [
 
 /** Methode und Pfadmuster aller Routen unter /api/agent (fuer den Vertragstest gegen die OpenAPI-Beschreibungen). */
 export function agentRoutes(): { method: string; pattern: RegExp }[] {
-  return [...raw, ...common].map(([method, pattern]) => ({ method, pattern }));
+  return [...raw, ...agentOnly, ...common].map(([method, pattern]) => ({ method, pattern }));
 }
 
 /**
@@ -502,8 +666,13 @@ export async function route(req: Request, deps: RouterDeps): Promise<Response> {
 
   let actor: Actor;
   if (kind === "agent") {
-    if (!bearerMatches(req, deps.agentToken)) return err(401, "Agenten-Token fehlt oder ist falsch");
-    actor = { kind: "agent", name: sanitizeAgentName(req.headers.get("x-agent-name")) };
+    const tokenScope = await authenticateAgent(req, deps);
+    if (!tokenScope) return err(401, "Agenten-Token fehlt oder ist falsch");
+    // The kill switch answers before any route: every agent route, old and new, is off while agents are switched off.
+    if (agentsDisabled(deps.rt)) return json({ error: "Agenten sind abgeschaltet (Notschalter).", code: "agents-disabled" }, 503);
+    const session = sanitizeAgentLabel(req.headers.get("x-agent-session"), "");
+    const itemKey = sanitizeAgentLabel(req.headers.get("x-item-key"), "");
+    actor = { kind: "agent", name: sanitizeAgentName(req.headers.get("x-agent-name")), ...(session ? { session } : {}), ...(itemKey ? { itemKey } : {}), tokenScope };
   } else {
     // Beleg-Bilder werden per <img> geladen und koennen keinen CSRF-Header senden: nur lesend, nur mit Cookie.
     const imageRead = req.method === "GET" && /^evidence\/[^/]+\/[^/]+\/(svg|attachments\/[^/]+)$/.test(path);
@@ -529,7 +698,7 @@ export async function route(req: Request, deps: RouterDeps): Promise<Response> {
 
   // Ids end up in the authorisation hook subject and in logs: no route has an id longer than 256 characters.
   if (path.split("/").some((segment) => segment.length > 256)) return err(404, "Nicht gefunden");
-  const tables = kind === "ui" ? [...common, ...humanOnly] : common;
+  const tables = kind === "ui" ? [...common, ...humanOnly] : [...agentOnly, ...common];
   const rawTables = kind === "ui" ? [...raw, ...rawHuman] : raw;
   try {
     for (const [method, re, fn] of rawTables) {
@@ -538,7 +707,11 @@ export async function route(req: Request, deps: RouterDeps): Promise<Response> {
     }
     for (const [method, re, fn] of tables) {
       const r = req.method === method ? re.exec(path) : null;
-      if (r) return json(await fn({ rt: deps.rt, actor, req, params: r.slice(1), query: url.searchParams, body, json, err }));
+      if (r) {
+        const out = await fn({ rt: deps.rt, actor, req, params: r.slice(1), query: url.searchParams, body, json, err });
+        // An action that waits for the user's approval is accepted, not done: 202 with the pending approval as the body.
+        return json(out, kind === "agent" && isPending(out) ? 202 : 200);
+      }
     }
     return err(404, "Nicht gefunden");
   } catch (e) {
@@ -546,12 +719,37 @@ export async function route(req: Request, deps: RouterDeps): Promise<Response> {
   }
 }
 
+const isPending = (out: unknown): boolean => typeof out === "object" && out !== null && (out as { status?: unknown }).status === "pending-approval";
+
+/**
+ * Who sends this request: a scoped token of the store first, then the legacy single token (which carries `FULL_AGENT_SCOPE`). A store
+ * that cannot be read (damaged file) lets no scoped token in; the legacy token is still checked. Null: not authenticated.
+ */
+async function authenticateAgent(req: Request, deps: RouterDeps): Promise<AgentTokenScope | null> {
+  const bearer = /^Bearer (.+)$/.exec(req.headers.get("authorization") ?? "")?.[1];
+  if (!bearer) return null;
+  if (deps.agentTokens) {
+    const scoped = await deps.agentTokens.verify(bearer).catch(() => null);
+    if (scoped) return scoped;
+  }
+  return bearerMatches(req, deps.agentToken) ? FULL_AGENT_SCOPE : null;
+}
+
 function mapError(e: unknown, json: JsonFn, err: ErrFn): Response {
+  // A second browser run while one holds the browser: 409 with the state, so the agent polls the run instead of starting another.
+  if (e instanceof RunInProgressError) return json({ error: e.message, code: e.code, state: "running" }, 409);
   // A review that is gone (expired, dealt with, or lost with a restart) is not a refusal: 404, and the way on is to issue it again.
   if (e instanceof IssuanceGoneError) return json({ error: e.message, code: e.code }, 404);
   // A reject that would revoke a value a write was started for: 409 with the places, until the body carries `acknowledgeWritten: true`.
   if (e instanceof IssuanceWrittenError) return json({ error: e.message, code: e.code, places: e.places }, 409);
-  if (e instanceof PolicyError) return err(403, e.message);
+  if (e instanceof PolicyError) {
+    // The token does not list the tool or the stage: 403 scope. The kill switch can flip while a request runs: 503. An approval that is
+    // not the caller's (or not there) is a 404.
+    if (e.code === "scope-tool" || e.code === "scope-stage") return json({ error: e.message, code: "scope" }, 403);
+    if (e.code === "kill-switch") return json({ error: e.message, code: "agents-disabled" }, 503);
+    if (e.code === "approval-not-found") return json({ error: e.message, code: e.code }, 404);
+    return err(403, e.message);
+  }
   // Parameter fehlen oder sind ungueltig: vor jedem Netzaufruf, mit Klartext und den betroffenen Schluesseln.
   if (e instanceof ParamsInvalidError) return json({ error: e.message, code: e.code, problems: e.problems }, 400);
   if (e instanceof PreflightError) return json({ error: e.message, code: e.code, findings: e.findings }, 409);

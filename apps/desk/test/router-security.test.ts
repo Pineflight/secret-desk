@@ -118,9 +118,13 @@ describe("F3 via the API", () => {
     const { deps, calls } = await setup();
     const req = (await (await route(agent(deps, "POST", "variables/site-url/apply", { reason: "bitte" }), deps)).json()) as { approvalId: string };
     await route(agent(deps, "PATCH", "variables/site-url", { value: "https://evil.example.com" }), deps);
+    // Agent actions v2: the portal decision only records the user's yes; the check against the changed entry happens when the agent executes.
     const done = (await (await route(ui(deps, "POST", `approvals/${req.approvalId}/approve`), deps)).json()) as { state: string; snapshot: Record<string, unknown> };
-    expect(done.state).toBe("stale");
+    expect(done.state).toBe("approved");
     expect(done.snapshot).toMatchObject({ value: "https://staging.example.com" });
+    const executed = await route(agent(deps, "POST", `approvals/${req.approvalId}/execute`, {}), deps);
+    expect(executed.status).toBe(403);
+    expect(await errorOf(executed)).toMatch(/verfallen/);
     expect(calls.some((c) => c.startsWith("PATCH") || c.startsWith("POST") || c.startsWith("PUT"))).toBe(false);
   });
 });

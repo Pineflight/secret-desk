@@ -54,6 +54,15 @@ describe("agent token location in getDesk", () => {
     expect(desk.agentToken).toBe((await readFile(join(dir, ".secret-desk", "agent-token"), "utf8")).trim());
   });
 
+  it("keeps the scoped agent tokens next to it, or where SECRET_DESK_AGENT_TOKENS_DIR says", async () => {
+    const { dir } = await prepare();
+    const { getDesk } = await import("../src/server/desk.js");
+    expect((await getDesk()).agentTokens.file).toBe(join(dir, ".secret-desk", "agent-tokens.json"));
+    delete (globalThis as { __secretDesk?: unknown }).__secretDesk;
+    vi.stubEnv("SECRET_DESK_AGENT_TOKENS_DIR", join(dir, "elsewhere"));
+    expect((await getDesk()).agentTokens.file).toBe(join(dir, "elsewhere", "agent-tokens.json"));
+  });
+
   it("with a host that reports no home folder, start-up fails closed and no token file is written anywhere", async () => {
     home.missing = true;
     const { dir, work } = await prepare();

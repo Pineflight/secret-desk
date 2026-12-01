@@ -104,9 +104,12 @@ export interface Actor {
 }
 
 export class PolicyError extends Error {
-  constructor(message: string) {
+  /** A machine readable reason, when the refusal has one (`scope-tool`, `scope-stage`, `kill-switch`, `approval-not-found`, ...). The router maps it. */
+  readonly code: string | undefined;
+  constructor(message: string, code?: string) {
     super(message);
     this.name = "PolicyError";
+    this.code = code;
   }
 }
 
@@ -115,7 +118,7 @@ export class PolicyError extends Error {
  * outcome, not a fault: the value is gone and the way on is to issue it again. A `PolicyError` for callers that handle that class.
  */
 export class IssuanceGoneError extends PolicyError {
-  readonly code = "issuance-gone";
+  override readonly code = "issuance-gone";
   constructor(id: string) {
     super(`Pruefung nicht gefunden oder abgelaufen: ${id}`);
     this.name = "IssuanceGoneError";
@@ -856,7 +859,7 @@ export async function confirmIssuanceAs(rt: RuntimeCore, actor: Actor, id: strin
  * unless the call carries the acknowledgement (`acknowledgeWritten`): only a person who has seen the places can supply it.
  */
 export class IssuanceWrittenError extends PolicyError {
-  readonly code = "write-started";
+  override readonly code = "write-started";
   readonly places: readonly string[];
   constructor(places: readonly string[]) {
     super(`Ein Schreibvorgang wurde begonnen: der neue Wert ist an diesen Orten oder koennte dort sein: ${places.join(", ")}. Ablehnen widerruft ihn beim Anbieter und kann Dienste abschalten, die ihn nutzen.`);

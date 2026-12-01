@@ -73,7 +73,9 @@ for (const prefix of ["ui", "agent"] as const) {
       const res = await route(request(deps, prefix, "PATCH", `secrets/stage-secret${FORGED_QUERY}`, { notes: "n" }, FORGED_HEADERS), deps);
       expect(res.status).toBe(200);
       expect(seen).toHaveLength(1);
-      expect(seen[0]!.actor).toEqual({ kind: prefix === "ui" ? "human" : "agent", name: expect.any(String) });
+      expect(seen[0]!.actor).toMatchObject({ kind: prefix === "ui" ? "human" : "agent", name: expect.any(String) });
+      // An agent actor also carries the scope of its token; nothing a header or query says changes the kind.
+      expect(Object.keys(seen[0]!.actor).filter((k) => k !== "tokenScope").sort()).toEqual(["kind", "name"]);
       expect(seen[0]!.actor.principalId).toBeUndefined();
     });
 

@@ -1,0 +1,453 @@
+import { describe, expect, it, vi } from "vitest";
+import type { AgentFixture } from "./helpers/agent-fixture.js";
+import { LEGACY_TOKEN, agentFixture } from "./helpers/agent-fixture.js";
+import { allowedHosts, extraHostsFromEnv } from "../src/server/security.js";
+
+// Agent actions v2 (SD-129), HTTP level: every route of the agent table, the token scope, the kill switch and the approval flow.
+
+const POLICY_CODE = "  agents:\n    liveApproval: code\n";
+
+/** Starts a run of `prod-hex` as the legacy agent: a pending approval (202). */
+async function pendingProdRun(f: AgentFixture) {
+  const r = await f.as("POST", "runs", { secretId: "prod-hex", reason: "rotation" });
+  expect(r.status).toBe(202);
+  return r.body as { approvalId: string; status: string; summary: string; stage: string; targets: string[]; expiresAt: string; approvalMode: string };
+}
+
+/** A review of `dev-hex` started by the agent: its id, report id and the checklist to tick. */
+async function devReview(f: AgentFixture, secretId = "dev-hex") {
+  const r = await f.as("POST", "runs", { secretId });
+  expect(r.status).toBe(200);
+  const issuance = r.body.issuance as { id: string; report: { id: string; checklist: { id: string }[] } };
+  return { id: issuance.id, reportId: issuance.report.id, ticks: issuance.report.checklist.map((c) => c.id) };
+}
+
+describe("agent authentication", () => {
+  it("refuses a request without a bearer token, with a wrong one and with a malformed header", async () => {
+    const f = await agentFixture();
+    expect((await f.call(new Request("http://127.0.0.1:4747/api/agent/policy", { headers: { host: "127.0.0.1:4747" } }))).status).toBe(401);
+    expect((await f.as("GET", "policy", undefined, { token: "wrong" })).status).toBe(401);
+    expect((await f.call(new Request("http://127.0.0.1:4747/api/agent/policy", { headers: { host: "127.0.0.1:4747", authorization: "Basic abc" } }))).status).toBe(401);
+  });
+
+  it("accepts the legacy token with the full scope and records name, session and item key", async () => {
+    const f = await agentFixture();
+    const r = await f.as("GET", "policy");
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ enabled: true, token: { name: "legacy", tools: ["*"], stages: ["*"] } });
+    await f.as("POST", "runs", { secretId: "dev-hex" });
+    expect(f.audit.entries[0]).toMatchObject({ tool: "start_run", agentName: "claude", session: "s1", itemKey: "SD-129" });
+  });
+
+  it("leaves session and item key out when the headers are missing or hold nothing usable", async () => {
+    const f = await agentFixture();
+    const r = await f.as("POST", "runs", { secretId: "dev-hex" }, { headers: { "x-agent-session": "$$$", "x-item-key": "" } });
+    expect(r.status).toBe(200);
+    expect(f.audit.entries[0]!.session ?? null).toBeNull();
+    expect(f.audit.entries[0]!.itemKey ?? null).toBeNull();
+  });
+
+  it("accepts a scoped token and names it in the policy; the legacy token still works next to it", async () => {
+    const f = await agentFixture();
+    const token = await f.scoped("ci-bot", ["plan_run", "agent_policy"], ["dev"]);
+    const r = await f.as("GET", "policy", undefined, { token });
+    expect(r.body.token).toEqual({ name: "ci-bot", tools: ["plan_run", "agent_policy"], stages: ["dev"] });
+    expect((await f.as("GET", "policy")).status).toBe(200);
+  });
+
+  it("works without a token store (only the legacy token)", async () => {
+    const f = await agentFixture();
+    delete (f.deps as { agentTokens?: unknown }).agentTokens;
+    expect((await f.as("GET", "policy")).status).toBe(200);
+    expect((await f.as("GET", "policy", undefined, { token: "sdat_unknown" })).status).toBe(401);
+  });
+
+  it("refuses an unknown, a revoked and an expired scoped token", async () => {
+    const f = await agentFixture();
+    const revoked = await f.scoped("old-bot", ["*"], ["*"]);
+    await f.store.revoke("old-bot");
+    const expired = await f.scoped("late-bot", ["*"], ["*"], "2000-01-01T00:00:00Z");
+    expect((await f.as("GET", "policy", undefined, { token: "sdat_unknown" })).status).toBe(401);
+    expect((await f.as("GET", "policy", undefined, { token: revoked })).status).toBe(401);
+    expect((await f.as("GET", "policy", undefined, { token: expired })).status).toBe(401);
+  });
+
+  it("a damaged token store lets no scoped token in, the legacy token still works", async () => {
+    const f = await agentFixture();
+    const token = await f.scoped("bot", ["*"], ["*"]);
+    const { writeFile } = await import("node:fs/promises");
+    await writeFile(f.store.file, "{ not json");
+    expect((await f.as("GET", "policy", undefined, { token })).status).toBe(401);
+    expect((await f.as("GET", "policy")).status).toBe(200);
+  });
+
+  it("needs only the bearer token: no cookie, launch secret, CSRF header or origin, also for a LAN host that is allowed", async () => {
+    const hosts = allowedHosts(4747, extraHostsFromEnv({ SECRET_DESK_ALLOWED_HOSTS: "192.0.2.88:4747" }));
+    const f = await agentFixture({ hosts });
+    f.deps.session = new (await import("../src/server/security.js")).PortalSession({ launchSecret: "launch-secret-for-tests-launch-secret" });
+    const get = await f.call(new Request("http://192.0.2.88:4747/api/agent/policy", { headers: { host: "192.0.2.88:4747", authorization: `Bearer ${LEGACY_TOKEN}` } }));
+    expect(get.status).toBe(200);
+    const post = await f.call(new Request("http://192.0.2.88:4747/api/agent/runs/plan", { method: "POST", headers: { host: "192.0.2.88:4747", authorization: `Bearer ${LEGACY_TOKEN}`, "content-type": "application/json" }, body: JSON.stringify({ secretId: "dev-hex" }) }));
+    expect(post.status).toBe(200);
+    const unlisted = await f.call(new Request("http://192.0.2.99:4747/api/agent/policy", { headers: { host: "192.0.2.99:4747", authorization: `Bearer ${LEGACY_TOKEN}` } }));
+    expect(unlisted.status).toBe(403);
+  });
+
+  it("an agent cannot use the portal routes: the bearer token is no portal session", async () => {
+    const f = await agentFixture();
+    const r = await f.call(new Request("http://127.0.0.1:4747/api/ui/overview", { headers: { host: "127.0.0.1:4747", authorization: `Bearer ${LEGACY_TOKEN}` } }));
+    expect(r.status).toBe(401);
+    const reveal = await f.call(new Request("http://127.0.0.1:4747/api/ui/approvals/x/reveal-code", { method: "POST", headers: { host: "127.0.0.1:4747", origin: "http://127.0.0.1:4747", authorization: `Bearer ${LEGACY_TOKEN}`, "content-type": "application/json", "x-secret-desk-csrf": "x" }, body: "{}" }));
+    expect(reveal.status).toBe(401);
+  });
+
+  it("the v2 routes are not served on the portal side", async () => {
+    const f = await agentFixture();
+    expect((await f.ui("GET", "policy")).status).toBe(404);
+    expect((await f.ui("POST", "runs", { secretId: "dev-hex" })).status).toBe(404);
+  });
+});
+
+describe("kill switch", () => {
+  it("answers 503 agents-disabled on every agent route when the host configuration switches agents off", async () => {
+    const f = await agentFixture({ policy: "  agents:\n    enabled: false\n" });
+    for (const [method, path] of [["GET", "policy"], ["GET", "overview"], ["POST", "runs"], ["GET", "approvals"], ["POST", "sync"]] as const) {
+      const r = await f.as(method, path, method === "POST" ? {} : undefined);
+      expect(r).toMatchObject({ status: 503, body: { code: "agents-disabled" } });
+    }
+    expect((await f.as("GET", "policy", undefined, { token: "wrong" })).status).toBe(401);
+  });
+
+  it("answers 503 with the host variable SECRET_DESK_AGENTS_OFF=1 and keeps the portal working", async () => {
+    const f = await agentFixture({ env: { SECRET_DESK_AGENTS_OFF: "1" } });
+    expect((await f.as("GET", "policy")).status).toBe(503);
+    expect((await f.ui("GET", "overview")).status).toBe(200);
+  });
+
+  it("answers 503 when the switch flips while a request runs", async () => {
+    const f = await agentFixture({ policy: POLICY_CODE });
+    const p = await pendingProdRun(f);
+    const expire = f.rt.approvals.expireDue.bind(f.rt.approvals);
+    vi.spyOn(f.rt.approvals, "expireDue").mockImplementation(() => {
+      f.rt.config.policy.agents.enabled = false;
+      return expire();
+    });
+    const r = await f.as("POST", `approvals/${p.approvalId}/execute`, { code: "ABCD2345" });
+    expect(r).toMatchObject({ status: 503, body: { code: "agents-disabled" } });
+  });
+});
+
+describe("token scope", () => {
+  it("allows a listed tool in a listed stage and denies another tool with 403 scope", async () => {
+    const f = await agentFixture();
+    const token = await f.scoped("planner", ["plan_run", "run_status"], ["dev"]);
+    expect((await f.as("POST", "runs/plan", { secretId: "dev-hex" }, { token })).status).toBe(200);
+    expect((await f.as("GET", "runs/dev-hex", undefined, { token })).status).toBe(200);
+    const denied = await f.as("POST", "runs", { secretId: "dev-hex" }, { token });
+    expect(denied).toMatchObject({ status: 403, body: { code: "scope" } });
+    expect(denied.body.error).toMatch(/Werkzeug/);
+    expect(f.audit.entries.at(-1)).toMatchObject({ tool: "start_run", outcome: "denied" });
+  });
+
+  it("denies a stage the token does not list with 403 scope, for reads and writes", async () => {
+    const f = await agentFixture();
+    const token = await f.scoped("dev-only", ["*"], ["dev"]);
+    expect((await f.as("POST", "runs/plan", { secretId: "prod-hex" }, { token })).body).toMatchObject({ code: "scope" });
+    expect((await f.as("POST", "runs", { secretId: "prod-hex" }, { token })).body).toMatchObject({ code: "scope" });
+    expect((await f.as("POST", "variables/v-prod/apply", {}, { token })).body).toMatchObject({ code: "scope" });
+    expect((await f.as("POST", "runs", { secretId: "dev-hex" }, { token })).status).toBe(200);
+  });
+
+  it("a token with the tool but without the tool in a mutating route cannot start a run through execute either", async () => {
+    const f = await agentFixture({ policy: POLICY_CODE });
+    const p = await pendingProdRun(f);
+    const token = await f.scoped("exec-only", ["execute_approval"], ["*"]);
+    // The approval belongs to the legacy token (token name is part of the identity): a different token cannot execute it.
+    expect((await f.as("POST", `approvals/${p.approvalId}/execute`, { code: "ABCD2345" }, { token })).status).toBe(404);
+  });
+
+  it("an agent token for every tool and stage still meets the stage policy: production asks for an approval", async () => {
+    const f = await agentFixture();
+    const token = await f.scoped("all", ["*"], ["*"]);
+    expect((await f.as("POST", "runs", { secretId: "prod-hex" }, { token })).status).toBe(202);
+  });
+});
+
+describe("read routes", () => {
+  it("GET policy describes the resolved policy", async () => {
+    const f = await agentFixture({ policy: POLICY_CODE });
+    const r = await f.as("GET", "policy");
+    expect(r.body).toMatchObject({ enabled: true, liveApproval: "code", directStages: expect.arrayContaining(["dev"]) });
+  });
+
+  it("GET audit filters by item key, agent name and limit; bad queries are 400", async () => {
+    const f = await agentFixture();
+    await f.as("POST", "runs", { secretId: "dev-hex" }, { headers: { "x-item-key": "SD-1" } });
+    await f.as("POST", "runs", { secretId: "dev-hex" }, { headers: { "x-item-key": "SD-2", "x-agent-name": "codex" } });
+    expect((await f.as("GET", "audit")).body).toHaveLength(2);
+    expect((await f.as("GET", "audit?item=SD-1")).body.map((e: { itemKey: string }) => e.itemKey)).toEqual(["SD-1"]);
+    expect((await f.as("GET", "audit?agent=codex")).body.map((e: { agentName: string }) => e.agentName)).toEqual(["codex"]);
+    expect((await f.as("GET", "audit?limit=1")).body).toHaveLength(1);
+    expect(await f.as("GET", "audit?limit=abc")).toMatchObject({ status: 400, body: { error: "Feld ungueltig: limit" } });
+    expect(await f.as("GET", "audit?x=1")).toMatchObject({ status: 400, body: { error: "Feld nicht erlaubt: x" } });
+  });
+
+  it("GET audit says so when the log cannot be read", async () => {
+    const f = await agentFixture();
+    delete (f.rt as { audit?: unknown }).audit;
+    expect((await f.as("GET", "audit")).status).toBe(403);
+  });
+
+  it("GET runs/:secretId returns the run state; a manual secret waits for a human", async () => {
+    const f = await agentFixture();
+    expect((await f.as("GET", "runs/dev-hex")).body).toMatchObject({ secretId: "dev-hex", state: "idle", reason: null });
+    expect((await f.as("GET", "runs/dev-manual")).body).toMatchObject({ state: "waiting-human", reason: "paste-in" });
+  });
+
+  it("GET evidence/:secretId/:reportId returns the report of a review", async () => {
+    const f = await agentFixture();
+    const rv = await devReview(f);
+    const done = await f.as("POST", `reviews/${rv.id}/confirm`, { ticks: rv.ticks });
+    expect(done.status).toBe(200);
+    const report = await f.as("GET", `evidence/dev-hex/${rv.reportId}`);
+    expect(report.status).toBe(200);
+    expect(report.body).toMatchObject({ id: rv.reportId });
+    expect((await f.as("GET", "evidence/dev-hex/nope")).status).toBeGreaterThanOrEqual(400);
+  });
+});
+
+describe("runs and reviews", () => {
+  it("POST runs/plan returns the plan and runs a dry run only", async () => {
+    const f = await agentFixture();
+    expect((await f.as("POST", "runs/plan", { secretId: "dev-hex" })).body).toMatchObject({ status: "dry-run" });
+    expect(await f.as("POST", "runs/plan", {})).toMatchObject({ status: 400, body: { error: "Feld fehlt: secretId" } });
+    expect(await f.as("POST", "runs/plan", { secretId: "nope" })).toMatchObject({ status: 400 });
+  });
+
+  it("POST runs in a direct stage starts the run now (200) and leaves a review", async () => {
+    const f = await agentFixture();
+    const r = await f.as("POST", "runs", { secretId: "dev-hex", reason: "rotation" });
+    expect(r).toMatchObject({ status: 200, body: { status: "awaiting-review", issuance: { secretId: "dev-hex" } } });
+    expect(r.text).not.toMatch(/made_up_issued_value/);
+  });
+
+  it("POST runs in production answers 202 with the pending approval and does nothing yet", async () => {
+    const f = await agentFixture({ policy: POLICY_CODE });
+    const p = await pendingProdRun(f);
+    expect(p).toMatchObject({ status: "pending-approval", stage: "production", targets: ["prod-hex"], approvalMode: "code" });
+    expect(p.summary).toMatch(/production/);
+    expect(f.audit.entries.map((e) => e.outcome)).toEqual(["pending-approval"]);
+  });
+
+  it("answers 409 run-in-progress with the state when a browser run already holds the browser", async () => {
+    const f = await agentFixture();
+    vi.spyOn(f.rt.automation, "isBrowserProvider").mockReturnValue(true);
+    vi.spyOn(f.rt.automation, "isBusy").mockReturnValue(true);
+    const r = await f.as("POST", "runs", { secretId: "dev-hex" });
+    expect(r).toMatchObject({ status: 409, body: { code: "run-in-progress", state: "running" } });
+    expect(r.body.error).toMatch(/Browser-Lauf/);
+    const english = await f.as("POST", "runs", { secretId: "dev-hex" }, { headers: { "x-secret-desk-lang": "en" } });
+    expect(english.body.error).toBe("A browser run is already in progress. Only one at a time.");
+  });
+
+  it("POST runs/:secretId/cancel is refused for a run the agent did not start", async () => {
+    const f = await agentFixture();
+    const r = await f.as("POST", "runs/dev-hex/cancel", {});
+    expect(r).toMatchObject({ status: 403 });
+    expect(await f.as("POST", "runs/dev-hex/cancel", { x: 1 })).toMatchObject({ status: 400 });
+  });
+
+  it("POST reviews/:id/confirm writes to the targets and records the agent; unknown ticks and force are refused", async () => {
+    const f = await agentFixture();
+    const rv = await devReview(f);
+    expect(await f.as("POST", `reviews/${rv.id}/confirm`, { ticks: ["made-up"] })).toMatchObject({ status: 403 });
+    expect(await f.as("POST", `reviews/${rv.id}/confirm`, { ticks: rv.ticks, force: true })).toMatchObject({ status: 400, body: { error: "Feld nicht erlaubt: force" } });
+    expect(await f.as("POST", `reviews/${rv.id}/confirm`, {})).toMatchObject({ status: 400, body: { error: "Feld fehlt: ticks" } });
+    expect(await f.as("POST", `reviews/${rv.id}/confirm`, { ticks: "all" })).toMatchObject({ status: 400, body: { error: "Feld ungueltig: ticks" } });
+    expect(await f.as("POST", `reviews/${rv.id}/confirm`, { ticks: [1] })).toMatchObject({ status: 400 });
+    const done = await f.as("POST", `reviews/${rv.id}/confirm`, { ticks: rv.ticks, note: "looks right" });
+    expect(done.status).toBe(200);
+    expect(done.text).not.toMatch(/made_up_issued_value/);
+    expect(await f.as("POST", `reviews/${rv.id}/confirm`, { ticks: rv.ticks })).toMatchObject({ status: 404, body: { code: "issuance-gone" } });
+  });
+
+  it("POST reviews/:id/write-targets is the same operation under its own tool name", async () => {
+    const f = await agentFixture();
+    const rv = await devReview(f);
+    const token = await f.scoped("confirm-only", ["confirm_review"], ["*"]);
+    expect((await f.as("POST", `reviews/${rv.id}/write-targets`, { ticks: rv.ticks }, { token })).body).toMatchObject({ code: "scope" });
+    expect((await f.as("POST", `reviews/${rv.id}/write-targets`, { ticks: rv.ticks })).status).toBe(200);
+    expect(f.audit.entries.map((e) => e.tool)).toContain("write_targets");
+  });
+
+  it("POST reviews/:id/reject discards the review (note optional, strict fields)", async () => {
+    const f = await agentFixture();
+    const rv = await devReview(f);
+    expect(await f.as("POST", `reviews/${rv.id}/reject`, { reason: "x" })).toMatchObject({ status: 400 });
+    expect(await f.as("POST", `reviews/${rv.id}/reject`, { note: "" })).toMatchObject({ status: 400 });
+    expect((await f.as("POST", `reviews/${rv.id}/reject`, { note: "not needed" })).status).toBe(200);
+    const again = await devReview(f);
+    expect((await f.as("POST", `reviews/${again.id}/reject`)).status).toBe(200);
+  });
+
+  it("POST secrets/:id/renew renews a secret of a direct stage and asks for an approval in production", async () => {
+    const f = await agentFixture();
+    expect((await f.as("POST", "secrets/dev-hex/renew", { reason: "rotation" })).body).toMatchObject({ status: "awaiting-review" });
+    expect((await f.as("POST", "secrets/prod-hex/renew", {})).status).toBe(202);
+    expect(await f.as("POST", "secrets/dev-hex/renew", { value: "x" })).toMatchObject({ status: 400, body: { error: "Feld nicht erlaubt: value" } });
+    expect(await f.as("POST", "secrets/dev-manual/renew", {})).toMatchObject({ status: 403 });
+  });
+
+  it("POST secrets/:id/revoke needs a user approval in every stage and checks that the review is of that secret", async () => {
+    const f = await agentFixture();
+    const rv = await devReview(f, "dev-revokable");
+    expect(await f.as("POST", "secrets/dev-hex/revoke", { reviewId: rv.id })).toMatchObject({ status: 400, body: { error: "Die Pruefung gehoert nicht zu diesem Secret." } });
+    expect(await f.as("POST", "secrets/dev-revokable/revoke", {})).toMatchObject({ status: 400, body: { error: "Feld fehlt: reviewId" } });
+    expect(await f.as("POST", "secrets/dev-revokable/revoke", { reviewId: "gone" })).toMatchObject({ status: 404, body: { code: "issuance-gone" } });
+    const pending = await f.as("POST", "secrets/dev-revokable/revoke", { reviewId: rv.id, note: "wrong value" });
+    expect(pending).toMatchObject({ status: 202, body: { status: "pending-approval", stage: "dev" } });
+  });
+});
+
+describe("variables, sync and team", () => {
+  it("POST variables/:id/apply sets a dev variable now and asks for an approval for production", async () => {
+    const f = await agentFixture();
+    expect((await f.as("POST", "variables/v-dev/apply", { reason: "setup" })).status).toBe(200);
+    expect((await f.as("POST", "variables/v-dev/apply")).status).toBe(200);
+    expect((await f.as("POST", "variables/v-prod/apply", { acknowledgedPublic: true })).status).toBe(202);
+    expect(await f.as("POST", "variables/v-dev/apply", { acknowledgedPublic: "yes" })).toMatchObject({ status: 400, body: { error: "Feld ungueltig: acknowledgedPublic" } });
+    expect(await f.as("POST", "variables/%/apply", {})).toMatchObject({ status: 400, body: { error: "Feld ungueltig: id" } });
+  });
+
+  it("the portal keeps its own apply route: a human sets the variable at once, the agent route is the v2 one", async () => {
+    const f = await agentFixture();
+    expect((await f.ui("POST", "variables/v-dev/apply", {})).status).toBe(200);
+    expect((await f.ui("POST", "variables/v-prod/apply", {})).status).toBe(200);
+  });
+
+  it("POST sync returns the plan for dryRun, writes selected dev lines, asks for an approval for production lines", async () => {
+    const f = await agentFixture();
+    const plan = await f.as("POST", "sync", { dryRun: true });
+    expect(plan.body).toMatchObject({ status: "dry-run", hasProduction: true });
+    const lines = plan.body.lines as { key: string; stage: string; action: string }[];
+    const dev = lines.find((l) => l.stage === "dev" && l.action !== "skip")!;
+    const prod = lines.find((l) => l.stage === "production" && l.action !== "skip")!;
+    expect((await f.as("POST", "sync", { keys: [dev.key] })).body).toMatchObject({ status: "synced" });
+    expect((await f.as("POST", "sync", { keys: [prod.key], repo: "acme-app" })).status).toBe(202);
+    expect(await f.as("POST", "sync", { dryRun: "yes" })).toMatchObject({ status: 400 });
+    expect(await f.as("POST", "sync", { keys: "all" })).toMatchObject({ status: 400 });
+    expect(await f.as("POST", "sync", { keys: ["made-up"] })).toMatchObject({ status: 403 });
+    expect(await f.as("POST", "sync", { value: "x" })).toMatchObject({ status: 400 });
+  });
+
+  it("POST team/pull and team/push reach the team sync; replace is human only and other resolutions are 400", async () => {
+    const f = await agentFixture();
+    expect(await f.as("POST", "team/pull", { resolution: "replace" })).toMatchObject({ status: 403 });
+    expect(await f.as("POST", "team/pull", { resolution: "keep-local" })).toMatchObject({ status: 400, body: { error: "Feld ungueltig: resolution" } });
+    expect(await f.as("POST", "team/pull", { resolution: 1 })).toMatchObject({ status: 400 });
+    expect(await f.as("POST", "team/pull", { x: 1 })).toMatchObject({ status: 400 });
+    // No team sync is configured in the fixture: the call reaches the runtime and fails there, not in the router.
+    expect((await f.as("POST", "team/pull", { resolution: "merge" })).status).toBeGreaterThanOrEqual(400);
+    expect((await f.as("POST", "team/pull", {})).status).toBeGreaterThanOrEqual(400);
+    expect((await f.as("POST", "team/push", {})).status).toBeGreaterThanOrEqual(400);
+    expect(await f.as("POST", "team/push", { x: 1 })).toMatchObject({ status: 400 });
+  });
+});
+
+describe("approvals", () => {
+  it("lists and shows the approvals of the calling agent only, never with code or hash", async () => {
+    const f = await agentFixture({ policy: POLICY_CODE });
+    const p = await pendingProdRun(f);
+    const list = await f.as("GET", "approvals");
+    expect(list.body).toHaveLength(1);
+    expect(list.body[0]).toMatchObject({ id: p.approvalId, state: "pending", approvalMode: "code", used: false });
+    expect(Object.keys(list.body[0]).sort()).toEqual(["action", "approvalMode", "createdAt", "expiresAt", "id", "result", "stage", "state", "summary", "targets", "used"]);
+    expect((await f.as("GET", `approvals/${p.approvalId}`)).body.id).toBe(p.approvalId);
+    expect((await f.as("GET", "approvals", undefined, { headers: { "x-agent-name": "codex" } })).body).toEqual([]);
+    expect(await f.as("GET", "approvals/nope")).toMatchObject({ status: 404, body: { code: "approval-not-found" } });
+    expect((await f.as("GET", `approvals/${p.approvalId}`, undefined, { headers: { "x-agent-name": "codex" } })).status).toBe(404);
+    expect(await f.as("GET", "approvals/%")).toMatchObject({ status: 400 });
+  });
+
+  it("the full production flow: ask (202), the human shows the code, the agent executes with it (200), once", async () => {
+    const f = await agentFixture({ policy: POLICY_CODE });
+    const p = await pendingProdRun(f);
+    expect(await f.as("POST", `approvals/${p.approvalId}/execute`, {})).toMatchObject({ status: 403 });
+    expect(await f.as("POST", `approvals/${p.approvalId}/execute`, { code: "ABCD2345" })).toMatchObject({ status: 403 });
+    const shown = await f.ui("POST", `approvals/${p.approvalId}/reveal-code`, {});
+    expect(shown.status).toBe(200);
+    expect(shown.body.code).toMatch(/^[A-HJ-KM-NP-Z2-9]{8}$/);
+    const done = await f.as("POST", `approvals/${p.approvalId}/execute`, { code: shown.body.code });
+    expect(done).toMatchObject({ status: 200, body: { status: "executed", approvalId: p.approvalId, action: "issue" } });
+    expect(done.text).not.toContain(shown.body.code);
+    expect(await f.as("POST", `approvals/${p.approvalId}/execute`, { code: shown.body.code })).toMatchObject({ status: 403 });
+    expect(await f.as("POST", "approvals/nope/execute", { code: "ABCD2345" })).toMatchObject({ status: 404, body: { code: "approval-not-found" } });
+    expect(await f.as("POST", `approvals/${p.approvalId}/execute`, { code: 5 })).toMatchObject({ status: 400 });
+    expect(await f.as("POST", `approvals/${p.approvalId}/execute`, { code: "x", approved: true })).toMatchObject({ status: 400 });
+  });
+
+  it("the portal mode: the human decides in the portal, the agent executes without a code", async () => {
+    const f = await agentFixture({ policy: "  agents:\n    liveApproval: portal\n" });
+    const p = await pendingProdRun(f);
+    expect((await f.as("POST", `approvals/${p.approvalId}/execute`, {})).status).toBe(403);
+    expect((await f.ui("POST", `approvals/${p.approvalId}/approve`)).status).toBe(200);
+    expect((await f.as("POST", `approvals/${p.approvalId}/execute`, {})).body).toMatchObject({ status: "executed" });
+  });
+});
+
+describe("the one-time code stays with the human", () => {
+  it("reveal-code needs the portal session, is human only and has strict input", async () => {
+    const f = await agentFixture({ policy: POLICY_CODE });
+    const p = await pendingProdRun(f);
+    const bare = await f.call(new Request(`http://127.0.0.1:4747/api/ui/approvals/${p.approvalId}/reveal-code`, { method: "POST", headers: { host: "127.0.0.1:4747", origin: "http://127.0.0.1:4747", "content-type": "application/json" }, body: "{}" }));
+    expect(bare.status).toBe(401);
+    expect((await f.as("POST", `approvals/${p.approvalId}/reveal-code`, {})).status).toBe(404);
+    expect(await f.ui("POST", `approvals/${p.approvalId}/reveal-code`, { x: 1 })).toMatchObject({ status: 400 });
+    expect(await f.ui("POST", "approvals/nope/reveal-code", {})).toMatchObject({ status: 404, body: { code: "approval-not-found" } });
+    expect(await f.ui("POST", "approvals/%/reveal-code", {})).toMatchObject({ status: 400 });
+    const ok = await f.call(new Request(`http://127.0.0.1:4747/api/ui/approvals/${p.approvalId}/reveal-code`, { method: "POST", headers: { host: "127.0.0.1:4747", origin: "http://127.0.0.1:4747", cookie: `sd_session=${f.deps.session.cookie}`, "x-secret-desk-csrf": f.deps.session.csrf, "content-type": "application/json" }, body: "{}" }));
+    expect(ok.status).toBe(200);
+    expect(ok.body).toMatchObject({ approvalId: p.approvalId });
+  });
+
+  it("a response of reveal-code is not cached and refuses an approval without a code", async () => {
+    const f = await agentFixture({ policy: "  agents:\n    liveApproval: portal\n" });
+    const p = await pendingProdRun(f);
+    expect((await f.ui("POST", `approvals/${p.approvalId}/reveal-code`, {})).status).toBe(403);
+    const f2 = await agentFixture({ policy: POLICY_CODE });
+    const p2 = await pendingProdRun(f2);
+    const { uiRequest } = await import("./helpers/router-fixture.js");
+    const { route } = await import("../src/server/router.js");
+    const res = await route(uiRequest(f2.deps, "POST", `approvals/${p2.approvalId}/reveal-code`, {}), f2.deps);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+  });
+
+  it("no response of any agent route carries the code or a hash of it", async () => {
+    const f = await agentFixture({ policy: POLICY_CODE });
+    const p = await pendingProdRun(f);
+    const shown = await f.ui("POST", `approvals/${p.approvalId}/reveal-code`, {});
+    const code = shown.body.code as string;
+    const bodies: string[] = [];
+    const seen = async (r: Promise<{ text: string }>) => {
+      bodies.push((await r).text);
+    };
+    await seen(f.as("GET", "approvals"));
+    await seen(f.as("GET", `approvals/${p.approvalId}`));
+    await seen(f.as("GET", "policy"));
+    await seen(f.as("GET", "audit?limit=500"));
+    await seen(f.as("POST", `approvals/${p.approvalId}/execute`, { code: "WRONG234" }));
+    await seen(f.as("POST", `approvals/${p.approvalId}/execute`, { code }));
+    await seen(f.as("POST", `approvals/${p.approvalId}/execute`, { code }));
+    await seen(f.as("GET", "approvals"));
+    await seen(f.as("GET", "runs/prod-hex"));
+    await seen(f.as("POST", "runs", { secretId: "prod-hex" }));
+    expect(bodies.length).toBeGreaterThan(8);
+    for (const b of bodies) {
+      expect(b).not.toContain(code);
+      expect(b).not.toMatch(/\b[0-9a-f]{64}\b/);
+      expect(b).not.toMatch(/codeHash|salt/i);
+    }
+    // The audit log never holds the code either.
+    expect(JSON.stringify(f.audit.entries)).not.toContain(code);
+  });
+});

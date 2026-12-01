@@ -58,7 +58,7 @@ export type RunStartResult = Extract<IssuanceRequestResult, { status: "awaiting-
 
 /** A second browser run was asked for while one holds the browser (`409 run-in-progress`). */
 export class RunInProgressError extends PolicyError {
-  readonly code = "run-in-progress";
+  override readonly code = "run-in-progress";
   constructor() {
     super("Es laeuft schon ein Browser-Lauf. Immer nur einer gleichzeitig.");
     this.name = "RunInProgressError";
@@ -134,7 +134,7 @@ async function gate(rt: Runtime, actor: Actor, tool: string): Promise<void> {
   const decision = decideAgentAction(rt, actor, { tool });
   if (decision.decision === "deny") {
     await auditDenied(rt, actor, tool, undefined, [], decision.reason);
-    throw new PolicyError(decision.reason);
+    throw new PolicyError(decision.reason, decision.code);
   }
 }
 
@@ -180,7 +180,7 @@ async function perform<T>(rt: Runtime, actor: Actor, spec: Spec<T>): Promise<T |
   const decision = spec.decision ?? decideAgentAction(rt, actor, { tool: spec.tool, stage: spec.stage });
   if (decision.decision === "deny") {
     await auditDenied(rt, actor, spec.tool, spec.stage, spec.targetIds, decision.reason);
-    throw new PolicyError(decision.reason);
+    throw new PolicyError(decision.reason, decision.code);
   }
   if (decision.decision === "approval") return requestApproval(rt, actor, spec, await spec.request!());
   await recordAudit(rt, actor, { tool: spec.tool, stage: spec.stage, targetIds: spec.targetIds, outcome: "ok" });
@@ -198,7 +198,7 @@ async function readOp<T>(rt: Runtime, actor: Actor, spec: { tool: string; stage?
     const decision = decideAgentAction(rt, actor, { tool: spec.tool, stage: spec.stage });
     if (decision.decision === "deny") {
       await auditDenied(rt, actor, spec.tool, spec.stage, spec.targetIds, decision.reason);
-      throw new PolicyError(decision.reason);
+      throw new PolicyError(decision.reason, decision.code);
     }
   }
   return spec.run();
@@ -593,7 +593,7 @@ export async function getAgentApproval(rt: Runtime, actor: Actor, approvalId: st
     run: () => {
       rt.approvals.expireDue();
       const a = rt.approvals.get(approvalId);
-      if (!a || !a.agent || actor.kind !== "agent" || !sameAgent(a.agent, agentIdentityOf(actor))) throw new PolicyError(`Anfrage nicht gefunden: ${approvalId}`);
+      if (!a || !a.agent || actor.kind !== "agent" || !sameAgent(a.agent, agentIdentityOf(actor))) throw new PolicyError(`Anfrage nicht gefunden: ${approvalId}`, "approval-not-found");
       return agentApprovalView(a);
     },
   });
@@ -615,7 +615,7 @@ export async function revealApprovalCode(rt: Runtime, actor: Actor, approvalId: 
   if (actor.kind !== "human") throw new PolicyError("Den Freigabe-Code zeigt nur ein Mensch im Portal.");
   rt.approvals.expireDue();
   const a = rt.approvals.get(approvalId);
-  if (!a) throw new PolicyError(`Anfrage nicht gefunden: ${approvalId}`);
+  if (!a) throw new PolicyError(`Anfrage nicht gefunden: ${approvalId}`, "approval-not-found");
   if (a.state !== "pending" || a.approvalMode !== "code") throw new PolicyError("Fuer diese Anfrage gibt es keinen Code.");
   await authorize(rt, { actor, action: "approval.resolve", subject: { approvalId, requestedBy: a.requestedBy, requestedByRef: a.requestedByRef } });
   const shown = rt.approvals.showCode(approvalId);
@@ -639,19 +639,19 @@ const NOT_USABLE: Readonly<Record<string, string>> = Object.freeze({
  */
 export async function executeApproval(rt: Runtime, actor: Actor, input: { approvalId: string; code?: string }): Promise<ExecuteApprovalResult> {
   if (actor.kind !== "agent") throw new PolicyError("Freigaben fuehrt ein Agent aus. Ein Mensch gibt sie im Portal frei.");
-  const deny = async (message: string, a?: Approval): Promise<never> => {
+  const deny = async (message: string, a?: Approval, code?: string): Promise<never> => {
     await auditDenied(rt, actor, a?.tool ?? "execute_approval", a?.stage, a?.targetIds ?? [], message);
-    throw new PolicyError(message);
+    throw new PolicyError(message, code);
   };
   const first = decideAgentAction(rt, actor, { tool: "execute_approval" });
-  if (first.decision === "deny") return deny(first.reason);
+  if (first.decision === "deny") return deny(first.reason, undefined, first.code);
   rt.approvals.expireDue();
   const a = rt.approvals.get(input.approvalId);
-  if (!a || a.approvalMode === undefined || !a.agent || !sameAgent(a.agent, agentIdentityOf(actor))) return deny(`Anfrage nicht gefunden: ${input.approvalId}`);
+  if (!a || a.approvalMode === undefined || !a.agent || !sameAgent(a.agent, agentIdentityOf(actor))) return deny(`Anfrage nicht gefunden: ${input.approvalId}`, undefined, "approval-not-found");
   if (a.used) return deny("Die Freigabe wurde schon benutzt.", a);
   if (a.state !== "pending" && a.state !== "approved") return deny(NOT_USABLE[a.state]!, a);
   const again = decideAgentAction(rt, actor, { tool: a.tool!, stage: a.stage });
-  if (again.decision === "deny") return deny(again.reason, a);
+  if (again.decision === "deny") return deny(again.reason, a, again.code);
   if (a.state === "pending") {
     if (a.approvalMode === "portal") return deny("Der Nutzer hat die Freigabe im Portal noch nicht erteilt.", a);
     if (a.approvalMode === "chat") {

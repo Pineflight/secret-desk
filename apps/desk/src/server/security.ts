@@ -118,6 +118,14 @@ export function agentTokenPath(home: string | undefined): string {
 }
 
 /**
+ * The folder of the scoped agent tokens (`agent-tokens.json` and the `agent-tokens/<name>.token` files, see `AgentTokenStore`):
+ * the value of `SECRET_DESK_AGENT_TOKENS_DIR`, else the folder of the legacy token file (`~/.secret-desk`; in Docker `$HOME` is `/data`).
+ */
+export function agentTokensDir(legacyTokenFile: string, env: Record<string, string | undefined> = process.env): string {
+  return env["SECRET_DESK_AGENT_TOKENS_DIR"]?.trim() || dirname(legacyTokenFile);
+}
+
+/**
  * Liest den Agenten-Token oder legt ihn an (Modus 600). Ist die Datei zu offen, wird sie auf 600 gesetzt. Windows hat keine POSIX-Modi
  * (ein Auslesen liefert immer 666): dort wird weder gewarnt noch behauptet, der Modus sei gesetzt; geschuetzt ist die Datei durch die
  * Zugriffsrechte des Benutzerprofil-Ordners.

@@ -876,6 +876,7 @@ const EXACT_ENTRIES: ReadonlyArray<readonly [string, string]> = [
   // Agent actions v2 (SD-129)
   ["Ersetzen des Inventars durch die Team-Datei darf nur ein Mensch im Portal.", "Replacing the inventory with the team file is for a human only, in the portal."],
   ["Es laeuft schon ein Browser-Lauf. Immer nur einer gleichzeitig.", "A browser run is already in progress. Only one at a time."],
+  ["Die Pruefung gehoert nicht zu diesem Secret.", "The review does not belong to this secret."],
   ["Zeige dem Nutzer die Zusammenfassung und frage ihn. Der Nutzer liest den Einmal-Code im Portal (Reiter Freigaben) und nennt ihn dir. Dann rufe execute_approval mit approvalId und code auf.", "Show the user the summary and ask. The user reads the one-time code in the portal (tab Approvals) and tells it to you. Then call execute_approval with approvalId and code."],
   ["Zeige dem Nutzer die Zusammenfassung und frage ihn. Der Nutzer gibt die Anfrage im Portal frei (Reiter Freigaben). Dann rufe execute_approval mit approvalId auf.", "Show the user the summary and ask. The user approves the request in the portal (tab Approvals). Then call execute_approval with approvalId."],
   ["Zeige dem Nutzer die Zusammenfassung und frage ihn im Chat. Nach seinem Ja rufe execute_approval mit approvalId auf.", "Show the user the summary and ask in the chat. After the user says yes, call execute_approval with approvalId."],
@@ -1244,6 +1245,7 @@ const PATTERN_ENTRIES: ReadonlyArray<PatternEntry> = [
   [/^Platzhalter "(.*)"$/, "Placeholder \"$1\""],
   [/^Feld fehlt: (.+)$/, "Field missing: $1"],
   [/^Feld nicht erlaubt: (.+)$/, "Field not allowed: $1"],
+  [/^Feld ungueltig: (.+)$/, "Field invalid: $1"],
   [/^(.+): Die Stage (.+?) darf hier nicht ausgestellt werden\.$/, "$1: stage $2 may not be issued here."],
   [/^Host "(.+?)" ist nicht erlaubt: nur \*\.grafana\.net oder providers\.grafana\.allowedHosts in der Konfiguration$/, "Host \"$1\" is not allowed: only *.grafana.net or providers.grafana.allowedHosts in the configuration"],
   [/^Agenten legen Eintraege nur in Stages der Art dev an \(Stage (.+?)\)\. Stage angeben\.$/, "Agents only create entries in stages of kind dev (stage $1). Specify a stage."],
