@@ -64,6 +64,23 @@ const CASES: [string, Record<string, unknown>, Call][] = [
   ["desk_get_approval", { id: "ap1" }, ["GET", "/approvals/ap1", undefined]],
   ["desk_export_dev_env", { repo: "web", path: "/work/.env" }, ["POST", "/env-export", { repo: "web", path: "/work/.env" }]],
   ["desk_team_export", {}, ["GET", "/team-export", undefined]],
+  ["desk_agent_policy", {}, ["GET", "/policy", undefined]],
+  ["desk_audit_log", { itemKey: "SD-129", limit: 20 }, ["GET", "/audit?item=SD-129&limit=20", undefined]],
+  ["desk_list_approvals", {}, ["GET", "/approvals", undefined]],
+  ["desk_execute_approval", { approvalId: "ap 1", code: "K7M2QX9P" }, ["POST", "/approvals/ap%201/execute", { code: "K7M2QX9P" }]],
+  ["desk_plan_run", { secretId: "web-key", itemKey: "SD-1" }, ["POST", "/runs/plan", { secretId: "web-key" }]],
+  ["desk_start_run", { secretId: "web-key", reason: "expires soon" }, ["POST", "/runs", { secretId: "web-key", reason: "expires soon" }]],
+  ["desk_run_status", { secretId: "web key" }, ["GET", "/runs/web%20key", undefined]],
+  ["desk_cancel_run", { secretId: "web-key" }, ["POST", "/runs/web-key/cancel", {}]],
+  ["desk_confirm_review", { reviewId: "r1", ticks: ["fingerprint", "scope"], note: "ok", reason: "checked" }, ["POST", "/reviews/r1/confirm", { ticks: ["fingerprint", "scope"], note: "ok" }]],
+  ["desk_reject_review", { reviewId: "r1", note: "wrong scope" }, ["POST", "/reviews/r1/reject", { note: "wrong scope" }]],
+  ["desk_write_targets", { reviewId: "r1" }, ["POST", "/reviews/r1/write-targets", undefined]],
+  ["desk_renew", { secretId: "web-key", reason: "r" }, ["POST", "/secrets/web-key/renew", { reason: "r" }]],
+  ["desk_revoke", { secretId: "web-key", reviewId: "r1" }, ["POST", "/secrets/web-key/revoke", { reviewId: "r1" }]],
+  ["desk_sync_to_github", { repo: "web", keys: ["A"], dryRun: false }, ["POST", "/sync", { dryRun: false, repo: "web", keys: ["A"] }]],
+  ["desk_team_pull", { resolution: "keep-local" }, ["POST", "/team/pull", { resolution: "keep-local" }]],
+  ["desk_team_push", {}, ["POST", "/team/push", {}]],
+  ["desk_get_evidence", { secretId: "web-key", reportId: "rep 1" }, ["GET", "/evidence/web-key/rep%201", undefined]],
 ];
 
 describe("MCP server", () => {

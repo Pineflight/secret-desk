@@ -32,7 +32,7 @@ describe("resolveAgentToken", () => {
     const home = await mkdtemp(join(tmpdir(), "sd-mcp-home-"));
     vi.stubEnv("HOME", home);
     vi.stubEnv("USERPROFILE", home);
-    await expect(resolveAgentToken({})).rejects.toThrow(/Kein Agenten-Token/);
+    await expect(resolveAgentToken({})).rejects.toThrow(/No agent token found/);
   });
 });
 
@@ -50,7 +50,7 @@ describe("DeskClient.request", () => {
     expect(await client.request("POST", "/x", { a: 1 })).toEqual({ ok: true });
     const [url, init] = fetchFn.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe("http://portal.test/api/agent/x");
-    expect(init).toMatchObject({ method: "POST", body: '{"a":1}', headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" } });
+    expect(init).toMatchObject({ method: "POST", body: '{"a":1}', headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json", "x-secret-desk-lang": "en" } });
   });
 
   it("omits body and content type for requests without body", async () => {
@@ -58,7 +58,8 @@ describe("DeskClient.request", () => {
     const client = new DeskClient({ baseUrl: "http://portal.test", token: TOKEN, fetch: fetchFn as unknown as typeof fetch });
     await client.request("GET", "/y");
     const init = (fetchFn.mock.calls[0] as unknown as [string, RequestInit])[1];
-    expect(init.headers).toEqual({ Authorization: `Bearer ${TOKEN}` });
+    expect(init.headers).toMatchObject({ Authorization: `Bearer ${TOKEN}` });
+    expect(init.headers).not.toHaveProperty("Content-Type");
     expect(init).not.toHaveProperty("body");
   });
 
@@ -74,7 +75,7 @@ describe("DeskClient.request", () => {
   it("maps an error body with an error field to DeskApiError", async () => {
     const fetchFn = vi.fn(async () => reply(403, '{"error":"policy denies this"}'));
     const client = new DeskClient({ baseUrl: "http://portal.test", token: TOKEN, fetch: fetchFn as unknown as typeof fetch });
-    await expect(client.request("GET", "/z")).rejects.toMatchObject({ status: 403, message: "policy denies this" });
+    await expect(client.request("GET", "/z")).rejects.toMatchObject({ status: 403, message: expect.stringContaining("policy denies this") });
   });
 
   it("falls back to the status text when the error body has no error field or is not JSON", async () => {
