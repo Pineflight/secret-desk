@@ -44,7 +44,7 @@ async function load(id: Service): Promise<Recipe> {
 
 const vars = (id: Service, over: Record<string, string> = {}) => ({ ...VARS, keyName: NAME, keyIdEntry: "my-app-key-id", teamIdEntry: "my-team-id", ...SERVICES[id].recipeParams, ...over });
 
-const DOWNLOAD = 'button "/^(Download|Laden|Herunterladen)$/i"';
+const DOWNLOAD = 'button "/^(Download|Laden|Herunterladen)( .*)?$/i"';
 const CONTINUE = 'button "/^(Continue|Weiter)$/i"';
 const REGISTER = 'button "/^(Register|Registrieren)$/i"';
 // The row of the APNs service after Save (the push recipe waits for it; the sign-in recipe has no such wait).
