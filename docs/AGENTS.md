@@ -148,7 +148,7 @@ Providers that create their value through a browser window (id `<recipe>-browser
 
 ## Agent actions v2 (design, SD-129)
 
-Status: **proposal, not yet implemented.** Today's sections above describe the metadata-only interface; this section describes the target. The owner confirms the policy before code is written.
+Status: **policy approved by the owner on 2026-12-01 (production like staging, plus a user approval); implementation in progress.** Today's sections above describe the metadata-only interface; this section describes the target. The owner confirms the policy before code is written.
 
 ### Goal
 
@@ -159,29 +159,46 @@ A Claude agent runs a complete secret-management flow through MCP tools: plan, s
 | Asset | Threat | Control |
 |---|---|---|
 | Secret values (browser downloads, vault, `.env`) | Agent reads or exfiltrates a value | No tool input or output carries a value. Values stay in runtime memory and the target. `desk_set_variable_value` is limited to non-secret variables (existing detector). Paste-in (`manual-value`) is human-only, no agent token scope can grant it. |
-| Production targets | Prompt-injected or confused agent writes or revokes in production | Per-stage policy: in production the agent may plan and start runs; confirm, write, revoke, delete need a human approval or a recorded release order. |
+| Production targets | Prompt-injected or confused agent writes or revokes in production | Per-stage policy: in production every confirm, write and sync needs a single-use user approval (code or portal decision, see Approval flow); revoke and delete need one in every stage. |
 | Agent token | Token leak gives full access | Scoped tokens: allow-list of tools and stages, expiry, own file, never printed, hashed at rest on the portal, revocable. The legacy full agent token keeps working on localhost only. |
 | Review confirmation | Agent rubber-stamps its own run | Checklist items are recorded with `actor = agent:<name>`, session and item key. Policy may require that the confirming agent differs from the starting one (`separateConfirmer`, default off for staging, forced on for production). Every ticked item must exist in the report; `force` is human-only. |
 | Audit | Agent hides what it did | Append-only audit log written by the portal (not by the agent), one JSON line per action: time, tool, actor kind, agent name, session id, item key, stage, target ids, outcome. No values. |
 | Runaway | Loop or injection fans out | Kill switch `policy.agents.enabled: false` (settings, human-only, also via `SECRET_DESK_AGENTS_OFF=1`): all agent routes answer 503. Rate limit per token. One browser run at a time (existing); a second start answers `409 run-in-progress` with the current state. |
 | Host exposure | Pi portal reachable in the LAN | Agent routes need a bearer token, `Host` allow-list stays, no cookie or launch secret is needed for agent routes. The UI keeps the launch secret and CSRF. |
 
-### Policy (proposal)
+### Policy (owner decision 2026-12-01: production like staging, with a chat approval)
 
-Stored in the inventory settings, per stage kind (`dev`, `test`, `shared`, `live`), editable only by a human:
+Stored in the inventory settings, per stage kind (`dev`, `test`, `shared`, `live`), editable only by a human. `approval: none | per-action` per cell:
 
 | Action | dev / test / shared | live (production) |
 |---|---|---|
 | read, list, status, plan (dry-run), evidence | agent | agent |
 | start recipe run | agent | agent |
-| confirm review (tick checklist) | agent (owner rule 2026-11-19) | human approval or recorded release order |
-| write to GitHub targets, vars apply, sync `--to-github` apply | agent | human approval or release order |
-| team pull (merge), team push | agent | n/a (inventory-level, no values) |
-| renew | agent where the recipe supports it | approval |
-| revoke, delete | approval each time | approval each time, never agent-only |
-| paste-in value, connections, stage definitions, import with replace | human | human |
+| confirm review (tick checklist) | agent (owner rule 2026-11-19) | agent **after a user approval** |
+| write to GitHub targets, vars apply, sync `--to-github` apply | agent | agent **after a user approval** |
+| team pull (merge), team push | agent | agent after a user approval (stage-bearing entries) |
+| renew | agent where the recipe supports it | agent after a user approval |
+| revoke, delete | user approval each time | user approval each time |
+| paste-in value, connections, stage definitions, import with replace, policy | human only | human only |
 
-A **release order** is a record `{ item: "<MC key>", stages: [...], expires, issuedBy: human }` that a human creates in the portal; while valid, the agent may do the production actions it names. Absent order: the call creates an approval (existing mechanism) and answers `pending-approval`.
+Approval is per action and not reusable: it binds the exact action (tool, stage, target ids, inventory fingerprint) and expires (default 10 minutes).
+
+### Approval flow (agent never approves itself)
+
+1. The agent calls a mutating tool on a cell that needs approval. The portal creates a pending approval and answers `{ status: "pending-approval", approvalId, summary, stage, targets, expiresAt, approveWith }`. `summary` names what will happen in plain words, never a value. Nothing has happened yet.
+2. The agent shows `summary` to the user in the chat and asks. The user says yes in the chat.
+3. The user gives the approval proof the agent cannot produce on its own. Selectable `approvalMode` per stage (settings), strongest first:
+   - `code` (default for production): the portal shows the pending approval to the signed-in human (and optionally pushes a notification) together with a **one-time approval code** (6 words or 8 characters, 5 minutes, 3 attempts, bound to the approval hash). The code is **never sent to any agent route**; the user types or pastes it into the chat, the agent passes it on: `desk_execute_approval { approvalId, code }`. A leaked approval id is useless without the code.
+   - `portal`: the human approves in the portal (existing `POST /api/ui/approvals/:id/approve`); the agent then calls `desk_execute_approval { approvalId }` and the portal checks the recorded human decision.
+   - `chat` (lowest assurance, opt-in, never default): `desk_execute_approval` without proof; protected only by the MCP host's own tool-permission prompt (the tool is not in any allow-list the agent can edit). Use only where the user accepts that risk.
+4. The portal verifies the approval is `approved`, unexpired, unused and bound to an unchanged action, then runs it, writes the audit entry (actor agent, approval mode, approver evidence: portal user or "code") and marks the approval used.
+
+Why not trust the chat message alone: the agent reads the chat, so a pasted message, a prompt injection in a web page or a tool result, or the agent's own claim "the user said yes" is not proof. The portal cannot see the chat. The code (or the portal decision) is the only thing that crosses from the human to the portal without passing through agent-controlled text.
+
+Residual risks, accepted and documented:
+- A user who pastes the code in response to an injected request authorizes the displayed action only (summary is shown next to the code in the portal, so compare it).
+- An agent with shell access as the same OS user can read the portal's files; the code route does not help against that (see Limits).
+- `chat` mode gives no cryptographic assurance.
 
 ### Scoped agent token
 
@@ -199,13 +216,15 @@ Existing 24 tools stay (names and semantics unchanged; `desk_request_renewal` st
 | `desk_start_run` | start a recipe run for a secret | stage policy |
 | `desk_run_status` | state, step, `waiting-human` reason (`sign-in`, `2fa`, `paste-in`), host, no values | read |
 | `desk_cancel_run` | cancel a run the same actor started | stage policy |
-| `desk_confirm_review` | tick checklist items, note; actor recorded | stage policy |
+| `desk_confirm_review` | tick checklist items, note; actor recorded | stage policy, production: approval |
 | `desk_reject_review` | reject a review, revoke the new value | stage policy |
 | `desk_write_targets` | write a confirmed value to its GitHub targets (value stays server-side) | stage policy |
 | `desk_vars_apply` | apply a variable's expected value (existing `desk_apply_variable`, now direct per policy) | stage policy |
 | `desk_sync_to_github` | `dryRun` first (diff of names and states), then apply | stage policy |
 | `desk_team_pull` / `desk_team_push` | merge a team bundle into the inventory / push the local inventory | dev-level, no values |
 | `desk_renew` / `desk_revoke` | where the recipe supports it | renew: stage policy; revoke: approval |
+| `desk_execute_approval` | run an approved pending action (`approvalId`, `code` in code mode) | verifies approval |
+| `desk_list_approvals` | pending approvals of this agent: summary, expiry, never the code | read |
 | `desk_get_evidence` | review report with findings and checklist | read |
 | `desk_audit_log` | recent entries of the audit log, filtered by item or agent | read |
 | `desk_agent_policy` | the resolved policy and scope of the calling token (what am I allowed) | read |
@@ -216,7 +235,7 @@ Every mutating tool takes optional `itemKey` (Mission Control key) and `reason`;
 
 1. No response contains a value; no request accepts one except human routes.
 2. `needs human` is a state, not an error: the tool returns `{ state: "waiting-human", reason, host }` and the agent reports it to the owner instead of retrying.
-3. Production is deny-by-default; policy absent means deny.
+3. Production needs a single-use user approval for every mutating action; policy absent means deny.
 4. Audit write failure fails the action (no unlogged agent action).
 
 ### Rollout
