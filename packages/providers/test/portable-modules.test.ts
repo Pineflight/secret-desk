@@ -111,7 +111,8 @@ describe("the providers' portable entry stays free of Node APIs", () => {
     const pkg = JSON.parse(await readFile(fileURLToPath(new URL("../package.json", import.meta.url)), "utf8"));
     expect(pkg.exports["./portable"]).toEqual({ types: "./dist/portable.d.ts", default: "./dist/portable.js" });
     expect(pkg.exports["."].default).toBe("./dist/index.js");
-    expect(pkg.dependencies).toEqual({ "@secret-desk/core": "workspace:*" });
+    // node-forge belongs to the Node-only android-upload-keystore provider; the portable entry never imports it (checked above).
+    expect(pkg.dependencies).toEqual({ "@secret-desk/core": "workspace:*", "node-forge": "1.4.4" });
   });
 
   it("the entry exports the portable providers and registry", () => {

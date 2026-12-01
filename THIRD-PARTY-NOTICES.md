@@ -78,6 +78,7 @@ Components: 119. Not on the allow list (MIT, ISC, BSD-2-Clause, BSD-3-Clause, Ap
 | nanoid | 3.3.20 | MIT | ai/nanoid |
 | negotiator | 1.1.0 | MIT | jshttp/negotiator |
 | next | 16.4.6 | MIT | vercel/next.js |
+| node-forge | 1.4.4 | BSD-3-Clause OR GPL-2.0 | https://github.com/digitalbazaar/forge |
 | object-assign | 4.1.1 | MIT | sindresorhus/object-assign |
 | object-inspect | 1.13.4 | MIT | git://github.com/inspect-js/object-inspect |
 | on-finished | 2.4.2 | MIT | jshttp/on-finished |
@@ -87,7 +88,6 @@ Components: 119. Not on the allow list (MIT, ISC, BSD-2-Clause, BSD-3-Clause, Ap
 | path-to-regexp | 8.4.2 | MIT | https://github.com/pillarjs/path-to-regexp |
 | picocolors | 1.1.1 | ISC | alexeyraspopov/picocolors |
 | pkce-challenge | 5.0.1 | MIT | https://github.com/crouchcd/pkce-challenge |
-| playwright-core | 1.65.1 | Apache-2.0 | https://github.com/microsoft/playwright |
 | postcss | 8.5.23 | MIT | postcss/postcss |
 | proxy-addr | 2.0.8 | MIT | jshttp/proxy-addr |
 | qs | 6.17.0 | BSD-3-Clause | https://github.com/ljharb/qs |

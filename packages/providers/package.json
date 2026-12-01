@@ -26,6 +26,10 @@
     "test:coverage": "vitest run --coverage"
   },
   "dependencies": {
-    "@secret-desk/core": "workspace:*"
+    "@secret-desk/core": "workspace:*",
+    "node-forge": "1.4.4"
+  },
+  "devDependencies": {
+    "@types/node-forge": "^1.3.14"
   }
 }
