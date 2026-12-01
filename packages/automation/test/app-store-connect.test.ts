@@ -2,6 +2,8 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { SecretSchema, type IssueContext } from "@secret-desk/core";
 import { recipeParamVars, FakeDriver, LoginError, RecipeRunError, RecipeSchema, checkSession, createBrowserProvider, describeSelector, dryRunRecipe, loadRecipeFile, revokeRecipe, runRecipe, type Recipe } from "../src/index.js";
+import { withAliasVars } from "../src/run.js";
+import { RecipeParamSchema } from "../src/recipe.js";
 import { VARS, sampleRecipe } from "./helpers.js";
 
 const FILE = resolve(import.meta.dirname, "../../../recipes/app-store-connect-team-key.yaml");
@@ -46,6 +48,17 @@ async function load(): Promise<Recipe> {
 }
 
 const SUBMIT = 'click button "/^(Generate|Generieren)$/i"';
+/** Opens the generate dialog from either page state (SD-127): the empty-state text button, or the '+' next to the heading. */
+const OPEN_DIALOG_CSS = 'button:text-matches("^(Generate API Key|API-Schlüssel generieren|API-Schlüssel erstellen)$", "i"), h3:text-matches("^(Active|Aktiv)") + button';
+const OPEN_DIALOG = `css ${OPEN_DIALOG_CSS}`;
+/** Only the '+' next to the heading 'Active (n)': the page shows it once an active key exists (no text button then). */
+const PLUS_CSS = 'h3:text-matches("^(Active|Aktiv)") + button';
+const PLUS = `css ${PLUS_CSS}`;
+/** The Access menu item of a role, as the recipe's menu click names it (the English role with its German spellings). */
+/** The call the fake driver records for the menu click (`exact` is part of the step's description). */
+const roleItem = (pattern: string) => `click menuitem "${pattern}" (exact)`;
+const ADMIN_PATTERN = "/^(Admin|Administrator(:in)?)$/i";
+const APP_MANAGER_PATTERN = "/^(App Manager|App-Manager(:in)?)$/i";
 
 const vars = (over: Record<string, string> = {}) => ({
   ...VARS,
@@ -68,15 +81,20 @@ const EN: Words = { generate: "Generate API Key", field: "Name", roles: ROLE_NAM
 const DE: Words = { generate: "API-Schlüssel generieren", field: "Name", roles: ROLE_NAMES.map((r) => r.replace("App Manager", "App-Manager")), submit: "Generieren", download: "Herunterladen" };
 
 /** A fake Integrations page: the key list, the generate dialog, the new row, and the download dialog. */
-function page(words: Words = EN, extra: Partial<ConstructorParameters<typeof FakeDriver>[0]> = {}, files: Record<string, string> = { [DIALOG_DOWNLOAD]: PEM }): FakeDriver {
+/** The page state: `empty` shows the text button Generate API Key (no key yet), `active` only the '+' (an active key exists). */
+type PageState = "empty" | "active";
+
+function page(words: Words = EN, extra: Partial<ConstructorParameters<typeof FakeDriver>[0]> = {}, files: Record<string, string> = { [DIALOG_DOWNLOAD]: PEM }, state: PageState = "empty"): FakeDriver {
+  const opener = state === "empty" ? `button "${words.generate}"` : PLUS;
   return new FakeDriver({
     url: "about:blank",
-    visible: [`button "${words.generate}"`, SHELL],
+    // The one opening selector matches the element of either state; the state decides which wait element is there.
+    visible: [opener, OPEN_DIALOG, SHELL],
     downloads: files,
     texts: { [KEY_ID_CELL]: KEY_ID, [ISSUER_CELL]: ISSUER },
     on: (e, d) => {
       if (e.action === "goto") d.url = e.key;
-      if (e.action === "click" && e.key === `button "${words.generate}"`) for (const v of [`Feld "${words.field}"`, ROLES_INPUT, `button "${words.submit}"`]) d.visible.add(v);
+      if (e.action === "click" && e.key === OPEN_DIALOG) for (const v of [`Feld "${words.field}"`, ROLES_INPUT, `button "${words.submit}"`]) d.visible.add(v);
       if (e.action === "click" && e.key === ROLES_INPUT) for (const r of words.roles) d.visible.add(`menuitem "${r}"`);
       if (e.action === "click" && e.key === `button "${words.submit}"`) for (const v of [ROW, ROW_BUTTON, KEY_ID_CELL, ISSUER_CELL]) d.visible.add(v);
       if (e.action === "click" && e.key === ROW_BUTTON) d.visible.add(DIALOG_DOWNLOAD);
@@ -103,7 +121,7 @@ describe("recipe app-store-connect-team-key", () => {
     expect(d.calls).toContain(`goto ${LIST}`);
     expect(d.filled.get('Feld "Name"')).toBe(FULL);
     expect(d.calls).toContain(`click ${ROLES_INPUT}`);
-    expect(d.calls).toContain('click menuitem "App Manager"');
+    expect(d.calls).toContain(roleItem(APP_MANAGER_PATTERN));
     expect(d.calls.indexOf(SUBMIT)).toBeGreaterThan(0);
     expect(d.calls.indexOf(SUBMIT)).toBeLessThan(d.calls.indexOf(`click ${ROW_BUTTON}`));
     expect(r.screenshots.map((s) => s.name)).toEqual(["form-before", "nach-erzeugen"]);
@@ -129,10 +147,10 @@ describe("recipe app-store-connect-team-key", () => {
   it("follows the German interface wording", async () => {
     const recipe = await load();
     const d = page(DE);
-    const r = await runRecipe(recipe, vars({ access: "App-Manager" }), d);
+    const r = await runRecipe(recipe, vars(), d);
     expect(r.value.reveal()).toBe(PEM.trim());
     expect(d.calls).toContain(`click ${ROLES_INPUT}`);
-    expect(d.calls).toContain('click menuitem "App-Manager"');
+    expect(d.calls).toContain(roleItem(APP_MANAGER_PATTERN));
     expect(d.calls).toContain(SUBMIT);
   });
 
@@ -151,8 +169,8 @@ describe("recipe app-store-connect-team-key", () => {
     await runRecipe(recipe, vars({ access: "Developer" }), d);
     const open = d.calls.indexOf(`click ${ROLES_INPUT}`);
     expect(open).toBeGreaterThan(0);
-    expect(d.calls.indexOf('click menuitem "Developer"')).toBeGreaterThan(open);
-    expect(d.calls.some((c) => c === 'click menuitem "App Manager"')).toBe(false);
+    expect(d.calls.indexOf(roleItem("/^(Developer|Entwickler(:in)?)$/i"))).toBeGreaterThan(open);
+    expect(d.calls.some((c) => c === roleItem(APP_MANAGER_PATTERN))).toBe(false);
   });
 
   it("the dry run stops before the generate dialog submit and downloads nothing", async () => {
@@ -162,6 +180,80 @@ describe("recipe app-store-connect-team-key", () => {
     expect(r.screenshots.map((s) => s.name)).toEqual(["form-before"]);
     expect(d.calls).not.toContain(SUBMIT);
     expect(d.calls.some((c) => c.includes("Download"))).toBe(false);
+  });
+
+  it("empty state: the text button Generate API Key opens the dialog and the key is created", async () => {
+    const recipe = await load();
+    const d = page(EN, {}, undefined, "empty");
+    expect(d.visible.has(`button "${EN.generate}"`)).toBe(true);
+    const r = await runRecipe(recipe, vars(), d);
+    expect(d.calls).toContain(`click ${OPEN_DIALOG}`);
+    expect(r.externalId).toBe(KEY_ID);
+    expect(r.value.reveal()).toBe(PEM.trim());
+  });
+
+  it("active state: with only the '+' next to Active (1) the dialog opens from it and the key is created", async () => {
+    const recipe = await load();
+    const d = page(EN, {}, undefined, "active");
+    expect(d.visible.has(`button "${EN.generate}"`)).toBe(false);
+    expect(d.visible.has(PLUS)).toBe(true);
+    const r = await runRecipe(recipe, vars(), d);
+    expect(d.calls).toContain(`click ${OPEN_DIALOG}`);
+    expect(r.externalId).toBe(KEY_ID);
+    expect(r.value.reveal()).toBe(PEM.trim());
+  });
+
+  it("active state with German wording: the '+' next to Aktiv (1) opens the dialog", async () => {
+    const recipe = await load();
+    const d = page(DE, {}, undefined, "active");
+    const r = await runRecipe(recipe, vars(), d);
+    expect(d.calls).toContain(`click ${OPEN_DIALOG}`);
+    expect(d.calls).toContain(roleItem(APP_MANAGER_PATTERN));
+    expect(r.externalId).toBe(KEY_ID);
+  });
+
+  it("the open step is one css list that names both forms and takes the first visible match", async () => {
+    const recipe = await load();
+    const open = recipe.steps.find((s) => "click" in s && s.click.css === OPEN_DIALOG_CSS) as { click: { first?: boolean } } | undefined;
+    expect(open?.click.first).toBe(true);
+    const wait = recipe.steps.find((s) => "waitFor" in s && "any" in s.waitFor!) as { waitFor: { any: { visible: { css?: string } }[] } };
+    expect(wait.waitFor.any.map((c) => c.visible.css)).toContain(PLUS_CSS);
+  });
+
+  it("Admin matches the English menu item Admin and the German Administrator:in", async () => {
+    const recipe = await load();
+    for (const item of ["Admin", "Administrator:in"]) {
+      // The menu shows only this one spelling; the menu click finds it through the alias pattern.
+      const menu = new FakeDriver({
+        url: "about:blank",
+        visible: [`button "${EN.generate}"`, OPEN_DIALOG, SHELL],
+        on: (e, dd) => {
+          if (e.action === "goto") dd.url = e.key;
+          if (e.action === "click" && e.key === OPEN_DIALOG) for (const v of ['Feld "Name"', ROLES_INPUT, `button "Generate"`]) dd.visible.add(v);
+          if (e.action === "click" && e.key === ROLES_INPUT) dd.visible.add(`menuitem "${item}"`);
+          if (e.action === "click" && e.key === `button "Generate"`) for (const v of [ROW, ROW_BUTTON, KEY_ID_CELL, ISSUER_CELL]) dd.visible.add(v);
+          if (e.action === "click" && e.key === ROW_BUTTON) dd.visible.add(DIALOG_DOWNLOAD);
+        },
+        texts: { [KEY_ID_CELL]: KEY_ID, [ISSUER_CELL]: ISSUER },
+        downloads: { [DIALOG_DOWNLOAD]: PEM },
+      });
+      const r = await runRecipe(recipe, vars({ access: "Admin" }), menu);
+      expect(menu.calls).toContain(roleItem(ADMIN_PATTERN));
+      expect(r.externalId).toBe(KEY_ID);
+    }
+  });
+
+  it("a role without aliases is matched exactly as typed; the derived pattern is the text itself", () => {
+    const recipe = { params: [{ key: "access", label: "x", required: true, aliases: { Admin: "^(Admin|Administrator(:in)?)$" } }] } as unknown as Recipe;
+    expect(withAliasVars(recipe, { access: "Legal Team" }).accessPattern).toBe("Legal Team");
+    expect(withAliasVars(recipe, { access: " Admin " }).accessPattern).toBe(ADMIN_PATTERN);
+    // The caller's object is not changed.
+    const given = { access: "Admin" };
+    withAliasVars(recipe, given);
+    expect(given).toEqual({ access: "Admin" });
+    // A missing value gives an empty pattern, and an alias that does not compile is rejected by the schema.
+    expect(withAliasVars(recipe, {}).accessPattern).toBe("");
+    expect(RecipeParamSchema.safeParse({ key: "access", label: "x", aliases: { Admin: "(" } }).success).toBe(false);
   });
 
   it("an existing key with the name creates nothing and says the file cannot be fetched again", async () => {
@@ -254,7 +346,7 @@ describe("recipe app-store-connect-team-key", () => {
     const d = page(EN, {
       on: (e, dd) => {
         if (e.action === "goto") dd.url = e.key;
-        if (e.action === "click" && e.key === 'button "Generate API Key"') for (const v of ['Feld "Name"', ROLES_INPUT, 'button "Generate"']) dd.visible.add(v);
+        if (e.action === "click" && e.key === OPEN_DIALOG) for (const v of ['Feld "Name"', ROLES_INPUT, 'button "Generate"']) dd.visible.add(v);
         if (e.action === "click" && e.key === ROLES_INPUT) for (const r of ROLE_NAMES) dd.visible.add(`menuitem "${r}"`);
         if (e.action === "click" && e.key === 'button "Generate"') dd.visible.add(ROW);
       },
@@ -493,7 +585,7 @@ describe("key name stamp (SD-127)", () => {
   it("a revoked key of an earlier run keeps its own stamp and does not trigger the name-exists failure", async () => {
     const recipe = await load();
     // The revoked row of an earlier run (another stamp) is listed; the active page shows no key of this run yet.
-    const d = page(EN, { visible: [`button "${EN.generate}"`, SHELL, `css table tr:has-text("${NAME} 20261130 0900")`] });
+    const d = page(EN, { visible: [`button "${EN.generate}"`, OPEN_DIALOG, SHELL, `css table tr:has-text("${NAME} 20261130 0900")`] });
     const r = await runRecipe(recipe, vars(), d);
     expect(r.createdName).toBe(FULL);
     expect(r.externalId).toBe(KEY_ID);

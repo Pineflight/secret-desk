@@ -2,6 +2,9 @@
 # 'Generate' button of the generate dialog and stopped there (nothing was created). Later on 2026-12-01 a live run went further
 # (the key was created by the recipe's own Generate step, see below).
 # VERIFIED LIVE:
+#   - 2026-12-01 (SD-127): the generate dialog opens from both page states: the empty-state button 'Generate API Key' (no key
+#     yet) and the blue '+' button next to the heading 'Active (n)' (German 'Aktiv (n)', an unlabelled button without text, once
+#     an active key exists; the 'Generate API Key' text button is then gone). Revoked keys sit in a separate 'Revoked (n)' list.
 #   - 2026-12-01: Generate works (the key is created); the key row shows the name, the key id (with a 'Copy Key ID' button),
 #     the access and a plain 'Download' button (German: 'Laden'); the issuer id (a UUID) is shown above the key list
 #   - 2026-12-01: the row's download is a plain button, NOT a link 'Download API Key'
@@ -13,6 +16,8 @@
 #   - 'Access' is a token dropdown (input name='roles', placeholder 'Select Roles'), NOT a native select; its options are
 #     li[role=menuitem] > button: Admin, App Manager, Developer, Finance, Sales and Reports, Customer Support, Marketing
 #   - the final button is 'Generate' (the page behind also has a 'Generate API Key' button; ^(Generate|Generieren)$ matches only the dialog's)
+# NOT VERIFIED (SD-127): the German Access menu spellings (aliases of the access parameter). Only 'Administrator:in' for Admin is
+# seen, in a screenshot of the German dropdown; the other German spellings and the English-to-German matching in a live run are unverified.
 # NOT VERIFIED: the confirmation dialog's structure (its second 'Download' button is picked as the last match of the page, from
 # the observed DOM order, not from a dialog selector) and the file download itself; revoke; the guided sign-in form (login.form). The first real run is a supervised trial run (see docs/RECIPES.md).
 # Creates an App Store Connect API team key and downloads its private key (the .p8 file). Apple hands the file out ONCE: this recipe
@@ -46,7 +51,17 @@ params:
     labelEn: Access (role)
     pattern: "^[A-Za-z][A-Za-z -]{1,39}$"
     default: App Manager
-    help: "The access role as the page shows it: App Manager (English interface) or App-Manager (German interface)."
+    # The value is always the English role name; the menu item matches it in the German spelling too (SD-127). Only the English
+    # names are verified live; the German 'Administrator:in' for Admin comes from a screenshot of the German Access dropdown.
+    aliases:
+      Admin: "^(Admin|Administrator(:in)?)$"
+      App Manager: "^(App Manager|App-Manager(:in)?)$"
+      Developer: "^(Developer|Entwickler(:in)?)$"
+      Finance: "^(Finance|Finanzen)$"
+      Sales and Reports: "^(Sales and Reports|Verkauf und Berichte)$"
+      Customer Support: "^(Customer Support|Kundensupport)$"
+      Marketing: "^Marketing$"
+    help: "The access role in the English name (Admin, App Manager, Developer, Finance, Sales and Reports, Customer Support, Marketing); the German interface spelling is matched too."
   - key: keyIdEntry
     label: Eintrag fuer die Schluessel-ID
     labelEn: Entry for the key ID
@@ -120,6 +135,8 @@ steps:
   - waitFor:
       any:
         - { visible: { role: button, name: '/^(Generate API Key|API-Schlüssel generieren|API-Schlüssel erstellen|Request Access|Zugriff anfordern)$/i', first: true } }
+        # With an active key the page shows no text button: only the '+' next to the heading 'Active (n)' (SD-127).
+        - { visible: { css: 'h3:text-matches("^(Active|Aktiv)") + button', first: true } }
         - { visible: { css: 'table tr:has-text("{{keyName}} {{stamp}}")' } }
       timeoutSeconds: 120
   # Team Keys is a link next to Individual Keys; this only makes sure the team keys are shown (optional).
@@ -132,12 +149,15 @@ steps:
   # The name carries this run's stamp, so the row can only be a key of this very run (a revoked key of an earlier run keeps its own stamp).
   - fail: "A team key with this name already exists at Apple. Its private key (.p8) can be downloaded only once and cannot be fetched again, so nothing was created. To replace it, rotate explicitly: revoke the key, then run again."
     when: { visible: { css: 'table tr:has-text("{{keyName}} {{stamp}}")' }, timeoutSeconds: 2 }
-  - click: { role: button, name: '/^(Generate API Key|API-Schlüssel generieren|API-Schlüssel erstellen)$/i', first: true }
+  # Opens the generate dialog from either page state: the empty-state text button, or the '+' next to the heading 'Active (n)'.
+  # One css selector list; the driver takes the first visible element of the list in page order (SD-127).
+  - click: { css: 'button:text-matches("^(Generate API Key|API-Schlüssel generieren|API-Schlüssel erstellen)$", "i"), h3:text-matches("^(Active|Aktiv)") + button', first: true }
   - waitFor: { visible: { label: '/^Name$/i', first: true } }
   - fill: { label: '/^Name$/i', value: "{{keyName}} {{stamp}}", first: true }
   # Access is a token dropdown, not a native select: open it, then pick the role from its menu.
   - click: { css: 'input[name="roles"]' }
-  - click: { role: menuitem, name: "{{access}}", first: true }
+  # {{accessPattern}}: the localized regular expression of the role (params aliases), or the role as typed, matched exactly.
+  - click: { role: menuitem, name: "{{accessPattern}}", exact: true, first: true }
   - screenshot: form-before
   - click: { role: button, name: '/^(Generate|Generieren)$/i', first: true, createsToken: true, createdName: "{{keyName}} {{stamp}}" }
   # Apple may ask to confirm the identity again before it creates the key; answered in the portal. Passes at once when the key row

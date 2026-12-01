@@ -341,6 +341,11 @@ export const RecipeParamSchema = z
     pattern: Regex.optional(),
     /** Fixed choices. */
     options: z.array(z.string().min(1)).min(1).optional(),
+    /**
+     * Localized spellings of a value (SD-127): the value maps to a regular expression source (case-insensitive). A recipe
+     * uses the derived variable `{{<key>Pattern}}` for a text match; a value without an entry is matched exactly as typed.
+     */
+    aliases: z.record(z.string().min(1), z.string().min(1)).optional(),
     default: z.string().optional(),
     help: z.string().min(1).optional(),
   })
@@ -348,6 +353,13 @@ export const RecipeParamSchema = z
   .superRefine((p, ctx) => {
     if (p.default !== undefined && paramValueProblem(p, p.default)) {
       ctx.addIssue({ code: "custom", path: ["default"], message: "Der Standardwert passt nicht zu pattern/options" });
+    }
+    for (const [value, source] of Object.entries(p.aliases ?? {})) {
+      try {
+        new RegExp(source, "i");
+      } catch {
+        ctx.addIssue({ code: "custom", path: ["aliases", value], message: "Invalid regular expression in aliases" });
+      }
     }
   });
 export type RecipeParam = z.infer<typeof RecipeParamSchema>;
@@ -492,7 +504,10 @@ export const RecipeSchema = z
       else if (seen.has(p.key)) ctx.addIssue({ code: "custom", path: ["params", i, "key"], message: `Parameter ${p.key} ist doppelt deklariert` });
       seen.add(p.key);
     });
-    for (const p of r.params) known.add(p.key);
+    for (const p of r.params) {
+      known.add(p.key);
+      if (p.aliases) known.add(`${p.key}Pattern`);
+    }
     const checkText = (value: unknown, path: (string | number)[]): void => {
       for (const text of stringsOf(value)) {
         for (const v of placeholdersOf(text)) {
