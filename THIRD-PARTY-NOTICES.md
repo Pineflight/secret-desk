@@ -12,7 +12,7 @@ Components: 119. Not on the allow list (MIT, ISC, BSD-2-Clause, BSD-3-Clause, Ap
 | @next/env | 16.4.6 | MIT | https://github.com/vercel/next.js |
 | @noble/hashes | 2.4.0 | MIT | https://github.com/paulmillr/noble-hashes |
 | @swc/helpers | 0.5.23 | Apache-2.0 | https://github.com/swc-project/swc |
-| @types/node | 26.6.6 | MIT | https://github.com/DefinitelyTyped/DefinitelyTyped |
+| @types/node | 26.6.11 | MIT | https://github.com/DefinitelyTyped/DefinitelyTyped |
 | accepts | 2.0.0 | MIT | jshttp/accepts |
 | ajv | 8.20.0 | MIT | ajv-validator/ajv |
 | ajv-formats | 3.0.1 | MIT | https://github.com/ajv-validator/ajv-formats |
@@ -110,7 +110,7 @@ Components: 119. Not on the allow list (MIT, ISC, BSD-2-Clause, BSD-3-Clause, Ap
 | side-channel-list | 1.0.1 | MIT | https://github.com/ljharb/side-channel-list |
 | side-channel-map | 1.0.1 | MIT | https://github.com/ljharb/side-channel-map |
 | side-channel-weakmap | 1.0.2 | MIT | https://github.com/ljharb/side-channel-weakmap |
-| simple-icons | 16.38.0 | CC0-1.0 | ssh://git@github.com/simple-icons/simple-icons |
+| simple-icons | 16.38.1 | CC0-1.0 | ssh://git@github.com/simple-icons/simple-icons |
 | source-map-js | 1.2.4 | BSD-3-Clause | 7rulnik/source-map-js |
 | statuses | 2.0.2 | MIT | jshttp/statuses |
 | styled-jsx | 5.1.6 | MIT | vercel/styled-jsx |
