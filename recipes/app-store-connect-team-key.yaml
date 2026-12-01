@@ -1,4 +1,5 @@
 # STATUS: NOT verified against the live page. Every selector below is a best guess from the documented App Store Connect layout
+# Login marker unverified: like the Apple Developer recipes, its `expect` was not checked on the live page (2026-12-01 only checked the developer portal).
 # (Users and Access, Integrations, App Store Connect API, Team Keys); the first real run is a supervised trial run (see docs/RECIPES.md).
 # Assumed and unchecked: the page address, the "Team Keys" tab, the dialog fields (name, access), the key row (name, key id, download
 # link), a confirmation dialog between the row's download link and the file, and the revoke menu.

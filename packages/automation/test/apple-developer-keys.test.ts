@@ -6,7 +6,7 @@ import { FakeDriver, RecipeRunError, checkSession, createBrowserProvider, descri
 import { VARS } from "./helpers.js";
 
 const DIR = resolve(import.meta.dirname, "../../../recipes");
-const NAME = "my-app-key";
+const NAME = "My App Key";
 const KEY_ID = "ABCDE12345";
 const TEAM_ID = "ZYXWV98765";
 const LIST = "https://developer.apple.com/account/resources/authkeys/list";
@@ -15,17 +15,18 @@ const LIST = "https://developer.apple.com/account/resources/authkeys/list";
 const DASHES = "-".repeat(5);
 const PEM = `${DASHES}BEGIN PRIVATE KEY${DASHES}\nMIGTAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBHkwdwIBAQQgmadeUpFakeBodyLine\nAQID\n${DASHES}END PRIVATE KEY${DASHES}\n`;
 
-const SHELL = 'link "Certificates, Identifiers & Profiles"';
+// The signed-in marker of both recipes: the header with the account name and the team id (live-verified 2026-12-01).
+const SHELL = 'css header :text-matches("- [A-Z0-9]{10}$")';
 const ROW = `css table tr:has-text("${NAME}")`;
 const ADD = 'css a[href*="authkeys/add"], :is(a, button):text-matches("^(Add|Hinzufügen|Create a key|Schlüssel erstellen)$", "i")';
 const LIMIT = 'css :text-matches("(maximum number of|maximale Anzahl|Höchstanzahl)", "i")';
 const KEY_ID_CELL = 'css main :text-matches("^[A-Z0-9]{10}$")';
-const TEAM_ID_CELL = 'css header :text-matches("^[A-Z0-9]{10}$")';
+const TEAM_ID_CELL = 'css header :text-matches("- [A-Z0-9]{10}$")';
 const NAME_FIELD = 'Feld "/^(Key Name|Schlüsselname)$/i"';
 
 const SERVICES = {
-  "apple-push-key": { recipeParams: {}, checkbox: 'checkbox "Apple Push Notifications service (APNs)"', defaultName: "secret-desk-apns", keyEntry: "apple-apns-key-id" },
-  "apple-sign-in-key": { recipeParams: { appId: "Example App" }, checkbox: 'checkbox "Sign in with Apple"', defaultName: "secret-desk-signin", keyEntry: "apple-sign-in-key-id" },
+  "apple-push-key": { recipeParams: {}, checkbox: 'checkbox "Apple Push Notifications service (APNs)"', defaultName: "SecretDesk APNs", keyEntry: "apple-apns-key-id" },
+  "apple-sign-in-key": { recipeParams: { appId: "Example App" }, checkbox: 'checkbox "Sign in with Apple"', defaultName: "SecretDesk Sign In", keyEntry: "apple-sign-in-key-id" },
 } as const;
 type Service = keyof typeof SERVICES;
 
@@ -46,6 +47,8 @@ const vars = (id: Service, over: Record<string, string> = {}) => ({ ...VARS, key
 const DOWNLOAD = 'button "/^(Download|Laden|Herunterladen)$/i"';
 const CONTINUE = 'button "/^(Continue|Weiter)$/i"';
 const REGISTER = 'button "/^(Register|Registrieren)$/i"';
+// The row of the APNs service after Save (the push recipe waits for it; the sign-in recipe has no such wait).
+const APNS_EDIT = 'css li:has-text("Apple Push Notifications service") button:text-matches("^(Edit|Bearbeiten)$", "i")';
 
 /** The elements of the registration form, as the recipe addresses them (the fake page keys elements by their description). */
 function formElements(recipe: Recipe): string[] {
@@ -64,11 +67,12 @@ function page(recipe: Recipe, files: Record<string, string> = { [DOWNLOAD]: PEM 
     url: "about:blank",
     visible: [ADD, SHELL],
     downloads: files,
-    texts: { [KEY_ID_CELL]: KEY_ID, [TEAM_ID_CELL]: TEAM_ID },
+    texts: { [KEY_ID_CELL]: KEY_ID, [TEAM_ID_CELL]: `Jane Doe - ${TEAM_ID}` },
     on: (e, d) => {
       if (e.action === "goto") d.url = e.key;
       if (e.action === "click" && e.key === ADD) for (const v of [NAME_FIELD, ...form]) d.visible.add(v);
       if (e.action === "click" && e.key === CONTINUE) d.visible.add(REGISTER);
+      if (e.action === "click" && /Save\|Sichern/.test(e.key)) d.visible.add(APNS_EDIT);
       if (e.action === "click" && e.key === REGISTER) for (const v of [DOWNLOAD, KEY_ID_CELL, TEAM_ID_CELL]) d.visible.add(v);
     },
     ...extra,
@@ -98,13 +102,14 @@ describe.each(Object.keys(SERVICES) as Service[])("recipe %s", (id) => {
     expect(r.screenshots.map((s) => s.name)).toEqual(["form-before", "nach-erzeugen"]);
   });
 
-  it("Sign in with Apple picks the primary App ID and saves it before continuing; push does not", async () => {
+  it("configures the service before Continue: push picks environment all, Sign in with Apple picks the primary App ID; both save", async () => {
     const d = page(await load(id));
     await runRecipe(await load(id), vars(id), d);
     const siwa = id === "apple-sign-in-key";
     expect(d.selected.get('Feld "/^(Primary App ID|Primäre App-ID)$/i"')).toBe(siwa ? "Example App" : undefined);
-    expect(d.calls.some((c) => c.includes("Save|Sichern"))).toBe(siwa);
-    expect(d.calls.some((c) => c.includes("Configure|Konfigurieren"))).toBe(siwa);
+    expect(d.selected.get('Feld "/^(Environment|Umgebung)$/i"')).toBe(siwa ? undefined : "all");
+    expect(d.calls.some((c) => c.includes("Configure|Konfigurieren"))).toBe(true);
+    expect(d.calls.some((c) => c.includes("Save|Sichern"))).toBe(true);
   });
 
   it("an existing key with the name creates nothing and says the file cannot be fetched again", async () => {
@@ -154,7 +159,7 @@ describe.each(Object.keys(SERVICES) as Service[])("recipe %s", (id) => {
 
   it("a team id equal to the key id ends the run (the header read the wrong text)", async () => {
     const d = page(await load(id));
-    d.texts.set(TEAM_ID_CELL, KEY_ID);
+    d.texts.set(TEAM_ID_CELL, `Jane Doe - ${KEY_ID}`);
     const err = (await runRecipe(await load(id), vars(id), d).catch((e: unknown) => e)) as RecipeRunError;
     expect(err.kind).toBe("capture");
   });
@@ -196,7 +201,7 @@ describe.each(Object.keys(SERVICES) as Service[])("recipe %s", (id) => {
     const url = new RegExp(all[0]!.url!);
     expect(url.test("https://developer.apple.com/account/resources/authkeys/list")).toBe(true);
     expect(url.test("https://developer.apple.com/account/login")).toBe(false);
-    expect(describeSelector(all[1]!.visible!)).toMatch(/Certificates/);
+    expect(describeSelector(all[1]!.visible!)).toMatch(/header/);
     expect(recipe.allowHosts).toContain("idmsa.apple.com");
     const signedIn = new FakeDriver({ url: "about:blank", visible: [SHELL], pollMs: 2, on: (e, dd) => void (e.action === "goto" && (dd.url = e.key)) });
     expect((await checkSession(recipe, signedIn, { timeoutSeconds: 0.2, pollMs: 2 })).signedIn).toBe(true);
@@ -205,14 +210,24 @@ describe.each(Object.keys(SERVICES) as Service[])("recipe %s", (id) => {
     expect((await checkSession(recipe, signedOut, { timeoutSeconds: 0.1, pollMs: 2 })).signedIn).toBe(false);
   });
 
-  it("counts the navigation link 'Certificates, IDs & Profiles' as signed in, with or without the comma before '&'", async () => {
+  it("counts the header with the account name and team id as signed in, and a page without it as signed out", async () => {
     const recipe = await load(id);
-    for (const name of ["Certificates, IDs & Profiles", "Certificates, IDs, & Profiles"]) {
-      const d = new FakeDriver({ url: "about:blank", visible: [`link "${name}"`], pollMs: 2, on: (e, dd) => void (e.action === "goto" && (dd.url = e.key)) });
-      expect((await checkSession(recipe, d, { timeoutSeconds: 0.2, pollMs: 2 })).signedIn).toBe(true);
-    }
-    const keysOnly = new FakeDriver({ url: "about:blank", visible: ['link "Keys"'], pollMs: 2, on: (e, dd) => void (e.action === "goto" && (dd.url = e.key)) });
+    // Only the header text is on the page: no navigation link, no "Sign Out" (both are not reliable on the live page).
+    const headerOnly = new FakeDriver({ url: "about:blank", visible: [SHELL], pollMs: 2, on: (e, dd) => void (e.action === "goto" && (dd.url = e.key)) });
+    expect((await checkSession(recipe, headerOnly, { timeoutSeconds: 0.2, pollMs: 2 })).signedIn).toBe(true);
+    const keysOnly = new FakeDriver({ url: "about:blank", visible: ['link "Keys"', 'link "Certificates, IDs & Profiles"'], pollMs: 2, on: (e, dd) => void (e.action === "goto" && (dd.url = e.key)) });
     expect((await checkSession(recipe, keysOnly, { timeoutSeconds: 0.1, pollMs: 2 })).signedIn).toBe(false);
+  });
+
+  it("a key name is letters, digits and spaces only, with a lowercase letter (live-verified Apple rule)", async () => {
+    const recipe = await load(id);
+    const accept = (keyName: string) => recipeParamVars(recipe, { keyName, ...SERVICES[id].recipeParams }).keyName;
+    expect(accept("Acme APNs Staging")).toBe("Acme APNs Staging");
+    expect(accept("SecretDesk APNs")).toBe("SecretDesk APNs");
+    expect(() => accept("acme-apns")).toThrow(/keyName/);
+    expect(() => accept("a_b")).toThrow(/keyName/);
+    expect(() => accept("Key @ Home")).toThrow(/keyName/);
+    expect(() => accept("A".repeat(31))).toThrow(/keyName/);
   });
 
   it("the provider routes key id and team id to the entries its parameters name", async () => {
