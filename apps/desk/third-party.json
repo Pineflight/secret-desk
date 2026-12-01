@@ -575,6 +575,13 @@
       "status": "allowed"
     },
     {
+      "name": "playwright-core",
+      "version": "1.65.1",
+      "license": "Apache-2.0",
+      "source": "https://github.com/microsoft/playwright",
+      "status": "allowed"
+    },
+    {
       "name": "postcss",
       "version": "8.5.23",
       "license": "MIT",
