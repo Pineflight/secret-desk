@@ -51,7 +51,7 @@ export interface RunOptions {
    */
   signInOutsideWindow?: boolean;
   /** Timing of `confirmAccess` steps (tests shorten it): how long GitHub Mobile may take, how long a code or password is checked, tries. */
-  access?: { mobileTimeoutMs?: number; submitTimeoutMs?: number; maxAttempts?: number };
+  access?: { mobileTimeoutMs?: number; submitTimeoutMs?: number; maxAttempts?: number; loginCheckTimeoutMs?: number };
 }
 
 /** A hook's own error: it ends the run as it is, not as "action not possible". */
@@ -488,7 +488,7 @@ class Runner {
    * is polled for up to `loginCheckTimeoutMs` before the run concludes it is signed out. Resolves true as soon as it holds.
    */
   async #signedIn(cond: ResolvedCondition): Promise<boolean> {
-    const deadline = Date.now() + (this.options.loginCheckTimeoutMs ?? 20_000);
+    const deadline = Date.now() + (this.options.loginCheckTimeoutMs ?? this.options.access?.loginCheckTimeoutMs ?? 20_000);
     for (;;) {
       this.#aborted();
       if (await conditionMet(this.driver, cond).catch(() => false)) return true;

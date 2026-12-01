@@ -92,6 +92,7 @@ async function setup(opts: Opts = {}) {
     env: { GH_TEST: "ghp_x", ...(opts.env ?? {}) },
     fetch: fetchMock,
     bundledRecipes: null,
+    automationAccess: { loginCheckTimeoutMs: 20 },
     automationDriver: () => {
       const d = new FakeDriver({
         url: mode === "login" ? "https://example.test/login" : "about:blank",

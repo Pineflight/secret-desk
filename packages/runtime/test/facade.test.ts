@@ -118,6 +118,7 @@ async function setup(opts: { outcome?: Outcome; signedIn?: boolean; landing?: st
     vault: vault ? new SecretVault({ file: join(dir, "vault.json"), keySource: { label: "test", key: async () => key } }) : null,
     env: { GH_TEST: "ghp_x" } as unknown as NodeJS.ProcessEnv,
     fetch: fetchMock,
+    automationAccess: { loginCheckTimeoutMs: 20 },
     automationDriver: () => {
       const d = driverFor(site);
       drivers.push(d);

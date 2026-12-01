@@ -41,7 +41,7 @@ export interface RuntimeOptions extends Omit<PortableRuntimeOptions, "vault" | "
   /** Nur Tests: anderer Ordner (oder null = keiner) statt der mitgelieferten Rezepte. */
   bundledRecipes?: string | null;
   /** Tests only: shortens the waits of a "Confirm access" step (GitHub Mobile, code check, tries). */
-  automationAccess?: { mobileTimeoutMs?: number; submitTimeoutMs?: number; maxAttempts?: number };
+  automationAccess?: { mobileTimeoutMs?: number; submitTimeoutMs?: number; maxAttempts?: number; loginCheckTimeoutMs?: number };
 }
 
 /** Baut alles zusammen, was CLI, Portal und MCP-Server brauchen. Liest Konfiguration und Inventar, keine Werte. */

@@ -119,8 +119,17 @@ describe("live check: recipes", () => {
     const world = newWorld({ visible: [describeSelector({ label: "Token name" })] });
     const { rt, log } = await setup({ recipes: ["signed-out"], world });
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
-    // No timer is advanced: the run has to end on its own.
-    const report = await runLiveCheck(rt, { trigger: "manual", log });
+    // Only the short login check (loginCheckTimeoutMs) is advanced, never the sign-in timeout: the run has to end on its own.
+    const pending = runLiveCheck(rt, { trigger: "manual", log });
+    let settled = false;
+    void pending.finally(() => {
+      settled = true;
+    });
+    for (let i = 0; i < 400 && !settled; i++) {
+      await vi.advanceTimersByTimeAsync(50);
+      await new Promise((r) => setImmediate(r));
+    }
+    const report = await pending;
     expect(report.recipes[0]).toMatchObject({ id: "signed-out", result: "needs-sign-in", step: "goto" });
     expect(report.recipes[0]!.detail).toMatch(/signed out/);
     expect(report.ok).toBe(true);

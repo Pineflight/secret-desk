@@ -49,6 +49,7 @@ async function setup(login: boolean) {
     env: { GH_TEST: "ghp_x" } as unknown as NodeJS.ProcessEnv,
     fetch: fetchMock,
     bundledRecipes: null,
+    automationAccess: { loginCheckTimeoutMs: 20 },
     automationDriver: () => {
       const d = new FakeDriver({
         visible: ['button "Create"'],

@@ -108,6 +108,7 @@ async function setup(opts: { signedIn?: boolean; apiStatus?: number } = {}) {
     vault: null,
     env: { GH_TEST: "ghp_x" } as unknown as NodeJS.ProcessEnv,
     fetch: fetchMock,
+    automationAccess: { loginCheckTimeoutMs: 20 },
     automationDriver: () => driverFor(site),
   });
   return { rt, site, urls, bearer };

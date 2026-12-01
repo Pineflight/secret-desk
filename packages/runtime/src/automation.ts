@@ -81,7 +81,7 @@ export interface AutomationOptions {
   /** Nur Tests: mitgelieferter Rezeptordner. */
   bundledDir?: string | null;
   /** Tests only: shortens the waits of a "Confirm access" step. */
-  access?: { mobileTimeoutMs?: number; submitTimeoutMs?: number; maxAttempts?: number };
+  access?: { mobileTimeoutMs?: number; submitTimeoutMs?: number; maxAttempts?: number; loginCheckTimeoutMs?: number };
   /**
    * Where the variables SECRET_DESK_BROWSER_CDP and SECRET_DESK_BROWSER_VIEWER_URL are read (by name, through `host.env`).
    * Without a host they are not read and only the configuration (`automation.cdpEndpoint`, `automation.viewerUrl`) applies.
@@ -240,7 +240,7 @@ export class AutomationManager implements AutomationPort {
         runOptions: (secretId) => {
           const signal = this.#controllers.get(secretId)?.signal;
           // A remote browser has no window the person sits at: a signed-out run then ends with "needs sign-in" (see run()).
-          return { loginTimeoutMinutes: this.loginTimeoutMinutes, ...(signal ? { signal } : {}), ...(this.#cdpEndpoint ? { signInOutsideWindow: true } : {}) };
+          return { loginTimeoutMinutes: this.loginTimeoutMinutes, access: this.accessTiming, ...(signal ? { signal } : {}), ...(this.#cdpEndpoint ? { signInOutsideWindow: true } : {}) };
         },
         evidence: this.opts.evidence,
       });
@@ -320,7 +320,7 @@ export class AutomationManager implements AutomationPort {
   }
 
   /** Timing of "Confirm access" steps (only tests change it). */
-  get accessTiming(): { mobileTimeoutMs?: number; submitTimeoutMs?: number; maxAttempts?: number } {
+  get accessTiming(): { mobileTimeoutMs?: number; submitTimeoutMs?: number; maxAttempts?: number; loginCheckTimeoutMs?: number } {
     return this.opts.access ?? {};
   }
 

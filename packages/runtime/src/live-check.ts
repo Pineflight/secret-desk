@@ -207,7 +207,7 @@ async function checkRecipe(ctx: RecipeContext, recipe: Recipe): Promise<LiveChec
       onProgress: (p) => {
         seen.label = p.label;
       },
-    }, { signal: controller.signal });
+    }, { signal: controller.signal, access: rt.automation.accessTiming });
     const outcome = await Promise.race([
       run.then((r) => ({ done: r }), (error: unknown) => ({ error })),
       new Promise<"timeout">((resolve) => {

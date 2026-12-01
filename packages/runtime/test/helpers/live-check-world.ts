@@ -179,6 +179,7 @@ export async function setup(opts: SetupOptions = {}) {
     env: (opts.env ?? {}) as unknown as NodeJS.ProcessEnv,
     fetch: recordingFetch,
     bundledRecipes: join(dir, "bundled"),
+    automationAccess: { loginCheckTimeoutMs: 20 },
     automationDriver: opts.driver ?? (() => driverFor(world)),
     persistSignIn: opts.persist ?? false,
   });

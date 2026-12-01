@@ -159,7 +159,7 @@ export interface AutomationPort {
   /** Days between two live checks (0 = off). */
   readonly liveCheckDays: number;
   /** Timing of "Confirm access" steps (only tests change it). */
-  readonly accessTiming: { mobileTimeoutMs?: number; submitTimeoutMs?: number; maxAttempts?: number };
+  readonly accessTiming: { mobileTimeoutMs?: number; submitTimeoutMs?: number; maxAttempts?: number; loginCheckTimeoutMs?: number };
   /** Where a human sees the remote browser, if configured. */
   readonly viewerUrl: string | null;
   /** The loaded recipes. */

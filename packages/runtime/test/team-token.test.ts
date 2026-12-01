@@ -229,7 +229,7 @@ async function setup(opts: { automation?: boolean; teamSync?: string; signedIn?:
     env: { GH_TEST: MAIN_TOKEN } as unknown as NodeJS.ProcessEnv,
     fetch: fetchMock,
     automationDriver: () => formDriver(site),
-    automationAccess: { mobileTimeoutMs: 150, submitTimeoutMs: 100 },
+    automationAccess: { mobileTimeoutMs: 150, submitTimeoutMs: 100, loginCheckTimeoutMs: 20 },
   });
   return { rt, site, api };
 }

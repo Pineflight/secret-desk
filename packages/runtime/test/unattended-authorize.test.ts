@@ -391,6 +391,7 @@ async function signInWorld() {
   const rt = await createLocalRuntime(join(dir, "secret-desk.config.yaml"), {
     vault: null,
     env: { GH_TEST: "ghp_x" } as unknown as NodeJS.ProcessEnv,
+    automationAccess: { loginCheckTimeoutMs: 20 },
     automationDriver: () =>
       new FakeDriver({
         pollMs: 2,
