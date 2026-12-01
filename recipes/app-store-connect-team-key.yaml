@@ -1,6 +1,10 @@
 # STATUS: partly verified live (2026-12-01, English UI). A dry run through the Pi's remote browser ran the steps up to the
-# 'Generate' button of the generate dialog and stopped there (nothing was created).
+# 'Generate' button of the generate dialog and stopped there (nothing was created). Later on 2026-12-01 a live run went further
+# (the key was created by the recipe's own Generate step, see below).
 # VERIFIED LIVE:
+#   - 2026-12-01: Generate works (the key is created); the key row shows the name, the key id (with a 'Copy Key ID' button),
+#     the access and a plain 'Download' button (German: 'Laden'); the issuer id (a UUID) is shown above the key list
+#   - 2026-12-01: the row's download is a plain button, NOT a link 'Download API Key'
 #   - after sign-in every page of Users and Access shows the side navigation links People, Sandbox, Integrations, Xcode Cloud;
 #     the old marker link 'Users and Access' does not exist, so the login expect uses the link Integrations (/^(Integrations|Integrationen)$/i)
 #   - the API page renders slowly on the Pi (about 25 s): the first waitFor has timeoutSeconds 120
@@ -9,8 +13,8 @@
 #   - 'Access' is a token dropdown (input name='roles', placeholder 'Select Roles'), NOT a native select; its options are
 #     li[role=menuitem] > button: Admin, App Manager, Developer, Finance, Sales and Reports, Customer Support, Marketing
 #   - the final button is 'Generate' (the page behind also has a 'Generate API Key' button; ^(Generate|Generieren)$ matches only the dialog's)
-# NOT VERIFIED: Generate itself; the key row after creation (name, key id); the confirmation dialog and the file download;
-# revoke; the guided sign-in form (login.form). The first real run is a supervised trial run (see docs/RECIPES.md).
+# NOT VERIFIED: the confirmation dialog's structure (its second 'Download' button is picked as the last match of the page, from
+# the observed DOM order, not from a dialog selector) and the file download itself; revoke; the guided sign-in form (login.form). The first real run is a supervised trial run (see docs/RECIPES.md).
 # Creates an App Store Connect API team key and downloads its private key (the .p8 file). Apple hands the file out ONCE: this recipe
 # downloads it into memory (the `download` step; the browser writes the file only transiently to its downloads folder and it is deleted at once) and the portal stores it as the secret. The
 # key id and the issuer id are read from the page and go to two other entries as companion values of the same review (the
@@ -144,13 +148,12 @@ steps:
   # The key id is read BEFORE the download: if the download fails, the key exists and cannot be downloaded again, and the error then
   # names the key id so that it can be revoked.
   - readId: { css: 'table tr:has-text("{{keyName}}") :text-matches("^[A-Z0-9]{10}$")', first: true, pattern: "^([A-Z0-9]{10})$" }
-  # The download link of the new row. Assumed: it opens a confirmation dialog ("You can only download this key once"), and the
-  # file starts with that dialog's button. Apple hands the file out once: a failure from here on needs the key revoked.
-  - click: { css: 'table tr:has-text("{{keyName}}") :is(a, button):text-matches("^(Download API Key|API-Schlüssel laden|API-Schlüssel herunterladen)$", "i")' }
+  # The row's own button is called "Download" ("Laden" in German); it opens a confirmation dialog with "Cancel" and a second
+  # "Download" button, and the file starts with that second button (live 2026-12-01: the dialog's button is the last "Download" in
+  # the page, so the selector below takes the last match). Apple hands the file out once: a failure from here on needs the key revoked.
+  - click: { css: 'table tr:has-text("{{keyName}}") button:text-matches("^(Download|Laden|Herunterladen)$", "i")' }
   - download:
-      role: button
-      name: '/^(Download|Laden|Herunterladen)( .*)?$/i'
-      first: true
+      css: 'button:text-matches("^(Download|Laden|Herunterladen)$", "i") >> nth=-1'
       timeoutSeconds: 30
       # A PKCS#8 PEM block. The dashes are written as a count so that no file of the repository holds a key header literal.
       pattern: '^\s*(-{5}BEGIN PRIVATE KEY-{5}[A-Za-z0-9+/=\s]+-{5}END PRIVATE KEY-{5})\s*$'
