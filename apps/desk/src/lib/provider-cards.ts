@@ -600,6 +600,7 @@ export const CONNECTION_INFO: Readonly<Record<string, { name: string; purpose: s
   "stripe-live": { name: "connectionName.stripeLegacy", purpose: "connectionPurpose.stripeLegacy" },
   revenuecat: { name: "connectionName.revenuecat", purpose: "connectionPurpose.revenuecat", required: true },
   "revenuecat-write": { name: "connectionName.revenuecatWrite", purpose: "connectionPurpose.revenuecatWrite" },
+  google: { name: "connectionName.google", purpose: "connectionPurpose.google" },
   resend: { name: "connectionName.resend", purpose: "connectionPurpose.resend", required: true },
   grafana: { name: "connectionName.grafana", purpose: "connectionPurpose.grafana", required: true },
   "grafana-cloud": { name: "connectionName.grafanaCloud", purpose: "connectionPurpose.grafanaCloud" },

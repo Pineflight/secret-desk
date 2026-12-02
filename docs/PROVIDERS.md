@@ -298,6 +298,45 @@ Stops and idempotency:
 
 The recipes are **only partly live-verified** (2026-12-01, dry run on the real Apple page through a remote browser, stopped before *Register*). **Verified:** the signed-in marker (the header with the account name and team ID), the key list and the *+* link, the registration form, the key name rules, the APNs service configured and saved, and *Continue*. **Not verified:** *Register*, the download page (key ID, *Download*), the detection of an existing key with the name (the key list was empty), the limit notice, the revoke section and the guided sign-in. **Known wrong:** the *Primary App ID* control of the Sign in with Apple key is a react-select (a custom dropdown, not a native `select`), so the `appId` step of `apple-sign-in-key` does not work yet; its options are not seen, and the step is kept unchanged until it is rewritten from a live look. The first real run is a supervised trial with a throwaway key name (see [RECIPES.md](RECIPES.md#testing)).
 
+## Google Play service account through the API
+
+`google-play-service-account-api` creates the same result as the browser recipe `google-play-service-account` (a service account for a release pipeline, one JSON key, access to Play apps) **through the Google APIs**, with the connection [`google`](INTEGRATIONS.md#google-google). The browser recipe stays as it is, for people who prefer it.
+
+| Parameter | Meaning |
+|---|---|
+| `projectId` | Required: the Google Cloud project that owns the service account (the project ID, not the name). |
+| `accountId` | Service account ID, default `play-publisher`. The e-mail is `<id>@<projectId>.iam.gserviceaccount.com`. A deleted account blocks its ID for 30 days. |
+| `displayName` | Name in the Cloud console, default `Play Publisher`. Only used when the account is created. |
+| `developerId` | Required: the number after `/developers/` in the Play Console address. |
+| `appPackages` | Required: package names of the apps (`com.example.app`, several separated by commas, at most 20). Access is granted to these apps only; they must exist in the developer account. |
+| `productionRelease` | `no` (default) grants testing tracks, tester lists, store presence and read access; `yes` also grants releasing to production. |
+| `rotate` | `no` (default) or `confirmed`: see step 3. |
+| `serviceAccountEmailVariable` | Optional: inventory ID of a variable entry that receives the service account e-mail (not secret; same stage, with a target). |
+| `revenuecatSync`, `revenuecatProject`, `revenuecatAppName`, `packageName` | The optional RevenueCat hand-off of the browser variant ([REVENUECAT-STORE-APPS.md](REVENUECAT-STORE-APPS.md)): the new key goes from memory straight to the RevenueCat Play Store app. Needs the connection `revenuecat-write`. |
+
+What one run does, in this order (everything that can be repeated first, the one step that cannot last):
+
+1. **Enables the APIs** `iam.googleapis.com` and `androidpublisher.googleapis.com` in the project (Service Usage API, `services/<api>:enable`, then waits for the operation; an API that is already on answers at once).
+2. **Creates the service account** (`POST /v1/projects/<project>/serviceAccounts`) or reuses it. Right after enabling the IAM API Google may answer 403 `SERVICE_DISABLED` for a short while: the run waits and tries again (six tries, five seconds apart).
+3. **Refuses when the account already has a user-managed key**, unless `rotate: confirmed`. An earlier key may be in use and Google hands a key out only once, so nothing is created and nothing is changed in the Play Console. With `rotate: confirmed` a new key is created; the old one stays until the portal's confirmed revoke of the old value removes it.
+4. **Gives the account access in the Play Console** (Play Developer API): lists the users of the developer account, creates the account's user if it is missing (`POST /androidpublisher/v3/developers/<developerId>/users`), then adds the grant for each app (`.../users/<email>/grants`) with the permissions below. A grant that exists is topped up with what is missing; permissions someone added by hand are never removed.
+5. **Creates one JSON key** (`POST .../serviceAccounts/<email>/keys`, `TYPE_GOOGLE_CREDENTIALS_FILE`). Google returns the key in this one answer. It is held in memory and goes to the review as the secret value, exactly like the file the browser recipe downloads; the provider never stores or logs it, and it is never part of an error. When the answer cannot be used, the key exists at Google: the run reports it as *issued but failed* with the key ID and the revoke gate removes it.
+6. **Returns the service account e-mail** as a companion value for the variable entry named by `serviceAccountEmailVariable`.
+
+| Permission (API name) | Console label | Granted |
+|---|---|---|
+| `CAN_VIEW_NON_FINANCIAL_DATA` | View app information (read-only) | always |
+| `CAN_MANAGE_TRACK_APKS` | Release apps to testing tracks | always |
+| `CAN_MANAGE_TRACK_USERS` | Manage testing tracks and edit tester lists | always |
+| `CAN_MANAGE_PUBLIC_LISTING` | Manage store presence | always |
+| `CAN_MANAGE_PUBLIC_APKS` | Release to production, exclude devices, and use Play App Signing | only with `productionRelease: yes` |
+
+**The review** shows automatic checks (the key file is a service account key of this account; both APIs are active; the key exists at Google; the Play Console lists the account with the wanted permissions for every app, and warns when production release is allowed although `productionRelease` is `no`) and the points you check yourself (the account and project are the intended ones; the account has access to the named apps only, with the listed permissions; there is exactly one user-managed key). Whether the Play Developer API accepts the key is shown only by the first release run. **Revoking** the value deletes the key by its ID (a key that is already gone counts as done).
+
+**Failures are explained in plain words:** a 403 from the Service Usage, IAM or Play API names the role or permission that is missing, and a refused key creation names the organization policy `iam.disableServiceAccountKeyCreation` (a policy of the Cloud organization that blocks user-managed keys; an organization admin has to allow them for the project).
+
+**Not verified live.** The calls are built from Google's API reference and covered by tests with mocked answers; none has run against Google yet. Two points to watch in the first supervised run: whether the Play Developer API lets the user of a developer account create a service account's user and grants (the `users` and `grants` resources), and the exact permission names above. The first run is a human-supervised trial run, like the browser recipe's.
+
 ## Peecho via the browser (read-only)
 
 `peecho-api-keys-browser` reads the two API keys that Peecho shows in its dashboard (*Merchant API Key* and *Secret key*) with the [read-only recipe](RECIPES.md#reading-values-instead-of-creating-them-kind-read) `recipes/peecho-api-keys.yaml`. Peecho has no API and no button to create, replace or reveal these keys; they are fixed and only readable, so renewal means *read again* (for example after Peecho support changed the key by e-mail). Nothing is created or revoked, and the keys do not expire.

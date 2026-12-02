@@ -82,6 +82,9 @@ import {
   suggestAllVariables,
   listWriteTargets,
   tokenPrefixProblem,
+  cancelGoogleConnect,
+  finishGoogleConnect,
+  startGoogleConnect,
   cancelAutomationRun,
   cancelFacade,
   cancelTeamToken,
@@ -665,6 +668,18 @@ const humanOnly: [string, RegExp, Handler][] = [
   }],
   ["POST", /^variables\/([^/]+)\/adopt$/, ({ rt, actor, params }) => adoptVariableFromGitHub(rt, actor, params[0]!)],
   ["DELETE", /^variables\/([^/]+)$/, async ({ rt, actor, params }) => { await removeVariable(rt, actor, params[0]!); return { ok: true }; }],
+  // Connecting Google (SD-142): the consent link (client id and client secret in the body, kept in memory only), then the address the
+  // owner pastes back. Human only, like every connect step; no answer holds a secret.
+  ["POST", /^connections\/google\/oauth\/start$/, gated("integration.connect", () => ({ connectionId: "google" }), ({ rt, body }) => startGoogleConnect(rt, body))],
+  ["POST", /^connections\/google\/oauth\/finish$/, async ({ rt, actor, body }) => {
+    const expires = tokenExpiry(body);
+    await authorize(rt, { actor, action: "integration.connect", subject: { connectionId: "google" } });
+    return finishGoogleConnect(rt, { pasted: str(body, "pasted"), expires, remember: body["remember"] === true });
+  }],
+  ["POST", /^connections\/google\/oauth\/cancel$/, ({ rt }) => {
+    cancelGoogleConnect(rt);
+    return { ok: true };
+  }],
   ["POST", /^connections\/([^/]+)\/token$/, async ({ rt, actor, params, body }) => {
     // The id may carry a colon (stripe:<acct_id>:<mode>), which the client sends percent-encoded.
     const id = decodeURIComponent(params[0]!);
