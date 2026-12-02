@@ -69,6 +69,12 @@ describe("vendor catalog", () => {
     expect(vendorOfRecipe("revenuecat-secret-api-key")?.id).toBe("revenuecat");
     expect(vendorOfRecipe("nope")).toBeUndefined();
   });
+  it("keeps the RevenueCat write connection optional on the RevenueCat card (hand-off)", () => {
+    const v = vendorById("revenuecat")!;
+    expect(v.optionalConnections).toEqual(["revenuecat-write"]);
+    expect(connectionRole(v, "revenuecat-write")).toBe("optional");
+    expect(connectionRole(v, "revenuecat")).toBe("primary");
+  });
   it("gives Peecho a card whose only way in is the read-only recipe", () => {
     const p = vendorById("peecho")!;
     expect([p.connections, p.providers].every((x) => x.length === 0)).toBe(true);

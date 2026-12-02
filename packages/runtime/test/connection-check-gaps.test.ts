@@ -215,6 +215,8 @@ describe("resend, revenuecat, openai, anthropic and grafana cloud", () => {
     expect(status(await checkConnection(wrong, "revenuecat", {}, NOW), "prefix")).toBe("fail");
   });
 
+  // The read check below only proves read access. Write permission (Project configuration: Read & write) is verified by the pre-run
+  // probe of the hand-off (providers revenuecat-apps.ts, probeWrite), before any Apple or Google key is created.
   it("revenuecat-write is checked like revenuecat (the key must at least read the projects)", async () => {
     const rt = await setup(() => ({ status: 200 }), { tokens: { "revenuecat-write": "sk_made_up_revenuecat" } });
     expect(odd(await checkConnection(rt, "revenuecat-write", {}, NOW))).toBe("Projekte lassen sich lesen.");
