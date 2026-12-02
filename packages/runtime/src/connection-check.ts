@@ -15,7 +15,7 @@ import {
   type GitHubPlace,
   writeConnectionLabel,
 } from "@secret-desk/core";
-import { ANTHROPIC_KEY_KIND_PROBLEM, GRAFANA_COM_ROOT, isAnthropicAdminKey, isAnthropicApiKey, safeText } from "@secret-desk/providers";
+import { ANTHROPIC_KEY_KIND_PROBLEM, GRAFANA_COM_ROOT, googleTokenInfo, isAnthropicAdminKey, isAnthropicApiKey, missingGoogleScopes, openGoogleSession, safeText } from "@secret-desk/providers";
 import { stripeKeyCarriesAccount } from "@secret-desk/core";
 export { stripeKeyCarriesAccount };
 import { assertCanSeal, githubAppKeyStatus } from "./github-crypto.js";
@@ -271,6 +271,37 @@ async function checkRevenueCat(rt: Runtime, token: string): Promise<ConnectionCh
   return out;
 }
 
+/**
+ * Google: the stored refresh token is traded for an access token (a wrong client or a revoked token fails here), the token info names
+ * the scopes the sign-in granted, and one read call shows that the Cloud APIs answer. Nothing is written. The credential is
+ * a JSON text of three secrets: it never goes into a message, only the checks' own sentences do.
+ */
+async function checkGoogle(rt: Runtime, id: string): Promise<ConnectionCheckResult> {
+  const checks: ConnectionCheckItem[] = [];
+  let session: Awaited<ReturnType<typeof openGoogleSession>>;
+  try {
+    session = await openGoogleSession({ fetch: rt.fetch, connections: rt.connections });
+  } catch (err) {
+    // A `ProviderError` (the message is cleaned of every secret) or a `NotConnectedError` (a stored value that cannot be read).
+    return { id, ok: false, checks: [item("token", "Zugang gueltig", "fail", (err as Error).message)] };
+  }
+  checks.push(item("token", "Zugang gueltig", "pass", "Das Refresh-Token laesst sich gegen ein Access-Token tauschen."));
+  let scopes: string[] = session.scopes;
+  try {
+    scopes = (await googleTokenInfo(rt.fetch, session.accessToken, session.secrets)).scopes;
+  } catch (err) {
+    checks.push(item("tokeninfo", "Rechte lesbar", "warn", (err as Error).message));
+  }
+  const missing = missingGoogleScopes(scopes);
+  checks.push(item("scopes", "Beide Rechte erteilt", missing.length === 0 ? "pass" : "fail", missing.length === 0 ? "cloud-platform und androidpublisher." : `Es fehlen: ${missing.map((s) => s.split("/").pop()).join(", ")}. Neu verbinden und beide Haken setzen.`));
+  const r = await get(rt, session.accessToken, "https://cloudresourcemanager.googleapis.com/v1/projects?pageSize=1");
+  if (r.status === 200) checks.push(item("projects", "Cloud-Projekte lesbar", "pass", "Projekte lassen sich lesen."));
+  else if (r.status === 403) checks.push(item("projects", "Cloud-Projekte lesbar", "info", "Projekte lassen sich hier nicht lesen (die Cloud Resource Manager API ist im Projekt des OAuth-Clients nicht aktiv). Das ist kein Fehler: secret-desk braucht sie nicht."));
+  else if (r.status === 401) checks.push(item("projects", "Cloud-Projekte lesbar", "fail", "Google lehnt das Access-Token ab (HTTP 401). Neu verbinden."));
+  else checks.push(item("projects", "Cloud-Projekte lesbar", "warn", `Unerwartete Antwort (${httpFail(r.status)})`));
+  return { id, ok: !checks.some((c) => c.status === "fail"), checks, scopes };
+}
+
 /** Admin key of OpenAI: `GET /v1/organization/projects?limit=1` (200 = connected, 401/403 = rejected). */
 async function checkOpenai(rt: Runtime, token: string): Promise<ConnectionCheckItem[]> {
   const out: ConnectionCheckItem[] = [];
@@ -517,6 +548,7 @@ export async function checkConnection(rt: Runtime, id: string, options: Connecti
   if (!st.connected) return { id, ok: false, checks: [item("connected", "Verbunden", "fail", "Nicht verbunden")] };
   try {
     if (id === "github") return await checkGitHub(rt, options, now);
+    if (id === "google") return await checkGoogle(rt, id);
     const token = (await rt.connections.token(id)).reveal();
     if (id === "cloudflare" || id === "cloudflare-turnstile") return await checkCloudflare(rt, id, token, now);
     let checks: ConnectionCheckItem[];

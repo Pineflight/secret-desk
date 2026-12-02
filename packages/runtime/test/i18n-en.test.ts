@@ -31,6 +31,30 @@ describe("translateEn: spot checks", () => {
   for (const [de, en] of cases) it(JSON.stringify(de), () => expect(translateEn(de)).toBe(en));
 });
 
+describe("translateEn: Google messages as they reach the portal", () => {
+  const cases: [string, string][] = [
+    [
+      "google-play-service-account-api (HTTP 403): Dienstkonto lesen: Google verweigert den Zugriff. Die angemeldete Person braucht im Projekt Rechte auf Dienstkonten (Rolle Service Account Admin).",
+      "google-play-service-account-api (HTTP 403): Read the service account: Google denies access. The signed-in person needs permissions on service accounts in the project (role Service Account Admin).",
+    ],
+    [
+      "google-play-service-account-api (HTTP 403): Zugriff auf die App com.example.app: Google verweigert den Zugriff. Die angemeldete Person braucht in der Play Console das Recht, Nutzer und Berechtigungen zu verwalten, und die Play Developer API muss im Projekt der OAuth-Client-ID aktiv sein. Die App muss im Entwicklerkonto existieren.",
+      "google-play-service-account-api (HTTP 403): Access to the app com.example.app: Google denies access. The signed-in person needs the permission to manage users and permissions in the Play Console, and the Play Developer API must be active in the project of the OAuth client. The app must exist in the developer account.",
+    ],
+    ["google (HTTP 400): Google lehnt die Client-ID oder das Client-Secret ab. Beides im OAuth-Client der Cloud-Konsole pruefen.", "google (HTTP 400): Google rejects the client id or the client secret. Check both in the OAuth client of the Cloud console."],
+    ["google-play-service-account-api: Google hat den Schluessel angelegt, aber die Antwort war unbrauchbar. Der Schluessel wird widerrufen.", "google-play-service-account-api: Google created the key but the answer was unusable. The key is revoked."],
+    ["API iam.googleapis.com konnte nicht aktiviert werden: Billing disabled", "API iam.googleapis.com could not be enabled: Billing disabled"],
+    ["Rechte je App: CAN_A, CAN_B (mit Produktions-Release)", "Permissions per app: CAN_A, CAN_B (with production release)"],
+    ["Rechte je App: CAN_A, CAN_B (ohne Produktions-Release)", "Permissions per app: CAN_A, CAN_B (without production release)"],
+    ["com.example.app: es fehlt CAN_A, CAN_B; com.example.other: Produktions-Release ist erlaubt, obwohl productionRelease no ist", "com.example.app: missing CAN_A, CAN_B; com.example.other: production release is allowed although productionRelease is no"],
+    ["Nicht alle Rechte wurden erteilt (es fehlen androidpublisher). Beim Anmelden alle Haken setzen.", "Not all permissions were granted (missing: androidpublisher). Tick all boxes when signing in."],
+    ["Es fehlen: cloud-platform, androidpublisher. Neu verbinden und beide Haken setzen.", "Missing: cloud-platform, androidpublisher. Reconnect and tick both boxes."],
+    ["API iam.googleapis.com aktivieren", "Enable API iam.googleapis.com"],
+    ["appPackages: hoechstens 20 Apps", "appPackages: at most 20 apps"],
+  ];
+  for (const [de, en] of cases) it(de.slice(0, 70), () => expect(translateEn(de)).toBe(en));
+});
+
 describe("translateEn: Cloudflare Worker status texts", () => {
   const statuses: [number, string, string][] = [
     [401, "Authentifizierung fehlgeschlagen; der Token der Cloudflare-Verbindung ist ungueltig oder abgelaufen und braucht das Recht Workers Scripts Write", "Authentication failed; the token of the Cloudflare connection is invalid or expired and needs the permission Workers Scripts Write"],
