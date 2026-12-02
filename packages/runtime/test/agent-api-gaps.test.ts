@@ -189,7 +189,7 @@ describe("connections", () => {
     const key = randomBytes(32);
     const vault = new SecretVault({ file: join(dir, "vault.json"), keySource: { label: "test", key: async () => key } });
     const { rt } = await setup({ runtime: { vault } });
-    await vault.set("stripe:acct_1AbCdEfGhIjKl:live", "made_up_stripe_key_value", "2026-12-01");
+    await vault.set("stripe:acct_1AbCdEfGhIjKl:live", "made_up_stripe_key_value", "2099-01-01");
     await vault.set("stripe:acct_1NoNameNoNameXX:sandbox", "made_up_other_key_value", null);
     await writeConnectionLabel(rt.connections, "stripe:acct_1AbCdEfGhIjKl:live", "Acme Inc");
     const list = await listConnections(rt);
