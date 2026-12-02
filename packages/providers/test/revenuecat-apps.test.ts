@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { IssuedButFailedError, ParamsInvalidError, SecretValue, type IssueContext, type IssuedSecret, type Provider } from "@secret-desk/core";
-import { REVENUECAT_STORE_APP_RECIPES, REVENUECAT_WRITE_CONNECTION, probeWrite, revenueCatStoreAppParams, upsertStoreApp, withRevenueCatStoreApp } from "../src/index.js";
-import { CONN_TOKEN, connections, issueCtx, routeFetch, verifyCtx, type Call } from "./helpers.js";
+import { REVENUECAT_STORE_APP_RECIPES, REVENUECAT_WRITE_CONNECTION, probeWrite, revenueCatStoreAppParams, secretFragments, upsertStoreApp, withRevenueCatStoreApp } from "../src/index.js";
+import { CONN_TOKEN, connections, issueCtx, routeFetch, secretEntry, verifyCtx, type Call } from "./helpers.js";
 
 // Made-up key material, assembled at run time so that no file holds a key header literal (scripts/scan-values.sh).
 const DASHES = "-".repeat(5);
@@ -322,8 +322,7 @@ describe("tolerance and edge cases", () => {
   it("a read-only or revoked key on the update is reported as the write connection problem", async () => {
     const { provider } = base(iapIssued());
     const { fetch } = routeFetch(
-      { method: "POST", url: `${APPS}/appios1`, reply: { status: 403, body: {} } },
-      { method: "POST", url: `${APPS}/appweb000001`, reply: { body: {} } },
+      { method: "POST", url: `${APPS}/appios1`, reply: (c) => ((c.body ?? "").includes("subscription_private_key") ? { status: 403, body: {} } : { body: {} }) },
       { url: `${APPS}?`, reply: list([webApp, iosApp(false)]) },
     );
     const err = (await withRevenueCatStoreApp(provider, "app_store").issue!(ctxFor(fetch, SYNC_IOS)).catch((e: unknown) => e)) as IssuedButFailedError;
@@ -367,5 +366,107 @@ describe("helpers", () => {
     const { fetch, calls } = routeFetch({ url: `${APPS}?`, reply: list([]) });
     await probeWrite({ fetch, connections: connections(REVENUECAT_WRITE_CONNECTION) }, PROJECT);
     expect(calls.every((c) => c.method === "GET")).toBe(true);
+  });
+});
+
+describe("review follow-ups", () => {
+  // A Google service account document as the console issues it: the private key is one JSON string with line breaks.
+  const PLAY_JSON = JSON.stringify({ type: "service_account", client_email: "play@example.iam.gserviceaccount.com", private_key: PEM });
+  const PLAY_ESCAPED = JSON.stringify(PLAY_JSON).slice(1, -1);
+  const HEADER = `${DASHES}BEGIN PRIVATE KEY${DASHES}`;
+  // The probe is a name-only write to the same app: only the write that carries the credential fails.
+  const failOn = (needle: string, body: unknown) => (c: Call) => ((c.body ?? "").includes(needle) ? { status: 422, body } : { body: {} });
+
+  it("the Play failure that echoes the request body leaks neither the JSON, its escaped forms, nor the private key", async () => {
+    const { provider } = base({ value: new SecretValue(PLAY_JSON), externalId: "k" });
+    // RevenueCat echoes the body raw, once JSON-escaped and with literal line breaks: every form must be redacted.
+    const echo = `raw ${String(PLAY_JSON)} escaped ${PLAY_ESCAPED} literal ${PEM.replace(/\n/g, "\\n")} line ${BODY_LINE}`;
+    const { fetch } = routeFetch({ url: `${APPS}?`, reply: list([playApp]) }, { method: "POST", url: `${APPS}/appplay000001`, reply: failOn("play_service_account_credentials_json", echo) });
+    const err = (await withRevenueCatStoreApp(provider, "play_store").issue!(ctxFor(fetch, SYNC_PLAY)).catch((e: unknown) => e)) as IssuedButFailedError;
+    expect(err).toBeInstanceOf(IssuedButFailedError);
+    // The message carries the redacted echo; the error's own fields carry no text at all.
+    expect(err.message).toContain("***");
+    for (const text of [err.message, JSON.stringify(err)]) {
+      for (const bad of [PLAY_JSON, PLAY_ESCAPED, BODY_LINE, HEADER, "made-up-private-key-material"]) expect(text).not.toContain(bad);
+    }
+  });
+
+  it("the Play failure with the one-line service account (no line breaks) is redacted too", async () => {
+    const { provider } = base({ value: new SecretValue(SA_JSON), externalId: "k" });
+    const { fetch } = routeFetch({ url: `${APPS}?`, reply: list([playApp]) }, { method: "POST", url: `${APPS}/appplay000001`, reply: (c) => failOn("play_service_account_credentials_json", { message: `invalid ${String(c.body)}` })(c) });
+    const err = (await withRevenueCatStoreApp(provider, "play_store").issue!(ctxFor(fetch, SYNC_PLAY)).catch((e: unknown) => e)) as IssuedButFailedError;
+    for (const text of [err.message, JSON.stringify(err)]) {
+      expect(text).not.toContain("made-up-private-key-material-1234567890");
+      expect(text).not.toContain(SA_JSON);
+    }
+  });
+
+  it("secretFragments lists the whole text, the private key and their escaped lines, longest first, never short pieces", () => {
+    const fragments = secretFragments(PLAY_JSON);
+    expect(fragments[0]!.length).toBe(Math.max(...fragments.map((f) => f.length)));
+    expect(fragments).toEqual(expect.arrayContaining([PLAY_ESCAPED, PEM.split("\n")[0], BODY_LINE]));
+    expect(fragments.every((f) => f.length >= 12)).toBe(true);
+    expect(fragments.map((f) => f.length)).toEqual([...fragments.map((f) => f.length)].sort((a, b) => b - a));
+    // Not JSON: the text itself and its lines only. JSON without an object (an array) has no private key either.
+    expect(secretFragments(PEM)).toEqual(expect.arrayContaining([PEM, BODY_LINE]));
+    expect(secretFragments('["made-up-array-value-1234567890"]')).toEqual(expect.arrayContaining(['["made-up-array-value-1234567890"]']));
+  });
+
+  it("a failed issue clears the earlier hand-off of the entry: verify adds no hand-off check (probe failure)", async () => {
+    const { provider } = base(iapIssued());
+    const p = withRevenueCatStoreApp(provider, "app_store");
+    const ok = routeFetch({ method: "POST", url: `${APPS}/appios1`, reply: { body: {} } }, { url: `${APPS}?`, reply: list([iosApp(false)]) });
+    const ctx = ctxFor(ok.fetch, SYNC_IOS);
+    await p.issue!(ctx);
+    const refused = routeFetch({ method: "POST", url: `${APPS}/appios1`, reply: { status: 403, body: {} } }, { url: `${APPS}?`, reply: list([iosApp(false)]) });
+    await expect(p.issue!({ ...ctxFor(refused.fetch, SYNC_IOS), secret: ctx.secret })).rejects.toThrow(/Read & write/);
+    const vf = routeFetch({ url: `${APPS}?`, reply: list([iosApp(true)]) });
+    expect(await p.verify!({ ...verifyCtx(vf.fetch, SYNC_IOS), secret: ctx.secret })).toEqual([]);
+    expect(vf.calls).toHaveLength(0);
+  });
+
+  it("a failed hand-off after a successful one clears the entry too: verify adds no hand-off check", async () => {
+    const { provider } = base(iapIssued());
+    const p = withRevenueCatStoreApp(provider, "app_store");
+    const ok = routeFetch({ method: "POST", url: `${APPS}/appios1`, reply: { body: {} } }, { url: `${APPS}?`, reply: list([iosApp(false)]) });
+    const ctx = ctxFor(ok.fetch, SYNC_IOS);
+    await p.issue!(ctx);
+    const rejected = routeFetch({ method: "POST", url: `${APPS}/appios1`, reply: failOn("subscription_private_key", {}) }, { url: `${APPS}?`, reply: list([iosApp(false)]) });
+    await expect(p.issue!({ ...ctxFor(rejected.fetch, SYNC_IOS), secret: ctx.secret })).rejects.toBeInstanceOf(IssuedButFailedError);
+    const vf = routeFetch({ url: `${APPS}?`, reply: list([iosApp(true)]) });
+    expect(await p.verify!({ ...verifyCtx(vf.fetch, SYNC_IOS), secret: ctx.secret })).toEqual([]);
+  });
+
+  it("bounds the hand-off map: the oldest entry is forgotten after 50 newer hand-offs, the newest is still checked", async () => {
+    const { provider } = base(iapIssued());
+    const p = withRevenueCatStoreApp(provider, "app_store");
+    const f = routeFetch({ method: "POST", url: `${APPS}/appios1`, reply: { body: {} } }, { url: `${APPS}?`, reply: list([iosApp(false)]) });
+    for (let i = 0; i < 51; i += 1) await p.issue!({ ...ctxFor(f.fetch, SYNC_IOS), secret: secretEntry({ id: `entry-${i}` }) });
+    const vf = routeFetch({ url: `${APPS}?`, reply: list([iosApp(true)]) });
+    const conns = [REVENUECAT_WRITE_CONNECTION];
+    const oldest = await p.verify!({ ...verifyCtx(vf.fetch, SYNC_IOS, { conns }), secret: secretEntry({ id: "entry-0" }) });
+    expect(oldest).toEqual([]);
+    const newest = await p.verify!({ ...verifyCtx(vf.fetch, SYNC_IOS, { conns }), secret: secretEntry({ id: "entry-50" }) });
+    expect(newest.map((c) => c.id)).toEqual(["revenuecat-handoff"]);
+  });
+
+  it("the review text says that the hand-off already happened, only when the sync is on", () => {
+    const recipe: Provider = { ...base(iapIssued()).provider, reviewChecklist: () => ["own item"] };
+    const p = withRevenueCatStoreApp(recipe, "app_store");
+    expect(p.reviewChecklist!(secretEntry({ params: SYNC_IOS }))).toEqual(["own item", expect.stringContaining("schon vor dieser Pruefung")]);
+    expect(p.reviewChecklist!(secretEntry({ params: { revenuecatSync: "no" } }))).toEqual(["own item"]);
+    // A recipe without its own checklist keeps the core default: no checklist of this provider.
+    expect(withRevenueCatStoreApp(base(iapIssued()).provider, "app_store").reviewChecklist).toBeUndefined();
+  });
+
+  it("the probe prefers an app of the target type: a Play hand-off probes the Play app", async () => {
+    const { provider } = base({ value: new SecretValue(SA_JSON), externalId: "k" });
+    const { fetch, calls } = routeFetch({ method: "POST", url: `${APPS}/appplay000001`, reply: { body: {} } }, { method: "POST", url: `${APPS}/appweb000001`, reply: { body: {} } }, { url: `${APPS}?`, reply: list([webApp, playApp]) });
+    await withRevenueCatStoreApp(provider, "play_store").issue!(ctxFor(fetch, SYNC_PLAY));
+    const posts = calls.filter((c) => c.method === "POST");
+    expect(posts[0]!.url).toContain(`${APPS}/appplay000001`);
+    expect(bodyOf(posts[0]!)).toEqual({ name: playApp.name });
+    await probeWrite({ fetch, connections: connections(REVENUECAT_WRITE_CONNECTION) }, PROJECT, "app_store");
+    expect(calls.filter((c) => c.method === "POST").at(-1)!.url).toContain(`${APPS}/appweb000001`);
   });
 });

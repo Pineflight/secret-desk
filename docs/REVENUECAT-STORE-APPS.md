@@ -155,5 +155,10 @@ Findings:
 
 - **Not run live.** No run against the real Apple, Google or RevenueCat accounts was made in the PR. The RevenueCat calls follow the API reference (bodies and field names) and are tested against a mocked `fetch`; the Apple page after the sign-in is unverified.
 - **Review before confirm is not a transaction.** The hand-off happens in the issue call, before the review. If the review is rejected, the Apple key is revoked (revoke recipe), but RevenueCat still holds the revoked key until the next hand-off or a dashboard change. A second run (a new key) replaces it.
+- **The review text says so.** With `revenuecatSync: yes` the review's checklist states that the hand-off already happened, so the reviewer knows the new key is in RevenueCat before confirming.
+- **Probe write.** Before the one-time download, the hand-off sends a name-only update to an app of the target type (or the first app of the project). It is a real write on the project that changes nothing; RevenueCat logs it.
+- **Error messages.** A RevenueCat error may echo the request body. The key text is redacted in every form it can take there: the whole credential, the private key, JSON-escaped and literal line-break variants, and each line of them.
+- **Dry run.** A dry run (`--dry`, or the portal's dry run) never calls the provider's issue, so it makes neither the probe write nor the hand-off.
+- **Known gaps.** The hand-off map that links a review to its check is bounded (50 entries) and cleared by the next issue of the same entry or by verify. Core has no hook for a discarded review, so a rejected review keeps its entry until the bound or the next issue removes it. No project allowlist: a dev entry can name any project the write key reaches.
 - **Replacing a key.** A run on an app that already has a key replaces the key in RevenueCat; the old key stays valid at Apple until it is revoked there.
 - **The write key is powerful.** `revenuecat-write` can change the project configuration (not customer data). It is kept in the vault like every connection, never shown, and used only by this hand-off. Revoke it after the setup if it is not needed any more.

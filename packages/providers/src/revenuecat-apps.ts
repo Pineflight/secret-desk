@@ -1,4 +1,4 @@
-import { IssuedButFailedError, ParamsInvalidError, type Check, type IssueContext, type IssuedSecret, type ParamProblem, type ParamSpec, type Provider, type VerifyContext } from "@secret-desk/core/portable";
+import { IssuedButFailedError, ParamsInvalidError, type Check, type IssueContext, type IssuedSecret, type ParamProblem, type ParamSpec, type Provider, type SecretEntry, type StageKind, type VerifyContext } from "@secret-desk/core/portable";
 import { asList, str } from "./discover.js";
 import { callWithToken, JSON_HEADERS, ProviderError, seg } from "./http.js";
 import { isRecord } from "./checks.js";
@@ -34,6 +34,9 @@ export type RevenueCatStoreAppKind = (typeof REVENUECAT_STORE_APP_RECIPES)[keyof
 /** Default inventory ids of the two companion variables of the In-App Purchase key recipe (see the recipe's `params`). */
 const IAP_KEY_ID_ENTRY = "app-store-connect-iap-key-id";
 const IAP_ISSUER_ENTRY = "app-store-connect-iap-issuer-id";
+
+/** Hand-offs kept for the check after the review. Entries are removed by verify, by the next issue of the same entry and by this bound. */
+const MAX_HANDED = 50;
 
 const PROJECT_PATTERN = "^proj[a-z0-9]{4,30}$";
 const BUNDLE_PATTERN = "^[A-Za-z0-9][A-Za-z0-9.-]{1,254}$";
@@ -159,12 +162,43 @@ const body = (c: StoreCredentials, create: boolean): Record<string, unknown> => 
   return { ...(create ? { name: c.name, type: c.kind } : {}), [c.kind]: block };
 };
 
+/** The private key text of a Google service account JSON, or undefined (the credential is not JSON or has no private_key). */
+function privateKeyOf(secret: string): string | undefined {
+  try {
+    const json: unknown = JSON.parse(secret);
+    return isRecord(json) ? str(json["private_key"]) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Every form in which key text can come back in an error message: the whole credential and the private key, each as it is, JSON-escaped,
+ * with literal `\n` line breaks, and every line of those forms. A RevenueCat error may echo the request body, so partial and escaped
+ * copies must be redacted too. Longest first: a line must not be replaced before the whole text that contains it.
+ */
+export function secretFragments(secret: string): string[] {
+  const forms = new Set<string>([secret]);
+  const key = privateKeyOf(secret);
+  if (key) forms.add(key);
+  const out = new Set<string>();
+  for (const form of forms) {
+    const escaped = JSON.stringify(form).slice(1, -1);
+    const literal = form.replace(/\r?\n/g, "\\n");
+    for (const value of [form, escaped, literal, JSON.stringify(escaped).slice(1, -1)]) {
+      out.add(value);
+      for (const line of value.split(/\\n|\r?\n/)) out.add(line.trim());
+    }
+  }
+  return [...out].filter((v) => v.length >= 12).sort((a, b) => b.length - a.length);
+}
+
 /**
  * Creates the app of the store, or hands the credential to the one that exists (recognised by bundle id or package name, only among apps
  * of the same type). Returns the app id and whether it was created.
  */
 export async function upsertStoreApp(ctx: Ctx, projectId: string, c: StoreCredentials): Promise<{ appId: string; created: boolean }> {
-  const secrets = [c.secret, ...c.secret.split(/\r?\n/).filter((l) => l.trim().length >= 12)];
+  const secrets = secretFragments(c.secret);
   let apps: RcApp[];
   try {
     apps = await listApps(ctx, projectId, secrets);
@@ -188,19 +222,21 @@ export async function upsertStoreApp(ctx: Ctx, projectId: string, c: StoreCreden
 
 /**
  * A write that changes nothing, to learn before an irreversible step (the one-time download at Apple or Google) whether the key may
- * write: the first app of the project gets its own name again. A project without an app is skipped (nothing to probe on).
+ * write. It is a REAL write on the project: the chosen app gets its own current name sent again (the state does not change, but the
+ * request is a write and is logged by RevenueCat). The app is one of the target type when the project has one (a name-only update that
+ * some app types might refuse), otherwise the first app. A project without an app is skipped (nothing to probe on).
  */
-export async function probeWrite(ctx: Ctx, projectId: string): Promise<void> {
+export async function probeWrite(ctx: Ctx, projectId: string, kind?: RevenueCatStoreAppKind): Promise<void> {
   let apps: RcApp[];
   try {
     apps = await listApps(ctx, projectId);
   } catch (err) {
     throw writeProblem(err);
   }
-  const first = apps[0];
-  if (!first) return;
+  const target = (kind ? apps.find((a) => a.type === kind) : undefined) ?? apps[0];
+  if (!target) return;
   try {
-    await post(ctx, `/projects/${seg(projectId)}/apps/${seg(first.id)}`, { name: first.name }, []);
+    await post(ctx, `/projects/${seg(projectId)}/apps/${seg(target.id)}`, { name: target.name }, []);
   } catch (err) {
     throw writeProblem(err);
   }
@@ -221,12 +257,30 @@ const companion = (issued: IssuedSecret, entry: string): string | undefined => i
  */
 export function withRevenueCatStoreApp<T extends Provider>(base: T, kind: RevenueCatStoreAppKind): T {
   const params: ParamSpec[] = [...(base.params ?? []), ...revenueCatStoreAppParams(kind)];
-  // The app id of the last hand-off per entry, for the check after the review has the value.
+  // The app id of the last hand-off per entry, for the check after the review has the value. Cleared at every issue of the entry (a
+  // failed issue leaves no stale entry), removed by verify, and bounded: the oldest entry goes when the map is full. Core has no hook
+  // for a discarded review, so a rejected review's entry stays until the bound or the next issue removes it (see the follow-up item).
   const handed = new Map<string, { projectId: string; appId: string; created: boolean }>();
+  const remember = (id: string, value: { projectId: string; appId: string; created: boolean }): void => {
+    handed.delete(id);
+    if (handed.size >= MAX_HANDED) handed.delete(handed.keys().next().value!);
+    handed.set(id, value);
+  };
   const extended: Provider = {
     ...base,
     params,
+    // Only when the recipe has its own checklist: core falls back to a default checklist for a provider without one.
+    ...(base.reviewChecklist
+      ? {
+          reviewChecklist: (secret: SecretEntry, rctx?: { stageKind: StageKind }): string[] => {
+            const own = base.reviewChecklist!(secret, rctx);
+            if (secret.params["revenuecatSync"] !== "yes") return own;
+            return [...own, "RevenueCat-Uebergabe ist schon vor dieser Pruefung passiert: Der neue Schluessel steht bereits in der RevenueCat-App (angelegt oder aktualisiert). Wird diese Pruefung verworfen, bleibt er dort, bis ein neuer Lauf uebergibt."];
+          },
+        }
+      : {}),
     async issue(ctx: IssueContext): Promise<IssuedSecret> {
+      handed.delete(ctx.secret.id);
       if (param(ctx, "revenuecatSync") !== "yes") return base.issue!(ctx);
       const projectId = param(ctx, "revenuecatProject");
       const identity = param(ctx, kind === "app_store" ? "bundleId" : "packageName");
@@ -241,7 +295,7 @@ export function withRevenueCatStoreApp<T extends Provider>(base: T, kind: Revenu
         // A connection that is missing, expired or unreadable all mean: nothing usable to write with.
         throw new ProviderError(NAME, null, "Die Verbindung revenuecat-write fehlt (v2-Secret-Key mit Project configuration: Read & write). Nichts wurde angelegt.");
       }
-      await probeWrite(ctx, projectId);
+      await probeWrite(ctx, projectId, kind);
       const issued = await base.issue!(ctx);
       const secret = issued.value.reveal();
       const keyId = kind === "app_store" ? companion(issued, param(ctx, "keyIdEntry") ?? IAP_KEY_ID_ENTRY) : undefined;
@@ -257,7 +311,7 @@ export function withRevenueCatStoreApp<T extends Provider>(base: T, kind: Revenu
           ...(keyId ? { keyId } : {}),
           ...(issuerId ? { issuerId } : {}),
         });
-        handed.set(ctx.secret.id, { projectId, appId: result.appId, created: result.created });
+        remember(ctx.secret.id, { projectId, appId: result.appId, created: result.created });
       } catch (err) {
         // Everything thrown in there is a ProviderError (its message is already cleaned of the key text).
         throw fail((err as Error).message);
