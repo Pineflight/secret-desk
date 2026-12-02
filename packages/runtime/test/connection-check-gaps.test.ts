@@ -215,6 +215,13 @@ describe("resend, revenuecat, openai, anthropic and grafana cloud", () => {
     expect(status(await checkConnection(wrong, "revenuecat", {}, NOW), "prefix")).toBe("fail");
   });
 
+  it("revenuecat-write is checked like revenuecat (the key must at least read the projects)", async () => {
+    const rt = await setup(() => ({ status: 200 }), { tokens: { "revenuecat-write": "sk_made_up_revenuecat" } });
+    expect(odd(await checkConnection(rt, "revenuecat-write", {}, NOW))).toBe("Projekte lassen sich lesen.");
+    const wrong = await setup(() => ({ status: 200 }), { tokens: { "revenuecat-write": "made_up_v1_key" } });
+    expect(status(await checkConnection(wrong, "revenuecat-write", {}, NOW), "prefix")).toBe("fail");
+  });
+
   it("openai: 401, 403, 429 and others", async () => {
     const expected: [number, RegExp][] = [
       [200, /Projekte lassen sich lesen/],

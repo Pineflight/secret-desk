@@ -107,7 +107,7 @@ describe("login.form with trust, split code and frames", () => {
   });
 
   it("loads the three Apple recipes with their guided sign-in", async () => {
-    for (const file of ["apple-push-key.yaml", "apple-sign-in-key.yaml", "app-store-connect-team-key.yaml"]) {
+    for (const file of ["apple-push-key.yaml", "apple-sign-in-key.yaml", "app-store-connect-team-key.yaml", "app-store-connect-in-app-purchase-key.yaml"]) {
       const recipe = await loadRecipeFile(resolve(RECIPES, file));
       const form = recipe.login?.form;
       expect(form, file).toBeDefined();

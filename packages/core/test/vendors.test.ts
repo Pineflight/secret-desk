@@ -80,9 +80,9 @@ describe("vendor catalog", () => {
 });
 
 describe("App Store Connect", () => {
-  it("has a card whose only way in is the team key recipe", () => {
+  it("has a card whose ways in are the team key and In-App Purchase key recipes", () => {
     const v = vendorById("app-store-connect")!;
-    expect(v.recipes).toEqual(["app-store-connect-team-key"]);
+    expect(v.recipes).toEqual(["app-store-connect-team-key", "app-store-connect-in-app-purchase-key"]);
     expect(v.category).toBe("other");
     expect(vendorOfProvider("app-store-connect-team-key-browser")?.id).toBe("app-store-connect");
     expect(vendorOfRecipe("app-store-connect-team-key")?.id).toBe("app-store-connect");

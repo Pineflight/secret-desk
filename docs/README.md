@@ -33,6 +33,7 @@ Start with [GETTING-STARTED.md](GETTING-STARTED.md). The project overview is in 
 - [INTEGRATIONS.md](INTEGRATIONS.md): permissions per integration, connecting tokens, test connection, write test and the vault.
 - [TEAM.md](TEAM.md): exporting the value-free team file and onboarding new team members.
 - [DEVELOPING-INTEGRATIONS.md](DEVELOPING-INTEGRATIONS.md): for people who add a provider: provider module vs. recipe vs. facade vs. vendor entry, exploring a page with the remote browser, dry runs, throwaway runs and cleanup, masking, tests with the fake driver, and the checklist before a pull request.
+- [REVENUECAT-STORE-APPS.md](REVENUECAT-STORE-APPS.md): handing the App Store and Play Store credentials to RevenueCat (SD-143), entries, run order, products and offerings.
 - [RECIPES.md](RECIPES.md): writing browser recipes for providers without an API; [BROWSER-AUTOMATION.md](BROWSER-AUTOMATION.md) explains the design and status.
 
 ## Design

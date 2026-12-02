@@ -190,6 +190,8 @@ export default {
   "connectionName.stripeLegacy": "ältere Stripe-Verbindung",
   "connectionPurpose.stripeLegacy": "Aus der Zeit vor den Schlüsseln je Konto; durch einen Schlüssel je Konto und Modus ersetzen.",
   "connectionName.revenuecat": "Secret Key (API v2, nur lesend)",
+  "connectionName.revenuecatWrite": "Secret Key (API v2, Schreibzugriff)",
+  "connectionPurpose.revenuecatWrite": "Nur um einen neuen Store-Schlüssel direkt in die RevenueCat-App zu übergeben.",
   "connectionPurpose.revenuecat": "Liest Projekte, Apps und SDK-Schlüssel, damit Variablen nicht abgetippt werden.",
   "connectionName.resend": "API-Schlüssel mit vollem Zugriff",
   "connectionPurpose.resend": "Erzeugt, listet und widerruft die Resend-API-Schlüssel deiner Einträge.",

@@ -523,7 +523,7 @@ export async function checkConnection(rt: Runtime, id: string, options: Connecti
     if (id === "supabase") checks = await checkSupabase(rt, token);
     else if (id === "stripe" || id === "stripe-test" || id === "stripe-live" || parseStripeConnectionId(id)) checks = await checkStripe(rt, id, token);
     else if (id === "resend") checks = await checkResend(rt, token);
-    else if (id === "revenuecat") checks = await checkRevenueCat(rt, token);
+    else if (id === "revenuecat" || id === "revenuecat-write") checks = await checkRevenueCat(rt, token);
     else if (id === "openai") checks = await checkOpenai(rt, token);
     else if (id === "grafana-cloud") checks = await checkGrafanaCloud(rt, token);
     else if (id === "anthropic") checks = await checkAnthropic(rt, token);

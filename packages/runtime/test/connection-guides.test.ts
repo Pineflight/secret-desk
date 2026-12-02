@@ -92,4 +92,14 @@ describe("token prefix checks of the admin connections", () => {
     expect(tokenPrefixProblem("revenuecat", "sk_made_up")).toBeUndefined();
     expect(tokenPrefixProblem("revenuecat", "made_up")).toMatch(/RevenueCat-v2/);
   });
+
+  it("revenuecat-write is a separate connection that needs sk_ and the write permission (SD-143)", () => {
+    expect(tokenPrefixProblem("revenuecat-write", "sk_made_up")).toBeUndefined();
+    expect(tokenPrefixProblem("revenuecat-write", "made_up")).toMatch(/RevenueCat-v2/);
+    const g = connectionGuide("revenuecat-write", "acme")!;
+    expect(g.label).toBe("RevenueCat (Schreibzugriff)");
+    expect(g.permissions[0]).toMatch(/Read & write/);
+    expect(g.steps.join(" ")).toMatch(/Read & write/);
+    expect(connectionGuide("revenuecat", "acme")!.permissions[0]).toMatch(/Read only/);
+  });
 });

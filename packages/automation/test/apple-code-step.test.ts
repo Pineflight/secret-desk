@@ -11,7 +11,7 @@ import { PlaywrightDriver, WaitTimeoutError, findChrome, loadRecipeFile, type Re
 // finds on pages with the same kinds of markup in a frame nested in another frame.
 
 const RECIPES = resolve(import.meta.dirname, "../../../recipes");
-const APPLE_RECIPES = ["apple-push-key.yaml", "apple-sign-in-key.yaml", "app-store-connect-team-key.yaml"];
+const APPLE_RECIPES = ["apple-push-key.yaml", "apple-sign-in-key.yaml", "app-store-connect-team-key.yaml", "app-store-connect-in-app-purchase-key.yaml"];
 const CODE_CSS =
   'input.form-security-code-input:visible, input[id^="char"]:visible, input[autocomplete="one-time-code"]:visible, input[name="securityCode"]:visible, input[type="tel"][maxlength="1"]:visible, input[inputmode="numeric"]:visible, .sms-code input:visible, .verify-device input[type="tel"]:visible';
 const IDMSA = 'iframe[src*="idmsa.apple.com"]';
