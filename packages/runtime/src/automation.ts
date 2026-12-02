@@ -122,6 +122,8 @@ const PROFILE_DEFAULT = "~/.secret-desk/browser-profile";
 const MAX_TEXT = 400;
 /** Text of the `needs-sign-in` failure; the portal localizes by `failure.code`. */
 const NEEDS_SIGN_IN_TEXT = "Not signed in: sign in through the portal, then run again.";
+/** The portal saw the browser signed in at this host before: the session is gone (browser restart, expiry or sign-out at the provider). */
+const SESSION_LOST_TEXT = "Sign-in lost (the browser was restarted, or the provider ended the session): sign in through the portal again, then run again.";
 
 const path = (p: string, base: string, host: RuntimeHost | undefined): string => {
   const e = expandHomeFor(host, p);
@@ -457,11 +459,16 @@ export class AutomationManager implements AutomationPort {
       const aborted = controller.signal.aborted || (err instanceof RecipeRunError && err.kind === "abort");
       const message = ((err as Error).message || "Der Lauf ist fehlgeschlagen.").slice(0, MAX_TEXT * 2);
       const needsSignIn = !aborted && err instanceof RecipeRunError && err.kind === "signin";
+      // Did the portal see this browser signed in at the host before? Then say that the session was lost, not that it never existed.
+      const recipeHost = needsSignIn ? this.recipes.find((r) => r.id === provider.automation.recipeId)?.host : undefined;
+      const sessionLost = recipeHost !== undefined && this.#signIn.check(recipeHost)?.signedIn === true;
+      const needsSignInText = sessionLost ? SESSION_LOST_TEXT : NEEDS_SIGN_IN_TEXT;
+      if (sessionLost && recipeHost) this.noteSignIn(recipeHost, false, "run");
       this.#finish(secretId, {
         status: aborted ? "cancelled" : "failed",
         text: aborted && !createdName ? "Abgebrochen." : message,
         ...(createdName ? { createdName } : {}),
-        ...(needsSignIn ? { signInRecipeId: provider.automation.recipeId, failure: { code: "needs-sign-in", message: NEEDS_SIGN_IN_TEXT, messageEn: NEEDS_SIGN_IN_TEXT } } : {}),
+        ...(needsSignIn ? { signInRecipeId: provider.automation.recipeId, failure: { code: "needs-sign-in", message: needsSignInText, messageEn: needsSignInText, ...(sessionLost ? { sessionLost: true as const } : {}) } } : {}),
       });
       if (passThrough(err)) throw err;
       throw new AutomationError(message, err instanceof RecipeRunError ? err.kind : "run", createdName);

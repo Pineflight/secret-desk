@@ -238,6 +238,7 @@ services:
     restart: unless-stopped
     shm_size: 512m                     # Chromium needs more than Docker's 64 MB /dev/shm
     mem_limit: 1536m                   # keeps a runaway tab from starving the Pi (4 GB)
+    stop_grace_period: 20s             # Chromium saves its sign-in sessions while it quits (SD-136); Docker's default is 10 s
     # No "ports:" for 9222. The Caddy route below reaches noVNC (6080) over the compose network.
     secrets:
       - vnc-password

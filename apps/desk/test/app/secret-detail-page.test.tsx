@@ -492,6 +492,15 @@ describe("Secret detail: browser run", () => {
       expect(screen.queryByText(t("secretDetail.browserFailed"), { exact: false })).toBeNull();
     });
 
+    it("says the sign-in was lost when the portal had seen the browser signed in before (SD-136)", async () => {
+      page(routes({ "GET automation/runs/s1": signedOut({ failure: { ...failure, sessionLost: true } }) }));
+      renderApp(<SecretDetailPage />);
+      expect(await screen.findByText(t("secretDetail.browserSessionLostText", { provider: "Peecho" }))).toBeInTheDocument();
+      expect(screen.queryByText(t("secretDetail.browserNeedsSignInText", { provider: "Peecho" }))).toBeNull();
+      expect(screen.getByRole("button", { name: t("secretDetail.browserSignIn") })).toBeEnabled();
+      expect(document.body.textContent).not.toContain(BACKEND);
+    });
+
     it("looks as before for other failures", async () => {
       page(routes({ "GET automation/runs/s1": signedOut({ failure: { ...failure, code: "other" } }) }));
       renderApp(<SecretDetailPage />);

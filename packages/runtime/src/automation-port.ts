@@ -60,7 +60,7 @@ export interface AutomationRunState {
   /** When the run gives up waiting (ISO time). */
   timeoutAt?: string | null;
   /** Why the run failed: a code, plus the text in both interface languages. Never contains a value. */
-  failure?: { code: string; message: string; messageEn: string };
+  failure?: { code: string; message: string; messageEn: string; /** Only with `needs-sign-in`: the portal had seen the browser signed in at this host before (SD-136). */ sessionLost?: true };
   /**
    * Issuance runs only: set when the run ended because the browser is signed out at the provider and the run could not ask for the
    * sign-in (`failure.code` is then `needs-sign-in`). The recipe whose guided sign-in the portal starts (`POST recipes/:id/sign-in`,

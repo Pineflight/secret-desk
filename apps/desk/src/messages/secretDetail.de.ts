@@ -75,6 +75,7 @@ export default {
   "secretDetail.browserNeedsSignInText": "Nicht bei {provider} angemeldet. Melde dich über das Portal an und starte dann erneut.",
   "secretDetail.browserSignIn": "Anmelden",
   "secretDetail.browserSignInTitle": "Bei {provider} anmelden",
+  "secretDetail.browserSessionLostText": "Die Anmeldung bei {provider} ist verloren gegangen (Browser neu gestartet oder Sitzung beim Anbieter beendet). Melde dich im Portal erneut an und starte dann erneut.",
   "secretDetail.browserSignedIn": "Angemeldet. Starte den Lauf jetzt erneut.",
   "secretDetail.browserRestart": "Erneut starten",
 } satisfies Record<string, string>;

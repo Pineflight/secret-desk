@@ -275,6 +275,25 @@ describe("run", () => {
     }
   });
 
+  it("remote browser: a run at a host that was signed in before reports a lost sign-in, a first-time run does not (SD-136)", async () => {
+    const first = await setup({ mode: "login", form: true, env: { SECRET_DESK_BROWSER_CDP: "http://127.0.0.1:9" } });
+    await requestIssuance(first.rt, human, "sample-a").catch(() => undefined);
+    const fresh = getAutomationRun(first.rt, human, "sample-a");
+    expect(fresh.failure).toMatchObject({ code: "needs-sign-in" });
+    expect(fresh.failure).not.toHaveProperty("sessionLost");
+    expect(fresh.failure?.message).not.toMatch(/lost/i);
+
+    const { rt } = await setup({ mode: "login", form: true, env: { SECRET_DESK_BROWSER_CDP: "http://127.0.0.1:9" } });
+    rt.automation.noteSignIn("example.test", true, "connect");
+    await requestIssuance(rt, human, "sample-a").catch(() => undefined);
+    const st = getAutomationRun(rt, human, "sample-a");
+    expect(st).toMatchObject({ status: "failed", failure: { code: "needs-sign-in", sessionLost: true } });
+    expect(st.failure?.message).toMatch(/lost/i);
+    // The answer is remembered: the host now counts as signed out, so the next failure is the plain one again.
+    expect(rt.automation.signInChecks().find((c) => c.host === "example.test")?.signedIn).toBe(false);
+    expect(JSON.stringify(st)).not.toContain(TOKEN);
+  });
+
   it("local browser, or a recipe without a guided sign-in, keeps waiting for the human in the window", async () => {
     for (const s of [await setup({ mode: "login", form: true }), await setup({ mode: "login", env: { SECRET_DESK_BROWSER_CDP: "http://127.0.0.1:9" } })]) {
       const p = requestIssuance(s.rt, human, "sample-a");

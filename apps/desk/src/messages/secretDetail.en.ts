@@ -75,6 +75,7 @@ export default {
   "secretDetail.browserNeedsSignInText": "Not signed in at {provider}. Sign in from the portal, then start again.",
   "secretDetail.browserSignIn": "Sign in",
   "secretDetail.browserSignInTitle": "Sign in at {provider}",
+  "secretDetail.browserSessionLostText": "The sign-in at {provider} was lost (the browser was restarted, or the provider ended the session). Sign in again from the portal, then start again.",
   "secretDetail.browserSignedIn": "Signed in. Start the run again now.",
   "secretDetail.browserRestart": "Start again",
 } satisfies Record<string, string>;

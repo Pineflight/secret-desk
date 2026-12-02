@@ -30,6 +30,14 @@ export interface PlaywrightDriverOptions {
    * context (the persistent profile lives there); chromePath, profileDir and headless are ignored.
    */
   cdpEndpoint?: string;
+  /**
+   * How long a remote browser may take to answer when the connection is refused or times out (default 0 = one attempt). Right after
+   * a restart of the browser container its DevTools endpoint is not up yet for a few seconds; the portal sets this so a run started
+   * in that window waits instead of failing (SD-136).
+   */
+  connectRetryMs?: number;
+  /** Pause between two connection attempts (default 1000 ms). */
+  connectRetryDelayMs?: number;
 }
 
 /** The default browser profile folder in the home folder of the process. Looked up when called, never when the module is imported. */
@@ -219,7 +227,16 @@ export class PlaywrightDriver implements BrowserDriver {
     const timeout = this.#opts.actionTimeoutMs ?? 15_000;
     try {
       const target = await resolveCdpEndpoint(endpoint);
-      this.#remote = await chromium.connectOverCDP(target, { timeout, slowMo: this.#opts.slowMoMs ?? 0 });
+      const giveUpAt = Date.now() + (this.#opts.connectRetryMs ?? 0);
+      for (;;) {
+        try {
+          this.#remote = await chromium.connectOverCDP(target, { timeout, slowMo: this.#opts.slowMoMs ?? 0 });
+          break;
+        } catch (err) {
+          if (Date.now() >= giveUpAt) throw err;
+          await new Promise((r) => setTimeout(r, this.#opts.connectRetryDelayMs ?? 1000));
+        }
+      }
     } catch (err) {
       // The library message may repeat the address, which can carry credentials.
       const detail = (err as Error).message.split("\n")[0]!;
