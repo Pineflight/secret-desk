@@ -9,7 +9,7 @@ import * as portableEntry from "../src/portable.js";
 // checks each file it reaches. Real portability is only proven by running the code in a runtime without Node built-ins.
 const CORE_PORTABLE = "@secret-desk/core/portable";
 const EXPECTED_PROVIDER_FILES = [
-  "anthropic.ts", "checks.ts", "cloudflare-access.ts", "cloudflare.ts", "discover.ts", "grafana.ts", "http.ts", "manual.ts", "openai.ts", "portable.ts", "resend.ts", "revenuecat.ts", "stripe.ts",
+  "anthropic.ts", "checks.ts", "cloudflare-access.ts", "cloudflare.ts", "discover.ts", "google-oauth.ts", "grafana.ts", "http.ts", "manual.ts", "openai.ts", "portable.ts", "resend.ts", "revenuecat.ts", "stripe.ts",
   "variable-sources.ts",
 ];
 const EXPECTED_CORE_FILES = [

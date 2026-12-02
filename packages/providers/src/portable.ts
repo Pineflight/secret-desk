@@ -23,6 +23,7 @@ export * from "./revenuecat.js";
 export * from "./openai.js";
 export * from "./anthropic.js";
 export * from "./grafana.js";
+export * from "./google-oauth.js";
 export * from "./manual.js";
 export * from "./variable-sources.js";
 

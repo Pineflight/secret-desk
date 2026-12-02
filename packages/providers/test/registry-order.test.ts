@@ -16,6 +16,7 @@ const DEFAULT_ORDER = [
   "grafana-service-account-token", "grafana-access-policy-token",
   "vapid-keypair",
   "android-upload-keystore",
+  "google-play-service-account-api",
   "stripe-restricted-key", "supabase-access-token", "github-fine-grained-token", "telegram-bot",
 ];
 const PORTABLE_ORDER = [
