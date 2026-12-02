@@ -150,7 +150,7 @@ function cssOf(value: unknown): string[] {
 }
 
 describe("Apple recipes: the guided sign-in waits for visible fields and continues with Enter", () => {
-  const RECIPE_FILES = ["apple-push-key.yaml", "apple-sign-in-key.yaml", "app-store-connect-team-key.yaml"];
+  const RECIPE_FILES = ["apple-push-key.yaml", "apple-sign-in-key.yaml", "app-store-connect-team-key.yaml", "app-store-connect-in-app-purchase-key.yaml"];
 
   for (const file of RECIPE_FILES) {
     it(`${file} names only visible fields, presses Enter after each, and has no button id`, async () => {

@@ -31,7 +31,7 @@ import {
   type Provider,
   type ProviderRegistry,
 } from "@secret-desk/core";
-import { ANTHROPIC_KEY_RECIPE, withAnthropicAdmin } from "@secret-desk/providers";
+import { ANTHROPIC_KEY_RECIPE, REVENUECAT_STORE_APP_RECIPES, withAnthropicAdmin, withRevenueCatStoreApp } from "@secret-desk/providers";
 import type { AutomationBrowserInfo, AutomationInfo, AutomationPort, AutomationRecipeInfo, AutomationRunState, AutomationStatus } from "./automation-port.js";
 import type { PortableBrowserProvider } from "./automation-types.js";
 import { HostCapabilityError, expandHomeFor, readHostEnv, type RuntimeHost } from "./host.js";
@@ -275,7 +275,9 @@ export class AutomationManager implements AutomationPort {
         },
       };
       // The Anthropic key recipe also gets what the Admin API can do (workspaces, key check, revoke); see providers/anthropic.ts.
-      const provider = recipe.id === ANTHROPIC_KEY_RECIPE ? withAnthropicAdmin(wrapped) : wrapped;
+      // The store credential recipes (App Store Connect In-App Purchase key, Google Play service account) can hand the new key to RevenueCat (SD-143).
+      const storeApp = Object.hasOwn(REVENUECAT_STORE_APP_RECIPES, recipe.id) ? REVENUECAT_STORE_APP_RECIPES[recipe.id as keyof typeof REVENUECAT_STORE_APP_RECIPES] : undefined;
+      const provider = recipe.id === ANTHROPIC_KEY_RECIPE ? withAnthropicAdmin(wrapped) : storeApp ? withRevenueCatStoreApp(wrapped, storeApp) : wrapped;
       providers.register(provider);
       this.#providers.set(provider.id, provider);
       this.#recipes.set(recipe.id, recipe);

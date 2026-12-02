@@ -217,6 +217,18 @@ export function connectionGuide(id: string, owner: string, options: { grafanaBas
         ],
         permissions: ["Project configuration: Read only (Projekte, Apps und oeffentliche Schluessel lesen)", "Alle anderen Bereiche: None"],
       };
+    case "revenuecat-write":
+      return {
+        label: "RevenueCat (Schreibzugriff)",
+        description: "Eigener Schluessel mit Schreibrecht, nur damit secret-desk einen neuen Store-Schluessel (In-App-Purchase-Key von Apple, Dienstkonto-Schluessel von Google Play) aus dem Speicher direkt in die RevenueCat-App uebergibt. Die lesende Verbindung revenuecat bleibt davon getrennt.",
+        url: "https://app.revenuecat.com",
+        steps: [
+          "Im RevenueCat-Dashboard das Projekt oeffnen: Project settings, API keys, \"+ New secret API key\" (Direktlink: https://app.revenuecat.com/projects/<Projekt-Kennung>/api-keys/new).",
+          "Version v2 waehlen und bei \"Project configuration\" die Berechtigung \"Read & write\" setzen, alle anderen Bereiche auf \"None\". Das Rezept revenuecat-secret-api-key (projectConfiguration \"Read & write\") kann den Schluessel im angemeldeten Browser anlegen; er wird dann hier eingefuegt.",
+          "Schluessel kopieren (er beginnt mit sk_) und unten einfuegen.",
+        ],
+        permissions: ["Project configuration: Read & write (Apps anlegen und Store-Schluessel hinterlegen)", "Alle anderen Bereiche: None"],
+      };
     case "openai":
       return {
         label: "OpenAI",
@@ -293,7 +305,7 @@ export function tokenPrefixProblem(id: string, token: string): string | undefine
   if (id === "grafana-cloud") return /^glc_/.test(token.trim()) ? undefined : "Das ist kein Grafana-Cloud-Access-Policy-Token (es beginnt mit glc_). Stack-Tokens (glsa_) gehoeren zur Verbindung Grafana.";
   if (id === "openai") return /^sk-admin-/.test(token.trim()) ? undefined : "Das ist kein OpenAI-Admin-Key (er beginnt mit sk-admin-). Normale Schluessel koennen keine Schluessel erzeugen.";
   if (id === "anthropic") return isAnthropicAdminKey(token) || isAnthropicApiKey(token) ? undefined : ANTHROPIC_KEY_KIND_PROBLEM;
-  if (id === "revenuecat") return /^sk_/.test(token.trim()) ? undefined : "Das ist kein RevenueCat-v2-Secret-Key (er beginnt mit sk_). Schluessel der API v1 funktionieren mit v2 nicht.";
+  if (id === "revenuecat" || id === "revenuecat-write") return /^sk_/.test(token.trim()) ? undefined : "Das ist kein RevenueCat-v2-Secret-Key (er beginnt mit sk_). Schluessel der API v1 funktionieren mit v2 nicht.";
   const mode = /^[rs]k_(test|live)_/.exec(token.trim())?.[1];
   if (!mode) return undefined;
   const account = parseStripeConnectionId(id);

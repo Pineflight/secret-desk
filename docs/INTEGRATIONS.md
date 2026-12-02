@@ -134,6 +134,8 @@ Why: reads projects, apps and **public** SDK keys so variables such as the proje
 
 A **v2 secret API key** (starts with `sk_`; v1 keys do not work with API v2) with **Project configuration: Read only** and every other area on `None`. Create it under Project settings, API keys, "+ New secret API key" (`https://app.revenuecat.com/projects/<project id>/api-keys/new`). The key is never written anywhere by secret-desk; only public values and identifiers are read from it.
 
+**Write access (`revenuecat-write`), optional.** A second connection, a v2 secret key with **Project configuration: Read & write** and every other area on `None`. It is used only by the store-key hand-off: a recipe that downloads a store credential (the App Store Connect In-App Purchase key, the Google Play service account key) with `revenuecatSync: yes` creates or updates the RevenueCat app and stores the key there, see [REVENUECAT-STORE-APPS.md](REVENUECAT-STORE-APPS.md). The read-only connection `revenuecat` is not touched.
+
 ### Grafana Cloud (`grafana`)
 
 Why: creates and revokes tokens of service accounts in a Grafana stack.
@@ -165,6 +167,7 @@ Besides the permissions above, each card has **Resources and defaults**. The por
 | Supabase (`supabase`) | projects | The optional *Projects* Read (see above). Without it the list is empty or unreadable: enter the project ref by hand. | none |
 | Resend (`resend`) | domains and their verification status | Domains can only be listed with **Full access** (the same key type the connection needs anyway). | none |
 | RevenueCat (`revenuecat`) | projects, apps (with type) and, for variables, the public SDK keys of an app | *Project configuration: Read only* (`project_configuration:projects:read` and `project_configuration:apps:read`). | `projectId` |
+| RevenueCat write (`revenuecat-write`) | nothing is discovered; creates or updates an app and stores a store key in it | *Project configuration: Read & write* (`project_configuration:apps:read_write`). | `revenuecatProject` (entry parameter) |
 | Grafana (`grafana`) | service accounts of the stack | The Admin service account of the connection; needs the stack address first. | `baseUrl` |
 | GitHub, Stripe | nothing | | none |
 

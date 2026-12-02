@@ -248,6 +248,10 @@ Stops and idempotency:
 - **A key of that name exists:** nothing is created. The private key cannot be downloaded again, so the run says so. Replacing it is a **separate, confirmed action**: revoke the old key (the recipe's `revoke` section, from the portal), then run again.
 - **The download fails after the key was created:** the recipe reads the key ID before the download, so the error names the key by name and by key ID; revoke it at Apple (by that ID) and run again (the file cannot be fetched a second time).
 
+### In-App Purchase key and the hand-off to RevenueCat
+
+`app-store-connect-in-app-purchase-key-browser` (`recipes/app-store-connect-in-app-purchase-key.yaml`) does the same for the **In-App Purchase key** (*Integrations*, *In-App Purchase* tab), which RevenueCat needs to create an App Store app. The key ID and the issuer ID go to two **variable** entries (`keyIdEntry`, default `app-store-connect-iap-key-id`; `issuerIdEntry`, default `app-store-connect-iap-issuer-id`). With the entry parameter `revenuecatSync: yes` (plus `revenuecatProject` and `bundleId`) the key is also handed, from memory, to the RevenueCat API v2: the App Store app of that bundle id is created or updated. The same decoration (`withRevenueCatStoreApp`) exists for `google-play-service-account` (parameter `packageName`: the service account JSON goes to the Play Store app). It needs the connection `revenuecat-write` (a v2 secret key with *Project configuration: Read & write*). Details, entries and the run order: [REVENUECAT-STORE-APPS.md](REVENUECAT-STORE-APPS.md).
+
 The recipe is **not verified against the live page**: all selectors are guesses, including the assumption that the row's download link opens a confirmation dialog. The first real run is a supervised trial with a throwaway key name (see [RECIPES.md](RECIPES.md#testing)).
 
 ## Apple Developer keys via the browser (push notifications, Sign in with Apple)

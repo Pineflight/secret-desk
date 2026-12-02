@@ -23,6 +23,7 @@ export * from "./supabase.js";
 export * from "./stripe.js";
 export * from "./resend.js";
 export * from "./revenuecat.js";
+export * from "./revenuecat-apps.js";
 export * from "./openai.js";
 export * from "./anthropic.js";
 export * from "./grafana.js";

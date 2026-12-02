@@ -1,0 +1,160 @@
+# STATUS: NOT verified live after sign-in (SD-143, 2026-12-02). Built from the live-verified App Store Connect team key recipe
+# (app-store-connect-team-key: same shell, same row layout, same blob download, key id and issuer id cells), because the In-App Purchase tab
+# is its sibling page. VERIFIED LIVE without a sign-in (2026-12-02, headless Chrome, German UI, nothing typed or clicked): the sign-in page
+# https://appstoreconnect.apple.com/login embeds the Apple ID form as an iframe of idmsa.apple.com; the first sign-in step's selector
+# (#account_name_text_field, the Apple ID field) is visible in that frame; opening the tab address signed out redirects to the login page
+# with targetUrl=/access/integrations/api/subs. EVERYTHING after the sign-in is unverified: that the tab address
+# (/access/integrations/api/subs) is the In-App Purchase tab, the empty-state button 'Generate In-App Purchase Key' and its German
+# spelling, the dialog (assumed: one field 'Name', no access role) and its 'Generate' button, the key row (name, key id, 'Download'), the
+# issuer id above the list, the confirmation dialog of the download, revoke, and the password and code steps of login.form. The first
+# real run is a supervised trial run (see docs/RECIPES.md, docs/REVENUECAT-STORE-APPS.md); a dry run stops before the Generate click.
+# Creates an App Store Connect In-App Purchase key (Users and Access, Integrations, In-App Purchase) and downloads its private key (the
+# SubscriptionKey_<key id>.p8 file). Apple hands the file out ONCE: this recipe downloads it into memory (the `download` step; the browser
+# writes the file only transiently and it is deleted at once) and the portal stores it as the secret. The key id and the issuer id are read
+# from the page and go to two variable entries as companion values of the same review (the parameters `keyIdEntry` and `issuerIdEntry`
+# name those entries by inventory id). RevenueCat needs exactly these three values for an App Store app (in-app purchase key).
+# RevenueCat hand-off: with the optional parameter `revenuecatSync: yes` the provider (providers/revenuecat-apps.ts) passes the key,
+# the key id and the issuer id from memory straight to the RevenueCat API v2 (creates or updates the App Store app of the bundle id),
+# so the .p8 never has to be stored anywhere in between. Without it this is a plain key recipe.
+# Sign-in: Apple ID with two-factor authentication. The guided sign-in (login.form) types the Apple ID and the password the human gave
+# the portal for this run, then the six-digit code the human types into the portal; the profile keeps the session. The sign-in widget is an
+# iframe of idmsa.apple.com (the `frame` of its selectors). NOT VERIFIED against the live page: the whole login.form block.
+# Idempotency: when an In-App Purchase key with the name already exists, nothing is created (its .p8 cannot be downloaded again). Replacing
+# it is the separate, confirmed rotation: revoke at the provider (the revoke section below), then run again.
+# Interface language: Apple shows the page in German or English, so every text selector accepts both (a /pattern/flags text).
+id: app-store-connect-in-app-purchase-key
+label: App Store Connect In-App Purchase Key
+host: appstoreconnect.apple.com
+# The Apple ID sign-in runs on idmsa.apple.com (embedded on the sign-in page).
+allowHosts: [idmsa.apple.com, appleid.apple.com]
+params:
+  - key: keyName
+    label: Schluesselname (max. 15 Zeichen)
+    labelEn: Key name (max. 15 characters)
+    # At most 15 characters: the run appends " {{stamp}}" (14 characters) and Apple allows 30. At least one lowercase letter or hyphen:
+    # a name made of capitals and digits only could look like a key id (ten of them) to the page reader.
+    pattern: "^(?=.*[a-z-])[A-Za-z0-9][A-Za-z0-9 ._-]{0,14}$"
+    default: secret-desk-iap
+    help: "Name of the In-App Purchase key at Apple, at most 15 characters. Each run appends the date and time (UTC), so the name at Apple is e.g. 'secret-desk-iap 20261202 1257'; revoked keys stay listed for 30 days. A key of the same run with that name is never replaced (rotate it explicitly)."
+  - key: keyIdEntry
+    label: Variable fuer die Schluessel-ID
+    labelEn: Variable for the key ID
+    pattern: "^[a-z0-9][a-z0-9-]*$"
+    default: app-store-connect-iap-key-id
+    help: "Inventory id of the variable entry that receives the key ID (default name APP_STORE_CONNECT_IAP_KEY_ID). Must exist, same stage, with a target. A key ID is not secret."
+  - key: issuerIdEntry
+    label: Variable fuer die Aussteller-ID
+    labelEn: Variable for the issuer ID
+    pattern: "^[a-z0-9][a-z0-9-]*$"
+    default: app-store-connect-iap-issuer-id
+    help: "Inventory id of the variable entry that receives the issuer ID (default name APP_STORE_CONNECT_IAP_ISSUER_ID). Must exist, same stage, with a target. An issuer ID is not secret."
+login:
+  # Signed in = the App Store Connect shell: an address on the portal (not the sign-in page, which shows the embedded Apple ID
+  # form) and its side navigation (the link Integrations).
+  expect:
+    all:
+      - { url: "^https://appstoreconnect\\.apple\\.com/(?!login)" }
+      # The side navigation of Users and Access (People, Sandbox, Integrations, Xcode Cloud) shows on every page of the area.
+      - { visible: { role: link, name: '/^(Integrations|Integrationen)$/i', first: true } }
+  # Guided sign-in: Apple ID, password, then the six-digit code. NOT VERIFIED against the live page (first run is supervised): the selectors
+  # are the ones of app-store-connect-team-key (same widget, same host).
+  form:
+    start: "https://appstoreconnect.apple.com/login"
+    home: "https://appstoreconnect.apple.com/access/integrations/api/subs"
+    steps:
+      - waitFor: { visible: { frame: 'iframe[src*="idmsa.apple.com"]', css: '#account_name_text_field:visible, input[type="email"]:visible', first: true }, timeoutSeconds: 30 }
+      - fill: { frame: 'iframe[src*="idmsa.apple.com"]', css: '#account_name_text_field:visible, input[type="email"]:visible', first: true, value: "{{login.username}}" }
+      - press: { frame: 'iframe[src*="idmsa.apple.com"]', css: '#account_name_text_field:visible, input[type="email"]:visible', first: true, key: "Enter" }
+      - waitFor: { visible: { frame: 'iframe[src*="idmsa.apple.com"]', css: '#password_text_field:visible, input[type="password"]:visible', first: true }, timeoutSeconds: 30 }
+      - fill: { frame: 'iframe[src*="idmsa.apple.com"]', css: '#password_text_field:visible, input[type="password"]:visible', first: true, value: "{{login.password}}" }
+      - press: { frame: 'iframe[src*="idmsa.apple.com"]', css: '#password_text_field:visible, input[type="password"]:visible', first: true, key: "Enter" }
+    mfa:
+      detect:
+        any:
+          - { visible: { frame: 'iframe[src*="idmsa.apple.com"]', css: 'input.form-security-code-input:visible, input[id^="char"]:visible, input[autocomplete="one-time-code"]:visible, input[name="securityCode"]:visible, input[type="tel"][maxlength="1"]:visible, input[inputmode="numeric"]:visible, .sms-code input:visible, .verify-device input[type="tel"]:visible', first: true } }
+          - { visible: { frame: 'iframe[src*="appleid.apple.com"] >> iframe[src*="idmsa.apple.com"]', css: 'input.form-security-code-input:visible, input[id^="char"]:visible, input[autocomplete="one-time-code"]:visible, input[name="securityCode"]:visible, input[type="tel"][maxlength="1"]:visible, input[inputmode="numeric"]:visible, .sms-code input:visible, .verify-device input[type="tel"]:visible', first: true } }
+          - { visible: { css: 'input.form-security-code-input:visible, input[id^="char"]:visible, input[autocomplete="one-time-code"]:visible, input[name="securityCode"]:visible, input[type="tel"][maxlength="1"]:visible, input[inputmode="numeric"]:visible, .sms-code input:visible, .verify-device input[type="tel"]:visible', first: true } }
+      field:
+        - { frame: 'iframe[src*="idmsa.apple.com"]', css: 'input.form-security-code-input:visible, input[id^="char"]:visible, input[autocomplete="one-time-code"]:visible, input[name="securityCode"]:visible, input[type="tel"][maxlength="1"]:visible, input[inputmode="numeric"]:visible, .sms-code input:visible, .verify-device input[type="tel"]:visible', first: true }
+        - { frame: 'iframe[src*="appleid.apple.com"] >> iframe[src*="idmsa.apple.com"]', css: 'input.form-security-code-input:visible, input[id^="char"]:visible, input[autocomplete="one-time-code"]:visible, input[name="securityCode"]:visible, input[type="tel"][maxlength="1"]:visible, input[inputmode="numeric"]:visible, .sms-code input:visible, .verify-device input[type="tel"]:visible', first: true }
+        - { css: 'input.form-security-code-input:visible, input[id^="char"]:visible, input[autocomplete="one-time-code"]:visible, input[name="securityCode"]:visible, input[type="tel"][maxlength="1"]:visible, input[inputmode="numeric"]:visible, .sms-code input:visible, .verify-device input[type="tel"]:visible', first: true }
+      split: true
+    prompts:
+      - detect: { visible: { frame: 'iframe[src*="idmsa.apple.com"]', role: button, name: '/^(Continue with Password|Mit Passwort fortfahren|Weiter|Continue)$/i', first: true } }
+        click: { frame: 'iframe[src*="idmsa.apple.com"]', role: button, name: '/^(Continue with Password|Mit Passwort fortfahren|Weiter|Continue)$/i', first: true }
+      - detect: { visible: { role: button, name: '/^(Continue with Password|Mit Passwort fortfahren|Weiter|Continue)$/i', first: true } }
+        click: { role: button, name: '/^(Continue with Password|Mit Passwort fortfahren|Weiter|Continue)$/i', first: true }
+    # After the password Apple may first ask for "Allow" on the trusted iPhone and show the code only after that: five minutes.
+    resultSeconds: 300
+    trust:
+      frame: 'iframe[src*="idmsa.apple.com"]'
+      role: button
+      name: '/^(Trust|Vertrauen|Trust this browser|Diesem Browser vertrauen)$/i'
+      first: true
+  # The sign-in check loads the In-App Purchase tab and tests the shell above.
+  checkUrl: "https://appstoreconnect.apple.com/access/integrations/api/subs"
+  message: Bei Apple anmelden (Apple-ID, Passwort, Zwei-Faktor-Code), bis App Store Connect geladen ist.
+steps:
+  - goto: "https://appstoreconnect.apple.com/access/integrations/api/subs"
+  # One of: the key list with its generate button (or the '+' next to 'Active (n)'), or a key row of this run.
+  # The page renders slowly on the Raspberry Pi (about 25 s).
+  - waitFor:
+      any:
+        - { visible: { role: button, name: '/^(Generate In-App Purchase Key|In-App-Kauf-Schlüssel generieren|In-App-Kaufschlüssel generieren|Generate API Key|API-Schlüssel generieren)$/i', first: true } }
+        # With an active key the page shows no text button: only the '+' next to the heading 'Active (n)'.
+        - { visible: { css: 'h3:text-matches("^(Active|Aktiv)") + button', first: true } }
+        - { visible: { css: 'table tr:has-text("{{keyName}} {{stamp}}")' } }
+      timeoutSeconds: 120
+  # The tab is a link next to App Store Connect API; this only makes sure the In-App Purchase tab is shown (optional).
+  - click: { role: link, name: '/^(In-App Purchase|In-App-Kauf)$/i', optional: true, timeoutSeconds: 3 }
+  # Idempotency: the key exists, and its private key can be downloaded only once. Nothing is created.
+  # The name carries this run's stamp, so the row can only be a key of this very run (a revoked key of an earlier run keeps its own stamp).
+  - fail: "An In-App Purchase key with this name already exists at Apple. Its private key (.p8) can be downloaded only once and cannot be fetched again, so nothing was created. To replace it, rotate explicitly: revoke the key, then run again."
+    when: { visible: { css: 'table tr:has-text("{{keyName}} {{stamp}}")' }, timeoutSeconds: 2 }
+  # Opens the generate dialog from either page state: the empty-state text button, or the '+' next to the heading 'Active (n)'.
+  - click: { css: 'button:text-matches("^(Generate In-App Purchase Key|In-App-Kauf-Schlüssel generieren|In-App-Kaufschlüssel generieren|Generate API Key|API-Schlüssel generieren)$", "i"), h3:text-matches("^(Active|Aktiv)") + button', first: true }
+  - waitFor: { visible: { label: '/^Name$/i', first: true } }
+  - fill: { label: '/^Name$/i', value: "{{keyName}} {{stamp}}", first: true }
+  - screenshot: form-before
+  - click: { role: button, name: '/^(Generate|Generieren)$/i', first: true, createsToken: true, createdName: "{{keyName}} {{stamp}}" }
+  # Apple may ask to confirm the identity again before it creates the key; answered in the portal. Passes at once when the key row
+  # shows. NOT VERIFIED: whether Apple asks.
+  - confirmAccess:
+      flow: generic-verify
+      until: { visible: { css: 'table tr:has-text("{{keyName}} {{stamp}}")' } }
+      timeoutSeconds: 30
+  - waitFor: { visible: { css: 'table tr:has-text("{{keyName}} {{stamp}}")' } }
+  # The key id is read BEFORE the download: if the download fails, the key exists and cannot be downloaded again, and the error then
+  # names the key id so that it can be revoked.
+  - readId: { css: 'table tr:has-text("{{keyName}} {{stamp}}") :text-matches("^[A-Z0-9]{10}$")', first: true, pattern: "^([A-Z0-9]{10})$" }
+  # The row's own button is called "Download" ("Laden" in German); like on the API tab it opens a confirmation dialog with "Cancel" and a
+  # second "Download" button, and the file starts with that second button (the last "Download" in the page). NOT VERIFIED on this tab.
+  - click: { css: 'table tr:has-text("{{keyName}} {{stamp}}") button:text-matches("^(Download|Laden|Herunterladen)$", "i")' }
+  - download:
+      css: 'button:text-matches("^(Download|Laden|Herunterladen)$", "i") >> nth=-1'
+      timeoutSeconds: 30
+      # A PKCS#8 PEM block. The dashes are written as a count so that no file of the repository holds a key header literal.
+      pattern: '^\s*(-{5}BEGIN PRIVATE KEY-{5}[A-Za-z0-9+/=\s]+-{5}END PRIVATE KEY-{5})\s*$'
+capture:
+  token:
+    fromDownload: true
+  # The key id (read by the readId step above) is also the identifier of the run, the handle for a later revoke.
+  companions:
+    keyId:
+      find: { css: 'table tr:has-text("{{keyName}} {{stamp}}") :text-matches("^[A-Z0-9]{10}$")', first: true }
+      pattern: "^([A-Z0-9]{10})$"
+      entryParam: keyIdEntry
+      kind: variable
+    # The issuer id (a UUID) shown above the key list; it is the only UUID on the page.
+    issuerId:
+      find: { css: ':text-matches("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", "i")', first: true }
+      pattern: "^([0-9a-fA-F-]{36})$"
+      entryParam: issuerIdEntry
+      kind: variable
+revoke:
+  steps:
+    - goto: "https://appstoreconnect.apple.com/access/integrations/api/subs"
+    - waitFor: { visible: { css: 'table tr:has-text("{{externalId}}")' } }
+    - click: { css: 'table tr:has-text("{{externalId}}") :is(a, button):text-matches("^(Revoke|Widerrufen)$", "i")' }
+    - click: { css: '[role=dialog] button:text-matches("^(Revoke|Widerrufen)$", "i")' }
+    - waitFor: { hidden: { css: 'table tr:has-text("{{externalId}}")' } }
