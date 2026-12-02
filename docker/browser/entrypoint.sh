@@ -32,10 +32,28 @@ unset password
 rm -f "$PROFILE_DIR"/SingletonLock "$PROFILE_DIR"/SingletonCookie "$PROFILE_DIR"/SingletonSocket
 
 pids=()
+chromium_pid=""
 # shellcheck disable=SC2329  # invoked through the trap
 cleanup() {
   trap - TERM INT EXIT
   rm -f "$vnc_file"
+  # Chromium first, and let it quit by itself: it writes the cookie store (cookies added in the last 30 seconds are only in memory)
+  # and the open tabs (session restore) while it quits. A plain SIGTERM ends it without that flush, and a display that went away
+  # first kills it just the same: the sign-in sessions of the profile would be lost (SD-136, shown with docker/browser tests).
+  # So every window gets the normal "close" request of the window manager; SIGTERM only follows when that does not end Chromium.
+  # Docker kills the container after its stop timeout (10 s by default), so the waits together stay below that.
+  if [ -n "$chromium_pid" ] && kill -0 "$chromium_pid" 2>/dev/null; then
+    for window in $(DISPLAY=:99 wmctrl -l 2>/dev/null | awk '{print $1}'); do DISPLAY=:99 wmctrl -i -c "$window" 2>/dev/null || true; done
+    for _ in $(seq 1 60); do
+      kill -0 "$chromium_pid" 2>/dev/null || break
+      sleep 0.1
+    done
+    kill "$chromium_pid" 2>/dev/null || true
+    for _ in $(seq 1 20); do
+      kill -0 "$chromium_pid" 2>/dev/null || break
+      sleep 0.1
+    done
+  fi
   for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done
   wait 2>/dev/null || true
 }
@@ -69,6 +87,8 @@ pids+=($!)
 sandbox_flag="--no-sandbox"
 [ "${BROWSER_SANDBOX:-0}" = "1" ] && sandbox_flag=""
 
+# No start page on the command line: with "continue where you left off" (docker/browser/chromium-policy.json) Chromium would open it
+# as one more tab at every start. A first start without a session opens Chromium's own new tab page.
 width="${RESOLUTION%x*}"
 height="${RESOLUTION#*x}"
 # shellcheck disable=SC2086
@@ -78,8 +98,7 @@ chromium $sandbox_flag \
   --window-position=0,0 --window-size="${width},${height}" \
   --no-first-run --no-default-browser-check --password-store=basic \
   --disable-dev-shm-usage --disable-gpu --disable-background-networking --disable-sync \
-  --disable-features=Translate,MediaRouter \
-  about:blank &
+  --disable-features=Translate,MediaRouter --hide-crash-restore-bubble &
 chromium_pid=$!
 pids+=("$chromium_pid")
 

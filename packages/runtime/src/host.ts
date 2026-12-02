@@ -9,6 +9,9 @@ import { HOME_PATHS, type HostPaths, type RuntimeHost } from "./host-core.js";
 // entry). They are re-exported here, so every import of `host.js` keeps working and sees the same classes and functions.
 export { HOME_PATHS, HostCapabilityError, expandHomeFor, hostHome, readHostEnv, type HostPaths, type RuntimeHost } from "./host-core.js";
 
+/** How long a run waits for a remote browser that is just restarting (its DevTools endpoint is up a few seconds after the container). */
+const REMOTE_BROWSER_READY_MS = 30_000;
+
 export interface NodeRuntimeHostOptions {
   /** Environment object for `env` (default: the process environment). */
   env?: NodeJS.ProcessEnv;
@@ -64,7 +67,7 @@ export function nodeRuntimeHost(options: NodeRuntimeHostOptions = {}): RuntimeHo
     // The vault file is named explicitly from the host's home folder when the configuration names none.
     openVault: (vaultOptions) => new SecretVault({ ...vaultOptions, file: vaultOptions.file ?? join(homedir(), ".secret-desk", "vault.json") }),
     launchLocalBrowser: (o) => new PlaywrightDriver({ ...(o.chromePath ? { chromePath: o.chromePath } : {}), profileDir: o.profileDir, ...(o.slowMoMs !== undefined ? { slowMoMs: o.slowMoMs } : {}) }),
-    connectRemoteBrowser: (o) => new PlaywrightDriver({ cdpEndpoint: o.cdpEndpoint, ...(o.slowMoMs !== undefined ? { slowMoMs: o.slowMoMs } : {}) }),
+    connectRemoteBrowser: (o) => new PlaywrightDriver({ cdpEndpoint: o.cdpEndpoint, connectRetryMs: REMOTE_BROWSER_READY_MS, ...(o.slowMoMs !== undefined ? { slowMoMs: o.slowMoMs } : {}) }),
     findChrome: (preferred) => {
       const path = findChrome(preferred) ?? null;
       return { path, hint: path ? null : chromeInstallHint() };

@@ -80,6 +80,44 @@ describe("PlaywrightDriver with cdpEndpoint", () => {
     expect(err?.message).not.toContain("at stack");
   });
 
+  it("waits for a browser that is still starting when a retry window is set, then connects (SD-136)", async () => {
+    const r = fakeRemote();
+    connectOverCDP.mockRejectedValueOnce(new Error("connect ECONNREFUSED 127.0.0.1:9222")).mockRejectedValueOnce(new Error("connect ECONNREFUSED 127.0.0.1:9222")).mockResolvedValue(r.browser);
+    const driver = new PlaywrightDriver({ cdpEndpoint: "http://127.0.0.1:9222", connectRetryMs: 5000, connectRetryDelayMs: 1 });
+    await driver.open();
+    expect(connectOverCDP).toHaveBeenCalledTimes(3);
+    expect(r.context.newPage).toHaveBeenCalledOnce();
+  });
+
+  it("pauses one second between two attempts by default", async () => {
+    vi.useFakeTimers();
+    try {
+      const r = fakeRemote();
+      connectOverCDP.mockRejectedValueOnce(new Error("connect ECONNREFUSED 127.0.0.1:9222")).mockResolvedValue(r.browser);
+      const opening = new PlaywrightDriver({ cdpEndpoint: "http://127.0.0.1:9222", connectRetryMs: 5000 }).open();
+      await vi.advanceTimersByTimeAsync(999);
+      expect(connectOverCDP).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      await opening;
+      expect(connectOverCDP).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("gives up with the usual message once the retry window is over", async () => {
+    connectOverCDP.mockRejectedValue(new Error("connect ECONNREFUSED 127.0.0.1:9222"));
+    const driver = new PlaywrightDriver({ cdpEndpoint: "http://127.0.0.1:9222", connectRetryMs: 30, connectRetryDelayMs: 10 });
+    await expect(driver.open()).rejects.toThrow("Cannot connect to the remote browser at http://127.0.0.1:9222");
+    expect(connectOverCDP.mock.calls.length).toBeGreaterThan(1);
+  });
+
+  it("makes one attempt only without a retry window", async () => {
+    connectOverCDP.mockRejectedValue(new Error("connect ECONNREFUSED 127.0.0.1:9222"));
+    await expect(new PlaywrightDriver({ cdpEndpoint: "http://127.0.0.1:9222" }).open()).rejects.toThrow(/Cannot connect/);
+    expect(connectOverCDP).toHaveBeenCalledTimes(1);
+  });
+
   it("disconnects and fails when the browser has no default context", async () => {
     const r = fakeRemote(false);
     connectOverCDP.mockResolvedValue(r.browser);

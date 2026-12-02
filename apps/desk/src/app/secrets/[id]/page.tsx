@@ -242,7 +242,7 @@ function BrowserRunPanel({ secretId, state, starting, browserHost, onChanged, on
   const live = status === "running" || status === "waiting-human";
   if (!live && !starting && status === "idle") return null;
   // The backend ends a signed-out remote run at once; the text is localised from the code, never taken from the failure message.
-  if (status === "failed" && state?.failure?.code === "needs-sign-in" && state.signInRecipeId) return <SignInNeeded recipeId={state.signInRecipeId} host={browserHost ?? state.host} starting={starting} onRestart={onRestart} />;
+  if (status === "failed" && state?.failure?.code === "needs-sign-in" && state.signInRecipeId) return <SignInNeeded recipeId={state.signInRecipeId} host={browserHost ?? state.host} sessionLost={state.failure.sessionLost === true} starting={starting} onRestart={onRestart} />;
   const tone = status === "failed" ? "danger" : status === "cancelled" ? "warn" : status === "done" ? "success" : status === "waiting-human" ? "warn" : "info";
   const title =
     status === "waiting-human" ? t("secretDetail.browserWaiting")
@@ -273,7 +273,7 @@ function BrowserRunPanel({ secretId, state, starting, browserHost, onChanged, on
 }
 
 /** A signed-out run: the guided sign-in of the recipe, then the same issuance request again. Shows no value and no backend text. */
-function SignInNeeded({ recipeId, host, starting, onRestart }: { recipeId: string; host: string | null; starting: boolean; onRestart: () => void }) {
+function SignInNeeded({ recipeId, host, sessionLost, starting, onRestart }: { recipeId: string; host: string | null; sessionLost: boolean; starting: boolean; onRestart: () => void }) {
   const t = useT();
   const auto = useQuery<AutomationInfo>("automation", () => api<AutomationInfo>("GET", "automation"));
   const [open, setOpen] = useState(false);
@@ -286,7 +286,7 @@ function SignInNeeded({ recipeId, host, starting, onRestart }: { recipeId: strin
     <div className="mb-6" aria-live="polite">
       <Notice tone="warn" title={`${t("secretDetail.browserTitle")}: ${t("secretDetail.browserNeedsSignInTitle")}`}>
         <div className="space-y-2">
-          <p>{signedIn ? t("secretDetail.browserSignedIn") : t("secretDetail.browserNeedsSignInText", { provider })}</p>
+          <p>{signedIn ? t("secretDetail.browserSignedIn") : t(sessionLost ? "secretDetail.browserSessionLostText" : "secretDetail.browserNeedsSignInText", { provider })}</p>
           <div className="flex flex-wrap gap-2 pt-1">
             <Button variant={signedIn ? "secondary" : "primary"} disabled={!auto.data} onClick={() => setOpen(true)}>{t("secretDetail.browserSignIn")}</Button>
             {signedIn ? <Button variant="primary" disabled={starting} onClick={onRestart}>{t("secretDetail.browserRestart")}</Button> : null}
