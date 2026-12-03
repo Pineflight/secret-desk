@@ -74,6 +74,7 @@ export interface PortableOutlineElement {
   name?: string;
   autocomplete?: string;
   placeholder?: string;
+  title?: string;
   label?: string;
   href?: string;
 }
