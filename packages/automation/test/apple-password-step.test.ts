@@ -157,7 +157,12 @@ describe("Apple recipes: the guided sign-in waits for visible fields and continu
       const recipe = await loadRecipeFile(resolve(RECIPES, file));
       const steps = recipe.login?.form?.steps ?? [];
       const kinds = steps.map((s) => Object.keys(s).find((k) => k !== "each" && k !== "when"));
-      expect(kinds).toEqual(["waitFor", "fill", "press", "waitFor", "fill", "press"]);
+      expect(kinds).toEqual(["waitFor", "fill", "press", "waitFor", "waitFor", "fill", "press"]);
+      // Stage 2 (button Sign In) is awaited before the password is typed; the password field is already visible in stage 1 (SD-151).
+      const stage2Wait = steps.findIndex((s) => "waitFor" in s && JSON.stringify(s).includes('"role":"button"'));
+      const passwordFill = steps.findIndex((s) => "fill" in s && JSON.stringify(s).includes("login.password"));
+      expect(stage2Wait).toBeGreaterThan(-1);
+      expect(stage2Wait).toBeLessThan(passwordFill);
       const selectors = cssOf(steps);
       expect(selectors).toHaveLength(6);
       for (const css of selectors) {
