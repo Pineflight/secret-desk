@@ -68,6 +68,8 @@ export interface PortableFrameDescription {
   headings: string[];
   buttons: string[];
   inputs: string[];
+  /** Set when the frame could not be read fully (why, and what was used instead). */
+  error?: string;
 }
 
 /** What a page shows for a sign-in that stopped: its title and every frame (`PageDescription` of the automation package). */

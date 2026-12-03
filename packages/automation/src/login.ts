@@ -202,7 +202,9 @@ const shownList = (texts: readonly string[]): string => (texts.length > 0 ? text
 
 /** The page as a stalled sign-in's message describes it: the title, then each frame (host and path, headings, buttons, inputs). */
 function describeShown(page: PageDescription): string {
-  const frames = page.frames.slice(0, SHOWN_FRAMES).map((f, i) => `Frame ${i + 1} (${shown(f.url)}): headings ${shownList(f.headings.slice(0, SHOWN_HEADINGS))}; buttons ${shownList(f.buttons.slice(0, SHOWN_HEADINGS))}; inputs ${shownList(f.inputs)}.`);
+  const frames = page.frames.slice(0, SHOWN_FRAMES).map((f, i) => `Frame ${i + 1} (${shown(f.url)}): headings ${shownList(f.headings.slice(0, SHOWN_HEADINGS))}; buttons ${shownList(f.buttons.slice(0, SHOWN_HEADINGS))}; inputs ${shownList(f.inputs)}${f.error ? `; note: ${shown(f.error)}` : ""}.`);
+  // No frame at all means the driver could not read any; say so instead of staying silent about it.
+  if (frames.length === 0) frames.push("No frame of the page could be read.");
   return [`The page shows the title "${shown(page.title)}".`, ...frames].join(" ");
 }
 

@@ -105,6 +105,24 @@ const DESCRIBE_FRAME = `(() => {
   return { headings, buttons, inputs };
 })()`;
 
+/** Longest wait for one frame read of describePage. */
+const DESCRIBE_MS = 5_000;
+
+/** Rejects when the work takes longer than `ms`. */
+function withinMs<T>(work: Promise<T>, ms: number): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const limit = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("timed out")), ms);
+  });
+  return Promise.race([work, limit]).finally(() => clearTimeout(timer));
+}
+
+/** Why a read failed: the error name and the first line of its message (Playwright's messages carry no page content), capped. */
+function reasonOf(e: unknown): string {
+  const err = e instanceof Error ? e : new Error(String(e));
+  return `${err.name}: ${err.message.split("\n")[0]}`.slice(0, 120);
+}
+
 /** Name of the window property that holds the blob hook state while a remote download runs. */
 const BLOB_HOOK = "__secretDeskBlobHook";
 
@@ -277,16 +295,34 @@ export class PlaywrightDriver implements BrowserDriver {
     return scope;
   }
 
-  /** The title and every frame of the page (the page itself first). A frame that cannot be read is left out. */
+  /**
+   * The title and every frame of the page (the page itself first). A frame is never dropped (SD-152): when the in-page script
+   * fails, the frame is read through locators (a different path), and when that fails too it is listed with its address and the
+   * reason it could not be read. Every read is time-boxed so a stuck frame cannot hold the diagnosis back.
+   */
   async describePage(): Promise<PageDescription> {
     const title = await this.#p.title().catch(() => "");
     const frames: FrameDescription[] = [];
     for (const frame of this.#p.frames()) {
-      const shown = await frame.evaluate(DESCRIBE_FRAME).then(
-        (v) => v as Omit<FrameDescription, "url">,
-        () => null,
-      );
-      if (shown !== null) frames.push({ url: addressOf(frame.url()), headings: shown.headings, buttons: shown.buttons, inputs: shown.inputs });
+      const url = addressOf(frame.url());
+      let reason = "";
+      const viaScript = await withinMs(frame.evaluate(DESCRIBE_FRAME) as Promise<Omit<FrameDescription, "url">>, DESCRIBE_MS).catch((e: unknown) => {
+        reason = reasonOf(e);
+        return null;
+      });
+      if (viaScript !== null) {
+        frames.push({ url, headings: viaScript.headings, buttons: viaScript.buttons, inputs: viaScript.inputs });
+        continue;
+      }
+      // Fallback without page script: visible headings and buttons through locators (inputs cannot be listed without a script).
+      try {
+        const headings = await withinMs(frame.locator("h1, h2, h3, [role='heading']").filter({ visible: true }).allInnerTexts(), DESCRIBE_MS);
+        const buttons = await withinMs(frame.locator("button, [role='button']").filter({ visible: true }).allInnerTexts(), DESCRIBE_MS);
+        const clean = (list: string[]): string[] => list.map((t) => t.replace(/\s+/g, " ").trim().slice(0, 80)).filter(Boolean).slice(0, 10);
+        frames.push({ url, headings: clean(headings), buttons: clean(buttons), inputs: [], error: `script failed (${reason}), read through locators` });
+      } catch (e) {
+        frames.push({ url, headings: [], buttons: [], inputs: [], error: `unreadable (${reason}; ${reasonOf(e)})` });
+      }
     }
     return { title, frames };
   }
