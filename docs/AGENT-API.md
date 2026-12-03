@@ -515,7 +515,7 @@ All answers are metadata only. A mutating call may answer `202 pending-approval`
 | `POST approvals/:id/execute` | `{ code? }` | The result of the approved action, or an error (`stale`, wrong code, expired) |
 | `POST runs/plan` | `{ secretId }` | Plan: provider, recipe, steps, whether a human will be needed, targets |
 | `POST runs` | `{ secretId, reason? }` | `{ status: "run-started" }` for a browser provider, or the result; `409 run-in-progress` while another run is active |
-| `GET runs/:secretId` | | `state`: `running`, `waiting-human` (with `reason`: `sign-in`, `2fa` or `paste-in`), `awaiting-review`, `failed`, `done` |
+| `GET runs/:secretId` | | `state`: `running`, `waiting-human` (with `reason`: `sign-in`, `2fa` or `paste-in`), `awaiting-review`, `failed`, `done`. A run that failed at a recipe step also carries `pageOutline` (otherwise `null`): see below |
 | `POST runs/:secretId/cancel` | | Cancels; only the agent that started the run |
 | `POST reviews/:id/confirm` | `{ ticks[], note? }` | Confirms the review and writes to the targets. Every ticked item must exist in the report; `force` is human-only |
 | `POST reviews/:id/reject` | `{ note? }` | Discards the new value |
@@ -527,6 +527,8 @@ All answers are metadata only. A mutating call may answer `202 pending-approval`
 | `POST team/pull` | `{ resolution?: "merge" }` | Team file merge |
 | `POST team/push` | none | Writes the team file |
 | `GET evidence/:secretId/:reportId` | | One review report |
+
+`pageOutline` (SD-155) is a value-free text outline of the page the failed step stood on, for diagnosing a selector that did not match (agents cannot read evidence images): one line per visible element with tag, role, id, class names, the names (never the values) of `data-*` attributes, texts of buttons, links, headings and table rows (truncated), the path of a link (no query), per frame. It never contains the value of an input, the text of a password-like or secret-like field, or any value the run knows; long key-like strings are replaced; it is at most 8 KB.
 
 `waiting-human` is a state, not an error: the agent reports the reason (sign-in, 2FA, paste-in) to the user instead of retrying.
 

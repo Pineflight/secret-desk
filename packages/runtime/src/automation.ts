@@ -470,6 +470,7 @@ export class AutomationManager implements AutomationPort {
         status: aborted ? "cancelled" : "failed",
         text: aborted && !createdName ? "Abgebrochen." : message,
         ...(createdName ? { createdName } : {}),
+        ...(err instanceof RecipeRunError && err.pageOutline ? { pageOutline: err.pageOutline } : {}),
         ...(needsSignIn ? { signInRecipeId: provider.automation.recipeId, failure: { code: "needs-sign-in", message: needsSignInText, messageEn: needsSignInText, ...(sessionLost ? { sessionLost: true as const } : {}) } } : {}),
       });
       if (passThrough(err)) throw err;

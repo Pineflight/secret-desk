@@ -358,6 +358,8 @@ export interface RunStatusView {
   /** The review the run produced, once done. */
   issuanceId: string | null;
   failure: { kind: string; message: string } | null;
+  /** A run that failed at a step: a value-free outline of the page (no input values, at most 8 KB), to see why a selector did not match. Null otherwise. */
+  pageOutline: string | null;
 }
 
 /** The state of a browser run, with the reason a human is needed. Names and states only. */
@@ -376,7 +378,7 @@ export async function runStatus(rt: Runtime, actor: Actor, secretId: string): Pr
       else if (needsSignIn) reason = "sign-in";
       else if (manual && run.status === "idle") reason = "paste-in";
       if (reason) state = "waiting-human";
-      return { secretId, state, reason, text: run.text, host: run.host, step: run.step, issuanceId: run.issuanceId ?? null, failure: run.failure ? { kind: run.failure.code, message: run.failure.message } : null };
+      return { secretId, state, reason, text: run.text, host: run.host, step: run.step, issuanceId: run.issuanceId ?? null, failure: run.failure ? { kind: run.failure.code, message: run.failure.message } : null, pageOutline: run.pageOutline ?? null };
     },
   });
 }

@@ -307,6 +307,8 @@ interface Failure {
   message: string;
   messageEn: string;
   createdName?: string;
+  /** A failed step: the value-free outline of the page (see `RecipeRunError.pageOutline`). */
+  pageOutline?: string;
 }
 
 /** Turns anything a run can throw into a failure with fixed texts. Values never reach the texts. */
@@ -319,7 +321,7 @@ function failureOf(err: unknown, known: string[], cancelled: boolean): Failure {
   }
   if (err instanceof RecipeRunError) {
     const code: FacadeFailureCode = err.kind === "abort" ? "cancelled" : err.kind === "timeout" ? "timeout" : err.kind === "host" ? "host" : "key";
-    return { code, message: clean(err.message), messageEn: clean(err.message), ...(err.createdName ? { createdName: err.createdName } : {}) };
+    return { code, message: clean(err.message), messageEn: clean(err.message), ...(err.createdName ? { createdName: err.createdName } : {}), ...(err.pageOutline ? { pageOutline: redact(err.pageOutline, known) } : {}) };
   }
   // A question nobody answered in time ends the run like any other time-out.
   if (err instanceof WaitExpiredError) return { code: "timeout", message: err.message, messageEn: err.message };
@@ -551,6 +553,7 @@ function finishFailed(rt: Runtime, key: string, t: Tracker, f: Failure): void {
     timeline: t.fail(),
     failure: { code: f.code, message: f.message, messageEn: f.messageEn },
     ...(f.createdName ? { createdName: f.createdName } : {}),
+    ...(f.pageOutline ? { pageOutline: f.pageOutline } : {}),
   });
 }
 

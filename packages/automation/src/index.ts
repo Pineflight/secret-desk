@@ -8,6 +8,7 @@ export * from "./fake-driver.js";
 export * from "./chrome.js";
 export * from "./cdp.js";
 export * from "./playwright-driver.js";
+export * from "./outline.js";
 export * from "./run.js";
 export * from "./login.js";
 export * from "./idp.js";

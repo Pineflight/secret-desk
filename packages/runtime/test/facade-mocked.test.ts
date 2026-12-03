@@ -321,6 +321,14 @@ describe("failures of a run", () => {
     expect(capture.createdName).toBe("secret-desk-integration-x");
   });
 
+  it("a step failure keeps the page outline in the run state (SD-155)", async () => {
+    const rt = await setup();
+    mocks.runRecipe.mockRejectedValue(new RecipeRunError("step", "Schritt 3 fehlgeschlagen", undefined, undefined, 'page title "Keys"\n  button "Configure"'));
+    const st = await connect(rt);
+    expect(st.failure?.code).toBe("key");
+    expect(st.pageOutline).toBe('page title "Keys"\n  button "Configure"');
+  });
+
   it("other errors: first line only, or a generic text, or cancelled", async () => {
     expect((await failing(new Error("boom\nsecond"))).failure).toMatchObject({ code: "browser", message: "boom" });
     expect((await failing(new Error(""))).failure).toMatchObject({ code: "browser", message: "The browser could not be used." });

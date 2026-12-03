@@ -193,3 +193,21 @@ describe("PlaywrightDriver nested frames and page description", () => {
     }
   });
 });
+
+describe("the in-page outline script (SD-155)", () => {
+  it("hands the outline of a frame on, and the script reads no value of any field", async () => {
+    const { driver, page } = await openedDriver();
+    const outline = [{ tag: "button", text: "Configure" }];
+    const main = { evaluate: vi.fn(async () => ({ headings: [], buttons: [], inputs: [], outline })), url: () => "https://example.test/keys" };
+    page.title = vi.fn(async () => "Keys");
+    page.frames = vi.fn(() => [main]) as never;
+    expect(await driver.describePage!()).toEqual({ title: "Keys", frames: [{ url: "example.test/keys", headings: [], buttons: [], inputs: [], outline }] });
+    const script = main.evaluate.mock.calls[0]![0] as unknown as string;
+    // Never the value of a field, never the text of a field or editable element, and secret-like elements are skipped.
+    expect(script).not.toMatch(/\.value\b|\.valueAsNumber|getAttribute\("value"\)|\.innerText|\.selectedOptions|\.checked/);
+    expect(script).toContain("input, select, textarea, [contenteditable]");
+    expect(script).toContain("secretLike");
+    expect(script).toMatch(/new RegExp\(".*pass.*secret.*token.*"/);
+    expect(script).toContain('n.startsWith("data-")');
+  });
+});

@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { FakeDriver, RecipeRunError, dryRunRecipe, loadRecipeFile, recipeParamVars, revokeRecipe, runRecipe, type Recipe } from "../src/index.js";
+import { FakeDriver, RecipeRunError, describeSelector, dryRunRecipe, loadRecipeFile, recipeParamVars, revokeRecipe, runRecipe, type Recipe, type Selector } from "../src/index.js";
 import { VARS } from "./helpers.js";
 
 const FILE = resolve(import.meta.dirname, "../../../recipes/app-store-connect-in-app-purchase-key.yaml");
@@ -17,8 +17,9 @@ const PEM = `${DASHES}BEGIN PRIVATE KEY${DASHES}\nMIGTAgEAMBMGByqGSM49AgEGCCqGSM
 
 const SHELL = 'link "/^(Integrations|Integrationen)$/i"';
 const ROW = `css table tr:has-text("${FULL}")`;
-const ROW_BUTTON = `${ROW} button:text-matches("^(Download|Laden|Herunterladen)$", "i")`;
-const DIALOG_DOWNLOAD = 'css button:text-matches("^(Download|Laden|Herunterladen)$", "i") >> nth=-1';
+// SD-155: the row's own control (text Download/Laden/Herunterladen, or an aria-label that starts with one), and the dialog's download control.
+const ROW_BUTTON = `css table tr:has-text("${FULL}") :is(a, button, [role="button"]):text-matches("(Download|Laden|Herunterladen)", "i"), table tr:has-text("${FULL}") :is(a, button, [role="button"]):is([aria-label^="Download" i], [aria-label^="Laden" i], [aria-label^="Herunterladen" i])`;
+const DIALOG_DOWNLOAD = 'css [role="dialog"] :is(a, button):text-matches("(Download|Laden|Herunterladen)", "i") >> nth=-1';
 const KEY_ID_CELL = `${ROW} :text-matches("^[A-Z0-9]{10}$")`;
 const ISSUER_CELL = 'css :text-matches("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", "i")';
 const OPEN_CSS = 'button:text-matches("^(Generate In-App Purchase Key|In-App-Kauf-Schlüssel generieren|In-App-Kaufschlüssel generieren|Generate API Key|API-Schlüssel generieren)$", "i"), h3:text-matches("^(Active|Aktiv)") + button';
@@ -176,5 +177,23 @@ describe("recipe app-store-connect-in-app-purchase-key", () => {
     await revokeRecipe(recipe, vars({ externalId: KEY_ID }), d);
     expect(d.calls).toContain(`goto ${TAB}`);
     expect(d.calls.filter((c) => c.startsWith("click"))).toEqual([`click ${revokeLink}`, `click ${confirm}`]);
+  });
+
+  it("the row download is the row's own control, the dialog download is scoped to the dialog (SD-155)", async () => {
+    const recipe = await load();
+    const clicks = recipe.steps.filter((st) => "click" in st).map((st) => describeSelector((st as { click: Selector }).click));
+    const rowClick = clicks.find((c) => c.includes("tr:has-text"))!;
+    const dl = recipe.steps.find((st) => "download" in st) as { download: Selector };
+    // The recipe keeps the placeholders; the runner fills them in before the driver sees the selector.
+    expect(rowClick).toBe(ROW_BUTTON.replaceAll(FULL, "{{keyName}} {{stamp}}"));
+    expect(describeSelector(dl.download)).toBe(DIALOG_DOWNLOAD);
+    // Not the wrapping row, not a title (it also matches 'Einladen'), not the words as a substring of any attribute.
+    for (const css of [rowClick, describeSelector(dl.download)]) {
+      expect(css).not.toMatch(/\[title/);
+      expect(css).not.toMatch(/\^\(Download/);
+    }
+    expect(describeSelector(dl.download)).not.toContain(":has-text(");
+    expect(DIALOG_DOWNLOAD).toContain('[role="dialog"]');
+    expect(DIALOG_DOWNLOAD).toContain(">> nth=-1");
   });
 });
