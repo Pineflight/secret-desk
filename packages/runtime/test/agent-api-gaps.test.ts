@@ -254,6 +254,12 @@ variables: []
     const none = await setup({ inventory: "version: 1\nsecrets: []\nvariables: []\n" });
     expect((await listConnections(none.rt)).find((c) => c.id === "grafana")?.openUrl).not.toContain("serviceaccounts");
   });
+
+  it("lists the optional vendor connections without a stored key, as unconnected rows with their vendor and guide", async () => {
+    const { rt } = await setup();
+    const row = (await listConnections(rt)).find((c) => c.id === "revenuecat-write");
+    expect(row).toMatchObject({ id: "revenuecat-write", connected: false, vendor: "revenuecat", role: "optional", label: "RevenueCat (Schreibzugriff)" });
+  });
 });
 
 describe("creating and preflighting secrets", () => {
