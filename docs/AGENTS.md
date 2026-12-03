@@ -130,7 +130,7 @@ Every mutating tool takes optional `itemKey` (ticket key of your task tracker, s
 | `desk_execute_approval` | `approvalId`, `code?` | Runs the approved action. `code` is what the user told you. |
 | `desk_plan_run` | `secretId` | Plan of a renewal run; says whether a human will be needed. |
 | `desk_start_run` | `secretId`, `reason?` | Starts the run (a browser recipe runs in the background). One run at a time. |
-| `desk_run_status` | `secretId` | `running`, `waiting-human` (`sign-in`, `2fa`, `paste-in`), `awaiting-review`, `failed`, `done`. |
+| `desk_run_status` | `secretId` | `running`, `waiting-human` (`sign-in`, `2fa`, `paste-in`), `awaiting-review`, `failed`, `done`; after a failed recipe step also `pageOutline`, a value-free outline of the page (no input values, at most 8 KB). |
 | `desk_cancel_run` | `secretId` | Cancels the run (only the agent that started it). |
 | `desk_confirm_review` | `reviewId`, `ticks[]`, `note?` | Confirms the review and writes the new value to the targets. |
 | `desk_reject_review` | `reviewId`, `note?` | Discards the new value. |

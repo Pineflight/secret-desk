@@ -6,6 +6,7 @@ import type { Browser, BrowserContext, Download, FrameLocator, Locator, Page } f
 import { redactCdpEndpoint } from "@secret-desk/core";
 import { resolveCdpEndpoint } from "./cdp.js";
 import { ChromeNotFoundError, findChrome } from "./chrome.js";
+import { SECRET_LIKE_SOURCE } from "./outline.js";
 import type { BrowserDriver, FrameDescription, PageDescription, ResolvedCondition } from "./driver.js";
 import { describeSelector, textMatcher, type Selector } from "./selector.js";
 import { pollCondition } from "./wait.js";
@@ -83,10 +84,14 @@ function addressOf(url: string): string {
 }
 
 /**
- * Runs in one frame for describePage: visible headings, button texts and input kinds. It reads no value of any field (only
- * type, id, class names and autocomplete), and it changes nothing on the page.
+ * Runs in one frame for describePage: visible headings, button texts, input kinds and a value-free outline of the visible
+ * elements. It reads no value of any field (never `.value`, never the text of an input, select, textarea or editable element, nor of
+ * an element that looks like a secret), only tags, roles, ids, class names, the NAMES of data attributes and static texts, and it
+ * changes nothing on the page.
  */
 const DESCRIBE_FRAME = `(() => {
+  const SECRET = new RegExp(${JSON.stringify(SECRET_LIKE_SOURCE)}, "i");
+  const FIELD = "input, select, textarea, [contenteditable]";
   const shown = (el) => {
     const s = getComputedStyle(el);
     const r = el.getBoundingClientRect();
@@ -102,7 +107,37 @@ const DESCRIBE_FRAME = `(() => {
     const autocomplete = el.getAttribute("autocomplete");
     return [kind, el.id ? "#" + el.id : "", classes, autocomplete ? "autocomplete=" + autocomplete : ""].filter(Boolean).join(" ");
   });
-  return { headings, buttons, inputs };
+  const names = (el) => [el.id, el.getAttribute("name"), el.getAttribute("type"), el.getAttribute("autocomplete"), ...Array.from(el.classList), ...el.getAttributeNames().filter((n) => n.startsWith("data-"))].filter(Boolean);
+  const secretLike = (el) => names(el).some((n) => SECRET.test(n));
+  // The text of an element without the text of any field, script or secret-like element inside it.
+  const plainText = (el) => {
+    if (el.matches(FIELD) || secretLike(el)) return "";
+    const copy = el.cloneNode(true);
+    for (const inner of Array.from(copy.querySelectorAll("*"))) {
+      if (inner.matches("script, style, svg, noscript, " + FIELD) || secretLike(inner)) inner.remove();
+    }
+    return (copy.textContent || "").replace(/\\s+/g, " ").trim().slice(0, 100);
+  };
+  const outline = all("h1, h2, h3, h4, button, a, label, input, select, textarea, option, tr, li, dialog, form, table, [role], [data-testid]").slice(0, 150).map((el) => {
+    const out = { tag: el.tagName.toLowerCase() };
+    const set = (key, value) => { if (value) out[key] = value; };
+    set("role", el.getAttribute("role"));
+    set("id", el.id);
+    set("type", el.getAttribute("type"));
+    set("name", el.getAttribute("name"));
+    set("autocomplete", el.getAttribute("autocomplete"));
+    const classes = Array.from(el.classList).slice(0, 4);
+    if (classes.length > 0) out.classes = classes;
+    const data = el.getAttributeNames().filter((n) => n.startsWith("data-")).slice(0, 6);
+    if (data.length > 0) out.data = data;
+    if (secretLike(el)) return out;
+    set("placeholder", el.getAttribute("placeholder"));
+    set("label", el.getAttribute("aria-label"));
+    if (el.tagName === "A") set("href", el.getAttribute("href"));
+    if (!el.matches(FIELD)) set("text", plainText(el));
+    return out;
+  });
+  return { headings, buttons, inputs, outline };
 })()`;
 
 /** Longest wait for one frame read of describePage. */
@@ -311,7 +346,7 @@ export class PlaywrightDriver implements BrowserDriver {
         return null;
       });
       if (viaScript !== null) {
-        frames.push({ url, headings: viaScript.headings, buttons: viaScript.buttons, inputs: viaScript.inputs });
+        frames.push({ url, headings: viaScript.headings, buttons: viaScript.buttons, inputs: viaScript.inputs, ...(viaScript.outline ? { outline: viaScript.outline } : {}) });
         continue;
       }
       // Fallback without page script: visible headings and buttons through locators (inputs cannot be listed without a script).

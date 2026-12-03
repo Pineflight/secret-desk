@@ -945,7 +945,7 @@ describe("browser runs", () => {
     const state = vi.spyOn(rt.automation, "state");
     const base = { secretId: "dev-hex", providerId: "p", text: "t", host: "github.com", step: { index: 1, total: 3 }, startedAt: "", updatedAt: "" };
     state.mockReturnValue({ ...base, status: "waiting-human", needs: "mfa-code" });
-    expect(await runStatus(rt, claude, "dev-hex")).toEqual({ secretId: "dev-hex", state: "waiting-human", reason: "2fa", text: "t", host: "github.com", step: { index: 1, total: 3 }, issuanceId: null, failure: null });
+    expect(await runStatus(rt, claude, "dev-hex")).toEqual({ secretId: "dev-hex", state: "waiting-human", reason: "2fa", text: "t", host: "github.com", step: { index: 1, total: 3 }, issuanceId: null, failure: null, pageOutline: null });
     state.mockReturnValue({ ...base, status: "waiting-human", needs: null });
     expect(await runStatus(rt, claude, "dev-hex")).toMatchObject({ state: "waiting-human", reason: "sign-in" });
     state.mockReturnValue({ ...base, status: "failed", failure: { code: "needs-sign-in", message: "Anmelden", messageEn: "Sign in" } });
@@ -958,6 +958,14 @@ describe("browser runs", () => {
     expect(await runStatus(rt, claude, "dev-manual")).toMatchObject({ state: "waiting-human", reason: "paste-in" });
     expect(await runStatus(rt, claude, "dev-hex")).toMatchObject({ state: "idle", reason: null });
     expect(await runStatus(rt, claude, "nope")).toMatchObject({ state: "idle" });
+  });
+
+  it("runStatus hands a failed run's value-free page outline to the agent (SD-155)", async () => {
+    const { rt } = await agentWorld();
+    const state = vi.spyOn(rt.automation, "state");
+    const base = { secretId: "dev-hex", providerId: "p", text: "Schritt 10 (waitFor) fehlgeschlagen", host: null, step: null, startedAt: "", updatedAt: "" };
+    state.mockReturnValue({ ...base, status: "failed", failure: { code: "key", message: "x", messageEn: "x" }, pageOutline: 'page title "Keys"\nframe 1 developer.example.test/keys\n  button "Configure"' });
+    expect(await runStatus(rt, claude, "dev-hex")).toMatchObject({ state: "failed", pageOutline: expect.stringContaining('button "Configure"') });
   });
 });
 

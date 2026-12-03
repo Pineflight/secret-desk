@@ -26,9 +26,15 @@ const KEY_ID_CELL = 'css main :text-matches("^[A-Z0-9]{10}$")';
 const TEAM_ID_CELL = 'css header :text-matches("- [A-Z0-9]{10}$")';
 const NAME_FIELD = 'Feld "/^(Key Name|Schlüsselname)$/i"';
 
+// SD-155: the Primary App ID is a react-select: a label text, the input, and the options (ids react-select-N-option-M).
+const APP_ID = "Example App";
+const PRIMARY_LABEL = 'Text "/(Primary App ID|Primäre App-ID)/i"';
+const SELECT_INPUT = 'css input[id^="react-select"][id$="-input"]';
+const SELECT_OPTION = `css [id^="react-select"][id*="-option-"]:has-text("${APP_ID}")`;
+
 const SERVICES = {
   "apple-push-key": { recipeParams: {}, checkbox: 'checkbox "Apple Push Notifications service (APNs)"', defaultName: "SecretDesk APNs", keyEntry: "apple-apns-key-id" },
-  "apple-sign-in-key": { recipeParams: { appId: "Example App" }, checkbox: 'checkbox "Sign in with Apple"', defaultName: "SecretDesk SIWA", keyEntry: "apple-sign-in-key-id" },
+  "apple-sign-in-key": { recipeParams: { appId: APP_ID }, checkbox: 'checkbox "Sign in with Apple"', defaultName: "SecretDesk SIWA", keyEntry: "apple-sign-in-key-id" },
 } as const;
 type Service = keyof typeof SERVICES;
 
@@ -57,7 +63,7 @@ function formElements(recipe: Recipe): string[] {
   const out: string[] = [];
   for (const step of recipe.steps) {
     const sel = "fill" in step ? step.fill : "check" in step ? step.check : "select" in step ? step.select : "click" in step ? step.click : undefined;
-    if (sel) out.push(describeSelector(sel));
+    if (sel) out.push(describeSelector(sel).replace("{{appId}}", APP_ID));
   }
   return out.filter((k) => k !== ADD && k !== REGISTER && !k.includes("Download"));
 }
@@ -73,6 +79,8 @@ function page(recipe: Recipe, files: Record<string, string> = { [DOWNLOAD]: PEM 
     on: (e, d) => {
       if (e.action === "goto") d.url = e.key;
       if (e.action === "click" && e.key === ADD) for (const v of [NAME_FIELD, ...form]) d.visible.add(v);
+      // The Configure click of the sign-in recipe shows the label of the Primary App ID; the options show once the input is filled.
+      if (e.action === "click" && e.key.includes("Configure|Konfigurieren")) d.visible.add(PRIMARY_LABEL);
       if (e.action === "click" && e.key === CONTINUE) d.visible.add(REGISTER);
       if (e.action === "click" && /Save\|Sichern/.test(e.key)) d.visible.add(APNS_EDIT);
       if (e.action === "click" && e.key === REGISTER) for (const v of [DOWNLOAD, KEY_ID_CELL, TEAM_ID_CELL]) d.visible.add(v);
@@ -108,7 +116,11 @@ describe.each(Object.keys(SERVICES) as Service[])("recipe %s", (id) => {
     const d = page(await load(id));
     await runRecipe(await load(id), vars(id), d);
     const siwa = id === "apple-sign-in-key";
-    expect(d.selected.get('Feld "/^(Primary App ID|Primäre App-ID)$/i"')).toBe(siwa ? "Example App" : undefined);
+    // A react-select has no native <select>: the App ID is typed into its input and the matching option is clicked (no `select` step).
+    expect([...d.selected.keys()].some((k) => k.includes("Primary App ID"))).toBe(false);
+    expect(d.filled.get(SELECT_INPUT)).toBe(siwa ? APP_ID : undefined);
+    expect(d.calls.includes(`click ${SELECT_OPTION}`)).toBe(siwa);
+    expect(d.calls.some((c) => c.startsWith("press ArrowDown"))).toBe(siwa);
     expect(d.selected.get('Feld "/^(Environment|Umgebung)$/i"')).toBe(siwa ? undefined : "all");
     expect(d.calls.some((c) => c.includes("Configure|Konfigurieren"))).toBe(true);
     expect(d.calls.some((c) => c.includes("Save|Sichern"))).toBe(true);
@@ -259,10 +271,23 @@ describe("Sign in with Apple key parameters", () => {
     expect(recipeParamVars(recipe, { keyName: NAME, appId: "com.example.app" }).appId).toBe("com.example.app");
   });
 
+  it("step 10 of the run is the wait for the Primary App ID control (a label or the react-select input), not a label field (SD-155)", async () => {
+    const recipe = await load("apple-sign-in-key");
+    // The runner counts the steps of `steps` from 1 (the sign-in form is separate): step 10 is the one that timed out live.
+    const step10 = recipe.steps[9]!;
+    expect(step10).toHaveProperty("waitFor");
+    const text = JSON.stringify(step10);
+    expect(text).toContain("Primary App ID");
+    expect(text).toContain("react-select");
+    expect(JSON.stringify(recipe.steps)).not.toContain('"label":"/^(Primary App ID');
+    expect(recipe.steps.some((st) => "select" in st)).toBe(false);
+    expect(recipe.steps).toHaveLength(21);
+  });
+
   it("every text selector of the recipe matches the German wording as well", async () => {
     const recipe = await load("apple-sign-in-key");
     const de = ["Schlüsselname", "Mit Apple anmelden", "Primäre App-ID", "Sichern", "Weiter", "Registrieren", "Laden", "Herunterladen"];
-    const patterns = formElements(recipe).concat(DOWNLOAD, REGISTER).flatMap((k) => (/"(\/.+\/[a-z]*)"/.exec(k)?.[1] ? [textPattern(/"(\/.+\/[a-z]*)"/.exec(k)![1]!)!] : []));
+    const patterns = formElements(recipe).concat(DOWNLOAD, REGISTER, PRIMARY_LABEL).flatMap((k) => (/"(\/.+\/[a-z]*)"/.exec(k)?.[1] ? [textPattern(/"(\/.+\/[a-z]*)"/.exec(k)![1]!)!] : []));
     for (const word of de) expect(patterns.some((re) => re.test(word)), word).toBe(true);
     // The links found by a css selector carry their words inside it.
     const text = await readFile(resolve(DIR, "apple-sign-in-key.yaml"), "utf8");

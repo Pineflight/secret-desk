@@ -1,11 +1,13 @@
 # STATUS: NOT live-verified as a whole. On the real Apple page on 2026-12-01 (dry run, stopped before Register) only these parts were
 # checked, the same as for apple-push-key: the login marker (the header "Name - TEAMID"), the key name rules (letters, digits and
 # spaces only), the key list and the "+" link, the registration form up to the service checkbox.
-# KNOWN WRONG, NOT VERIFIED: the "Primary App ID" control on the Configure page is a react-select (a custom dropdown with no native
-# <select>, input id react-select-2-input, placeholder "Select..."). The `select` step for appId below therefore does not work. It is
-# kept unchanged on purpose: the options of the dropdown have not been seen yet, and no selector is guessed. Nothing after Save is verified:
-# Continue, Register, the download page (key id, Download button), the existing-key row, the revoke section and the guided sign-in.
-# The first real run is a supervised trial run (see docs/RECIPES.md), and it cannot pass the appId step until that step is rewritten.
+# SD-155 (2026-12-03, live run on the Pi): the old step 10 of 18 (a waitFor for the LABEL "Primary App ID") timed out. The control is a
+# react-select (no native <select>, input id react-select-2-input, placeholder "Select..."), whose input is not tied to that label.
+# REWRITTEN, NOT VERIFIED live: the wait, and the App ID choice (ArrowDown on the react-select input, type the App ID, click the option
+# [id^="react-select"][id*="-option-"] that holds it). It follows react-select's standard markup, which the page has not been seen to show yet.
+# Nothing after Save is verified: Continue, Register, the download page (key id, Download button), the existing-key row, the revoke section
+# and the guided sign-in. The first real run is a supervised trial run (see docs/RECIPES.md). On a failed step the run status carries a
+# value-free page outline (pageOutline), which shows the real options and class names to correct the selectors.
 # Creates a Sign in with Apple key bound to a primary App ID and downloads its private key (the .p8 file). Apple hands the file out ONCE: this recipe
 # downloads it into memory (the `download` step; the browser writes the file only transiently to its private downloads folder and it is
 # deleted at once) and the portal stores it as the secret. The key id and the team id are read from the page and go to two other
@@ -155,10 +157,23 @@ steps:
   - fill: { label: '/^(Key Name|Schlüsselname)$/i', value: "{{keyName}} {{stamp}}", first: true }
   - check: { role: checkbox, name: '/^(Sign in with Apple|Mit Apple anmelden)$/i', checked: true, first: true }
   # Sign in with Apple needs a primary App ID: Configure opens the choice, Save keeps it.
-  # Scoped to the Sign in with Apple row (a li), as for the push key. KNOWN WRONG: the Primary App ID control is a react-select (see STATUS).
+  # Scoped to the Sign in with Apple row (a li), as for the push key.
   - click: { css: 'li:has-text("Sign in with Apple") button:text-matches("^(Configure|Konfigurieren)$", "i")', first: true }
-  - waitFor: { visible: { label: '/^(Primary App ID|Primäre App-ID)$/i', first: true } }
-  - select: { label: '/^(Primary App ID|Primäre App-ID)$/i', value: "{{appId}}", first: true }
+  # SD-155: the old wait here (step 10 of 18) looked for a LABEL "Primary App ID" and timed out live: the dropdown is a react-select, whose
+  # input is not tied to that label, so no field has the label as its name. The wait now looks for the label text OR the react-select input.
+  - waitFor:
+      any:
+        - { visible: { text: '/(Primary App ID|Primäre App-ID)/i', first: true } }
+        - { visible: { css: 'input[id^="react-select"][id$="-input"]', first: true } }
+      timeoutSeconds: 30
+  # The Primary App ID is a react-select (live: input id react-select-N-input, placeholder "Select..."), not a native <select>. ArrowDown on its
+  # input opens the menu without a pointer click (the input is only a few pixels wide and can sit under another element), the typed text
+  # filters the options, and the option whose text holds the App ID is clicked (react-select gives its options the ids
+  # react-select-N-option-M). NOT VERIFIED live: the option texts (name, identifier or both) and that the input is searchable.
+  - press: { css: 'input[id^="react-select"][id$="-input"]', first: true, key: "ArrowDown" }
+  - fill: { css: 'input[id^="react-select"][id$="-input"]', first: true, value: "{{appId}}" }
+  - waitFor: { visible: { css: '[id^="react-select"][id*="-option-"]:has-text("{{appId}}")', first: true }, timeoutSeconds: 15 }
+  - click: { css: '[id^="react-select"][id*="-option-"]:has-text("{{appId}}")', first: true }
   - click: { role: button, name: '/^(Save|Sichern|Speichern)$/i', first: true }
   - screenshot: form-before
   - click: { role: button, name: '/^(Continue|Weiter)$/i', first: true }
