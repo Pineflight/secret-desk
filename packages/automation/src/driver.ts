@@ -33,8 +33,11 @@ export interface OutlineElement {
   autocomplete?: string;
   /** Static placeholder of a field (not its value). */
   placeholder?: string;
+  /** The title attribute (static text of the element, never a value). */
+  title?: string;
   /** The aria-label. */
   label?: string;
+  /** The resolved address of a link (the in-page script sends the browser's absolute form; only http and https paths are shown). */
   href?: string;
 }
 

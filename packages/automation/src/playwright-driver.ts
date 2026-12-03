@@ -91,33 +91,64 @@ function addressOf(url: string): string {
  */
 const DESCRIBE_FRAME = `(() => {
   const SECRET = new RegExp(${JSON.stringify(SECRET_LIKE_SOURCE)}, "i");
-  const FIELD = "input, select, textarea, [contenteditable]";
+  // Nothing is read as text inside these: field values, code samples, read-only and editable regions, scripts.
+  const NO_TEXT = "input, select, textarea, [contenteditable], [readonly], pre, code, kbd, samp, script, style, svg, noscript, template";
+  // An option's text is its label; only its own editable or code ancestors block it.
+  const OPTION_NO_TEXT = "[contenteditable], [readonly], pre, code, kbd, samp, script, style, svg, noscript, template";
+  const TEXT_TAGS = ["button", "a", "h1", "h2", "h3", "h4", "label", "option"];
+  const TEXT_ROLES = ["button", "link", "option", "heading"];
   const shown = (el) => {
     const s = getComputedStyle(el);
     const r = el.getBoundingClientRect();
     return s.visibility !== "hidden" && s.display !== "none" && r.width > 0 && r.height > 0;
   };
-  const text = (el) => (el.textContent || "").replace(/\\s+/g, " ").trim().slice(0, 80);
+  const clean = (s) => (s || "").replace(/\\s+/g, " ").trim();
   const all = (selector) => Array.from(document.querySelectorAll(selector)).filter(shown);
-  const headings = all("h1, h2, h3, [role='heading']").map(text).filter(Boolean).slice(0, 10);
-  const buttons = all("button, [role='button']").map(text).filter(Boolean).slice(0, 10);
+  const names = (el) => [el.id, el.getAttribute("name"), el.getAttribute("type"), el.getAttribute("autocomplete"), ...Array.from(el.classList), ...el.getAttributeNames().filter((n) => n.startsWith("data-"))].filter(Boolean);
+  const secretLike = (el) => names(el).some((n) => SECRET.test(n));
+  // The text nodes under el, minus every one that sits under a no-text or secret-like element (el itself included).
+  const textIn = (el) => {
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    const parts = [];
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      let hidden = false;
+      for (let p = node.parentElement; p; p = p.parentElement) {
+        if (p.matches(NO_TEXT) || secretLike(p)) { hidden = true; break; }
+        if (p === el) break;
+      }
+      if (!hidden) parts.push(node.nodeValue);
+    }
+    return clean(parts.join(" ")).slice(0, 100);
+  };
+  // The leading text node of el: its first direct text node that holds words.
+  const leadingText = (el) => {
+    for (const node of Array.from(el.childNodes)) {
+      if (node.nodeType === Node.TEXT_NODE && clean(node.nodeValue)) return clean(node.nodeValue).slice(0, 100);
+    }
+    return "";
+  };
+  // Allowlist: the free text of a button, link, heading, label or option; the leading text of a row (first cell, only a th),
+  // list item or dialog; no text for any other element (form, table, div with a role, data-testid, ...).
+  const textOf = (el) => {
+    const tag = el.tagName.toLowerCase();
+    const role = el.getAttribute("role");
+    if (el.closest(tag === "option" ? OPTION_NO_TEXT : NO_TEXT) || secretLike(el)) return "";
+    if (tag === "tr") {
+      const cell = el.cells && el.cells[0];
+      return cell && cell.tagName === "TH" ? textIn(cell) : "";
+    }
+    if (tag === "li" || tag === "dialog" || role === "dialog") return leadingText(el);
+    if (TEXT_TAGS.includes(tag) || TEXT_ROLES.includes(role)) return textIn(el);
+    return "";
+  };
+  const headings = all("h1, h2, h3, [role='heading']").map(textOf).filter(Boolean).slice(0, 10);
+  const buttons = all("button, [role='button']").map(textOf).filter(Boolean).slice(0, 10);
   const inputs = all("input, select, textarea").slice(0, 12).map((el) => {
     const kind = el.tagName === "INPUT" ? el.type : el.tagName.toLowerCase();
     const classes = Array.from(el.classList).slice(0, 3).map((c) => "." + c).join("");
     const autocomplete = el.getAttribute("autocomplete");
     return [kind, el.id ? "#" + el.id : "", classes, autocomplete ? "autocomplete=" + autocomplete : ""].filter(Boolean).join(" ");
   });
-  const names = (el) => [el.id, el.getAttribute("name"), el.getAttribute("type"), el.getAttribute("autocomplete"), ...Array.from(el.classList), ...el.getAttributeNames().filter((n) => n.startsWith("data-"))].filter(Boolean);
-  const secretLike = (el) => names(el).some((n) => SECRET.test(n));
-  // The text of an element without the text of any field, script or secret-like element inside it.
-  const plainText = (el) => {
-    if (el.matches(FIELD) || secretLike(el)) return "";
-    const copy = el.cloneNode(true);
-    for (const inner of Array.from(copy.querySelectorAll("*"))) {
-      if (inner.matches("script, style, svg, noscript, " + FIELD) || secretLike(inner)) inner.remove();
-    }
-    return (copy.textContent || "").replace(/\\s+/g, " ").trim().slice(0, 100);
-  };
   const outline = all("h1, h2, h3, h4, button, a, label, input, select, textarea, option, tr, li, dialog, form, table, [role], [data-testid]").slice(0, 150).map((el) => {
     const out = { tag: el.tagName.toLowerCase() };
     const set = (key, value) => { if (value) out[key] = value; };
@@ -131,10 +162,11 @@ const DESCRIBE_FRAME = `(() => {
     const data = el.getAttributeNames().filter((n) => n.startsWith("data-")).slice(0, 6);
     if (data.length > 0) out.data = data;
     if (secretLike(el)) return out;
+    set("title", el.getAttribute("title"));
     set("placeholder", el.getAttribute("placeholder"));
     set("label", el.getAttribute("aria-label"));
-    if (el.tagName === "A") set("href", el.getAttribute("href"));
-    if (!el.matches(FIELD)) set("text", plainText(el));
+    if (el.tagName === "A") set("href", el.href);
+    set("text", textOf(el));
     return out;
   });
   return { headings, buttons, inputs, outline };

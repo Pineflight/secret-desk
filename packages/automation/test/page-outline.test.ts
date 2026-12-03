@@ -57,9 +57,9 @@ describe("formatPageOutline", () => {
   });
 
   it("redacts every value the run knows and is capped at 8 KB", () => {
-    const many = Array.from({ length: 2000 }, (_, i) => ({ tag: "li", text: `row ${i} knownvalue-123` }));
-    const text = formatPageOutline(page(many), ["knownvalue-123"]);
-    expect(text).not.toContain("knownvalue-123");
+    const many = Array.from({ length: 2000 }, (_, i) => ({ tag: "li", text: `row ${i} knownword` }));
+    const text = formatPageOutline(page(many), ["knownword"]);
+    expect(text).not.toContain("knownword");
     expect(text).toContain("***");
     expect(text.length).toBeLessThanOrEqual(OUTLINE_MAX_CHARS);
     expect(text.endsWith("[outline truncated]")).toBe(true);
@@ -105,5 +105,123 @@ describe("a failed step records the outline of the page (SD-155)", () => {
     const err = (await runRecipe(sampleRecipe({ steps: [{ goto: "https://example.test/tokens/new" }, { fail: "A key with this name already exists." }, { click: { role: "button", name: "Create", createsToken: true } }] }), VARS, d).catch((e: unknown) => e)) as RecipeRunError;
     expect(err.message).toMatch(/already exists/);
     expect(err.pageOutline).toBeUndefined();
+  });
+});
+
+// Obviously fake values only: they are shaped like secrets, but none of them is a real credential.
+const AWS_LIKE = "AKIAEXAMPLE1234ABCDE"; // 20 characters
+const HEX_24 = "0f3a9c1e7b2d4a6e8f0c1b2a"; // 24 characters
+const RECOVERY = "KQMW-TRPX-HNBD-WZLG";
+const JWT = "eyJhbGciOiJIUzI1.eyJzdWIiOiJleGFtcGxlIn0.c2VjcmV0ZXhhbXBsZQ";
+const BASE64_24 = "Ab3+Xy9/Qw7Lm2Nz5Rt8Vb1+"; // 24 characters
+
+describe("redaction below the 32-character run (SD-155)", () => {
+  it("lengths of the fixtures are the ones the cases claim", () => {
+    expect(AWS_LIKE).toHaveLength(20);
+    expect(HEX_24).toHaveLength(24);
+    expect(BASE64_24).toHaveLength(24);
+  });
+
+  it("replaces a short token of 12 or more characters that mixes letters and digits", () => {
+    for (const value of [AWS_LIKE, BASE64_24]) {
+      const line = outlineLine({ tag: "span", text: `value ${value} end` });
+      expect(line).not.toContain(value);
+      expect(line).toContain("[redacted]");
+    }
+  });
+
+  it("replaces a hex string of 16 or more characters, also when it has no letters", () => {
+    expect(outlineLine({ tag: "span", text: HEX_24 })).toBe('span "[redacted]"');
+    expect(outlineLine({ tag: "span", text: "1234567890123456" })).toBe('span "[redacted]"');
+  });
+
+  it("replaces a grouped recovery code", () => {
+    const line = outlineLine({ tag: "span", text: `code ${RECOVERY}` });
+    expect(line).not.toContain(RECOVERY);
+    expect(line).toBe('span "code [redacted]"');
+  });
+
+  it("replaces a JWT-like value of three base64url segments", () => {
+    const line = outlineLine({ tag: "span", text: JWT });
+    expect(line).not.toMatch(/eyJ|c2VjcmV0/);
+    expect(line).toBe('span "[redacted]"');
+  });
+
+  it("keeps ordinary words, version-like text and domains", () => {
+    expect(outlineLine({ tag: "a", text: "developer.apple.com" })).toBe('a "developer.apple.com"');
+    expect(outlineLine({ tag: "span", text: "Version 1.2.3" })).toBe('span "Version 1.2.3"');
+    expect(outlineLine({ tag: "span", text: "abcdefghijklmnop 123456789012" })).toBe('span "abcdefghijklmnop 123456789012"');
+  });
+
+  it("drops text that is only whitespace", () => {
+    expect(outlineLine({ tag: "span", id: "   " })).toBe("span");
+  });
+});
+
+describe("href (SD-155)", () => {
+  it("keeps only the path of an http or https address", () => {
+    expect(outlineLine({ tag: "a", text: "Keys", href: "http://developer.example.test/account/keys?session=abc#frag" })).toBe('a href=/account/keys "Keys"');
+    expect(outlineLine({ tag: "a", text: "Keys", href: "/account/keys?x=1#frag" })).toBe('a href=/account/keys "Keys"');
+  });
+
+  it("omits the address of every other scheme", () => {
+    for (const href of [
+      "data:text/html;base64,PGgxPnNlY3JldDwvaDE+",
+      "blob:https://developer.example.test/0f3a9c1e-7b2d",
+      "javascript:alert(1)",
+      "file:///Users/someone/Downloads/key.p8",
+    ]) {
+      const line = outlineLine({ tag: "a", text: "Open", href });
+      expect(line).toBe('a "Open"');
+      expect(line).not.toMatch(/data:|blob:|javascript:|file:|PGgx/);
+    }
+  });
+
+  it("omits an address that does not parse", () => {
+    expect(outlineLine({ tag: "a", text: "Open", href: "http://[" })).toBe('a "Open"');
+  });
+});
+
+describe("attribute values (SD-155)", () => {
+  it("drops a single value longer than 40 characters", () => {
+    const longId = `idvalue-${"a".repeat(40)}`;
+    const line = outlineLine({ tag: "div", id: longId, classes: ["c".repeat(41), "short"], data: ["data-".concat("d".repeat(40))] });
+    expect(line).toBe("div .short");
+    expect(line).not.toContain("idvalue");
+  });
+
+  it("keeps a value of exactly 40 characters", () => {
+    const id = "k.".repeat(20); // 40 characters; a run of 32 or more key-like characters would be replaced instead
+    expect(outlineLine({ tag: "div", id })).toBe(`div #${id}`);
+  });
+
+  it("redacts a secret-looking id and class through the same text rules", () => {
+    expect(outlineLine({ tag: "div", id: AWS_LIKE, classes: [HEX_24] })).toBe("div #[redacted] .[redacted]");
+  });
+
+  it("shows title, aria-label and placeholder through the same rules, and drops them when long", () => {
+    const line = outlineLine({ tag: "input", type: "text", title: "Key name", label: "Name", placeholder: "x".repeat(41) });
+    expect(line).toBe('input type=text title="Key name" label="Name"');
+  });
+
+  it("omits title of a secret-like element", () => {
+    const line = outlineLine({ tag: "input", id: "api-token", title: "Visible title" });
+    expect(line).toBe("input #api-token (secret-like: text omitted)");
+  });
+});
+
+describe("the outline of a page with secret-shaped values (SD-155)", () => {
+  it("contains none of the fixtures", () => {
+    const text = formatPageOutline(
+      page([
+        { tag: "span", text: AWS_LIKE },
+        { tag: "span", text: HEX_24 },
+        { tag: "span", text: RECOVERY },
+        { tag: "span", text: JWT },
+        { tag: "span", text: BASE64_24 },
+        { tag: "a", text: "Data", href: "data:text/plain;base64,c2VjcmV0" },
+      ]),
+    );
+    for (const value of [AWS_LIKE, HEX_24, RECOVERY, JWT, BASE64_24, "c2VjcmV0"]) expect(text).not.toContain(value);
   });
 });

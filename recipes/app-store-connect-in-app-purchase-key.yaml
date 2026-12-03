@@ -1,8 +1,7 @@
-# STATUS: the sign-in is verified live (2026-12-03, SD-151), the rest is NOT verified live after sign-in (SD-143, 2026-12-02). Built from the live-verified App Store Connect team key recipe
-# SD-155 (2026-12-03, live run on the Pi, signed in): the key was generated and its row found (readId worked), then the click on the row's
-# download control timed out: on this tab the control is NOT the plain button 'Download'/'Laden' of the team key tab, or its text sits in a
-# nested element. The download steps now accept a link, button or role=button holding Download/Laden/Herunterladen anywhere inside it or in its
-# aria-label/title. STILL NOT VERIFIED LIVE: the download on this tab (the row control, the confirmation dialog, the file).
+# STATUS: the sign-in is verified live (2026-12-03); the rest after the sign-in is NOT verified live (2026-12-02). Built from the live-verified App Store Connect team key recipe
+# SD-155 (2026-12-03): a live run on the Pi got the key generated and its row found (readId worked), then the row's download click timed out.
+# SD-155 changed the row control and the dialog download selectors in review (PR #175). That change is NOT verified live: the download on
+# this tab (the row control, the confirmation dialog, the file) is still unproven.
 # (app-store-connect-team-key: same shell, same row layout, same blob download, key id and issuer id cells), because the In-App Purchase tab
 # is its sibling page. VERIFIED LIVE without a sign-in (2026-12-02, headless Chrome, German UI, nothing typed or clicked): the sign-in page
 # https://appstoreconnect.apple.com/login embeds the Apple ID form as an iframe of idmsa.apple.com; the first sign-in step's selector
@@ -157,16 +156,14 @@ steps:
   # The key id is read BEFORE the download: if the download fails, the key exists and cannot be downloaded again, and the error then
   # names the key id so that it can be revoked.
   - readId: { css: 'table tr:has-text("{{keyName}} {{stamp}}") :text-matches("^[A-Z0-9]{10}$")', first: true, pattern: "^([A-Z0-9]{10})$" }
-  # SD-155: live (2026-12-03) the row's click below timed out although the row was found. The team key's row button 'Download' ('Laden' in
-  # German) is a plain button there; on this tab the control may be a link or an icon button whose text sits in a nested element or only in
-  # an aria-label, so the selector now takes a link, a button or a role=button element of the row that holds Download/Laden/Herunterladen
-  # anywhere inside it (a substring, any case) or in its aria-label or title. It opens a confirmation dialog with 'Cancel' and a second
-  # download control, and the file starts with that one (the last such control on the page). NOT VERIFIED on this tab.
-  - click: { css: 'table tr:has-text("{{keyName}} {{stamp}}") :is(a, button, [role="button"]):is(:has-text("Download"), :has-text("Laden"), :has-text("Herunterladen"), [aria-label*="Download" i], [aria-label*="Laden" i], [aria-label*="Herunterladen" i], [title*="Download" i], [title*="Laden" i])', first: true }
+  # SD-155: live (2026-12-03) the row's click timed out although the row was found. The row control may be a link, a button or a role=button
+  # whose text sits in a nested element, so the selector takes that element of THIS row (the row found by its name and stamp) whose text
+  # is Download, Laden or Herunterladen, or whose aria-label starts with one of them (anchored: 'Einladen' is not a download). Not verified live.
+  - click: { css: 'table tr:has-text("{{keyName}} {{stamp}}") :is(a, button, [role="button"]):text-matches("(Download|Laden|Herunterladen)", "i"), table tr:has-text("{{keyName}} {{stamp}}") :is(a, button, [role="button"]):is([aria-label^="Download" i], [aria-label^="Laden" i], [aria-label^="Herunterladen" i])', first: true }
+  # The confirmation dialog of the download: its own download control (the last one of the dialog). Not verified live.
   - download:
-      css: ':is(a, button, [role="button"]):is(:has-text("Download"), :has-text("Laden"), :has-text("Herunterladen"), [aria-label*="Download" i], [aria-label*="Laden" i], [aria-label*="Herunterladen" i]) >> nth=-1'
+      css: '[role="dialog"] :is(a, button):text-matches("(Download|Laden|Herunterladen)", "i") >> nth=-1'
       timeoutSeconds: 30
-      # A PKCS#8 PEM block. The dashes are written as a count so that no file of the repository holds a key header literal.
       pattern: '^\s*(-{5}BEGIN PRIVATE KEY-{5}[A-Za-z0-9+/=\s]+-{5}END PRIVATE KEY-{5})\s*$'
 capture:
   token:
