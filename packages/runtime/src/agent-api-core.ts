@@ -478,7 +478,9 @@ function stripeLabel(id: string, name: string | undefined): string | undefined {
 export async function listConnections(rt: RuntimeCore) {
   // Stripe connections per account and mode (`stripe:<acct_id>:<mode>`) exist only once a key was stored for them.
   const stripeAccounts = (await rt.connections.ids("stripe:")).filter((id) => parseStripeConnectionId(id) !== null);
-  const ids = [...new Set(["github", "github-app-key", ...(rt.config.teamSync ? ["team-sync"] : []), "stripe-test", "stripe-live", ...stripeAccounts, ...rt.providers.list().flatMap((p) => (p.connection ? [p.connection] : []))])];
+  // Vendor connections (primary and optional, e.g. `revenuecat-write`) get a row even before a key is stored, so the dialog can offer them.
+  const vendorConnections = VENDORS.flatMap((v) => [...v.connections, ...v.optionalConnections]);
+  const ids = [...new Set(["github", "github-app-key", ...(rt.config.teamSync ? ["team-sync"] : []), "stripe-test", "stripe-live", ...stripeAccounts, ...vendorConnections, ...rt.providers.list().flatMap((p) => (p.connection ? [p.connection] : []))])];
   const statuses = await rt.connections.statuses(ids);
   // With an injected signer the GitHub App is usable without a stored key (the shared answer of `githubAppKeyStatus`).
   const appIndex = statuses.findIndex((x) => x.id === GITHUB_APP_KEY_CONNECTION);
