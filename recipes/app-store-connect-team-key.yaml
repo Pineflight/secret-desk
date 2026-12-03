@@ -87,12 +87,19 @@ login:
   form:
     start: "https://appstoreconnect.apple.com/login"
     home: "https://appstoreconnect.apple.com/access/integrations/api"
+    # SD-152: a trusted browser signs in without a code and Apple lands on its own default page (App Store Connect: /apps), not on `home`,
+    # so `expect` never held and the run waited for the full result time. Once the browser is on the provider's host with no Apple ID
+    # form on the page, the sign-in loads `home` once and checks `expect` there.
+    landed:
+      all:
+        - { url: "^https://appstoreconnect\\.apple\\.com/(?!login)" }
+        - { hidden: { frame: 'iframe[src*="idmsa.apple.com"]', css: 'input:visible', first: true } }
     # Apple's widget shows the Apple ID first; the password field sits in the page before it is shown, so the selectors match
     # visible elements only (:visible). Enter continues the form in both layouts (no button id assumed). Not fully verified.
     steps:
       - waitFor: { visible: { frame: 'iframe[src*="idmsa.apple.com"]', css: '#account_name_text_field:visible, input[type="email"]:visible', first: true }, timeoutSeconds: 30 }
       - fill: { frame: 'iframe[src*="idmsa.apple.com"]', css: '#account_name_text_field:visible, input[type="email"]:visible', first: true, value: "{{login.username}}" }
-      - press: { frame: 'iframe[src*="idmsa.apple.com"]', css: '#account_name_text_field:visible, input[type="email"]:visible', first: true, key: "Enter" }
+      - click: { frame: 'iframe[src*="idmsa.apple.com"]', role: button, name: '/^(Fortfahren|Continue)$/i', first: true }
       # Apple shows the password field already in stage 1; wait for stage 2 (button Sign In) so the password is not typed during the re-render (SD-151, verified live 2026-12-03)
       - waitFor: { visible: { frame: 'iframe[src*="idmsa.apple.com"]', role: button, name: '/^(Anmelden|Sign In)$/i', first: true }, timeoutSeconds: 30 }
       - waitFor: { visible: { frame: 'iframe[src*="idmsa.apple.com"]', css: '#password_text_field:visible, input[type="password"]:visible', first: true }, timeoutSeconds: 30 }

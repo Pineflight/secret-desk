@@ -46,7 +46,7 @@ describe.each(RECIPES)("Apple failure patterns in %s", (id) => {
     const wrongCondition = recipe.login!.form!.failure[2]!.detect as { visible: Record<string, unknown> };
     const driver = new FakeDriver({
       pollMs: 2,
-      visible: [describeSelector({ frame: IDMSA, css: '#account_name_text_field:visible, input[type="email"]:visible' }), describeSelector({ frame: IDMSA, css: '#password_text_field:visible, input[type="password"]:visible' }), describeSelector({ frame: IDMSA, role: "button", name: "Anmelden" })],
+      visible: [describeSelector({ frame: IDMSA, css: '#account_name_text_field:visible, input[type="email"]:visible' }), describeSelector({ frame: IDMSA, css: '#password_text_field:visible, input[type="password"]:visible' }), describeSelector({ frame: IDMSA, role: "button", name: "Anmelden" }), describeSelector({ frame: IDMSA, role: "button", name: "Fortfahren" })],
       on: (e, d) => {
         if (e.action === "goto") d.url = e.key;
         if (e.action === "press" && e.key === "Enter") d.visible.add(describeSelector(wrongCondition.visible as never));

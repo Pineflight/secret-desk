@@ -153,25 +153,30 @@ describe("Apple recipes: the guided sign-in waits for visible fields and continu
   const RECIPE_FILES = ["apple-push-key.yaml", "apple-sign-in-key.yaml", "app-store-connect-team-key.yaml", "app-store-connect-in-app-purchase-key.yaml"];
 
   for (const file of RECIPE_FILES) {
-    it(`${file} names only visible fields, presses Enter after each, and has no button id`, async () => {
+    it(`${file} names only visible fields, clicks Continue after the Apple ID, presses Enter after the password, and has no button id`, async () => {
       const recipe = await loadRecipeFile(resolve(RECIPES, file));
       const steps = recipe.login?.form?.steps ?? [];
       const kinds = steps.map((s) => Object.keys(s).find((k) => k !== "each" && k !== "when"));
-      expect(kinds).toEqual(["waitFor", "fill", "press", "waitFor", "waitFor", "fill", "press"]);
+      expect(kinds).toEqual(["waitFor", "fill", "click", "waitFor", "waitFor", "fill", "press"]);
       // Stage 2 (button Sign In) is awaited before the password is typed; the password field is already visible in stage 1 (SD-151).
       const stage2Wait = steps.findIndex((s) => "waitFor" in s && JSON.stringify(s).includes('"role":"button"'));
       const passwordFill = steps.findIndex((s) => "fill" in s && JSON.stringify(s).includes("login.password"));
       expect(stage2Wait).toBeGreaterThan(-1);
       expect(stage2Wait).toBeLessThan(passwordFill);
       const selectors = cssOf(steps);
-      expect(selectors).toHaveLength(6);
+      expect(selectors).toHaveLength(5);
       for (const css of selectors) {
         for (const part of css.split(",")) expect(part.trim()).toMatch(/:visible$/);
       }
       expect(JSON.stringify(steps)).not.toContain("#sign-in");
       const presses = steps.filter((s) => "press" in s);
-      expect(presses).toHaveLength(2);
+      // Enter in the Apple ID field only asks Apple for a passkey challenge and never continues (SD-152, live probe 2026-12-03):
+      // the Apple ID step is submitted with a click on the button Continue, only the password is submitted with Enter.
+      expect(presses).toHaveLength(1);
       for (const p of presses) expect((p as { press: { key: string } }).press.key).toBe("Enter");
+      const click = steps.find((s) => "click" in s) as { click: { role: string; name: string; first: boolean } };
+      expect(click.click).toMatchObject({ role: "button", name: "/^(Fortfahren|Continue)$/i", first: true });
+      expect(steps.findIndex((s) => "click" in s)).toBeLessThan(stage2Wait);
     });
   }
 });

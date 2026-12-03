@@ -429,6 +429,8 @@ export async function signIn(recipeIn: Recipe, creds: LoginCredentials, driver: 
     let promptClicks = 0;
     // Since when the provider is on a page without a result (0: not waiting for a result).
     let resultSince = 0;
+    // The provider's own landing page (SD-152): `home` is loaded once from there, so that `expect` can hold.
+    let wentHome = false;
     if (typedPassword && !(await met(expect))) {
       typedPassword = false;
       resultSince = Date.now();
@@ -444,6 +446,12 @@ export async function signIn(recipeIn: Recipe, creds: LoginCredentials, driver: 
         return { url };
       }
       await refused();
+      if (!wentHome && form.landed && form.home !== undefined && (await met(form.landed))) {
+        wentHome = true;
+        await hostGuard();
+        await driver.goto(form.home).catch(() => undefined);
+        continue;
+      }
       const onIdpNow = onIdp(await hostNow());
       // Identity-provider pages: a passkey prompt (take the code fallback), the first-use consent (the human confirms in the portal).
       if (idp && onIdpNow && Date.now() >= settleUntil) {
