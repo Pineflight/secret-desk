@@ -37,6 +37,8 @@ import compareDe from "./compare.de";
 import compareEn from "./compare.en";
 import paramsDe from "./params.de";
 import paramsEn from "./params.en";
+import googleDe from "./google.de";
+import googleEn from "./google.en";
 import facadeDe from "./facade.de";
 import facadeEn from "./facade.en";
 import providersDe from "./providers.de";
@@ -47,6 +49,6 @@ import normalizeDe from "./normalize.de";
 import normalizeEn from "./normalize.en";
 
 export const messages: Record<"de" | "en", Record<string, string>> = {
-  de: { ...commonDe, ...homeDe, ...entriesDe, ...secretsDe, ...secretDetailDe, ...variablesDe, ...metaDe, ...reviewsDe, ...approvalsDe, ...devDe, ...connectionsDe, ...teamDe, ...teamSyncDe, ...reposDe, ...settingsDe, ...compareDe, ...paramsDe, ...normalizeDe, ...aboutDe, ...paletteDe, ...facadeDe, ...providersDe, ...activityDe },
-  en: { ...commonEn, ...homeEn, ...entriesEn, ...secretsEn, ...secretDetailEn, ...variablesEn, ...metaEn, ...reviewsEn, ...approvalsEn, ...devEn, ...connectionsEn, ...teamEn, ...teamSyncEn, ...reposEn, ...settingsEn, ...compareEn, ...paramsEn, ...normalizeEn, ...aboutEn, ...paletteEn, ...facadeEn, ...providersEn, ...activityEn },
+  de: { ...commonDe, ...homeDe, ...entriesDe, ...secretsDe, ...secretDetailDe, ...variablesDe, ...metaDe, ...reviewsDe, ...approvalsDe, ...devDe, ...connectionsDe, ...teamDe, ...teamSyncDe, ...reposDe, ...settingsDe, ...compareDe, ...paramsDe, ...normalizeDe, ...aboutDe, ...paletteDe, ...facadeDe, ...googleDe, ...providersDe, ...activityDe },
+  en: { ...commonEn, ...homeEn, ...entriesEn, ...secretsEn, ...secretDetailEn, ...variablesEn, ...metaEn, ...reviewsEn, ...approvalsEn, ...devEn, ...connectionsEn, ...teamEn, ...teamSyncEn, ...reposEn, ...settingsEn, ...compareEn, ...paramsEn, ...normalizeEn, ...aboutEn, ...paletteEn, ...facadeEn, ...googleEn, ...providersEn, ...activityEn },
 };

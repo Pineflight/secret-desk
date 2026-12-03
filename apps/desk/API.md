@@ -43,6 +43,9 @@ Types come from `@secret-desk/runtime` and `@secret-desk/core` (`import type` on
 | POST `providers` / GET `providers` | Add a guide-only provider / providers (`kind`, `connection`, `vendor`, `guide`) |
 | GET `vendors` | `{ categories, vendors }`: the provider cards of the Integrations page with the connections, provider definitions and recipes that belong to each (static, no state) |
 | GET `connections` | `ConnectionStatus[]` (yes or no, never tokens), each with `vendor` and `role` (`primary`, `optional`, `legacy`) |
+| POST `connections/google/oauth/start` `{ clientId, clientSecret }` | `{ authUrl, redirectUri, expiresAt }`: the consent link (PKCE S256, `state`, both scopes). The client secret and the verifier stay in the server's memory for ten minutes; nothing is stored yet (human only) |
+| POST `connections/google/oauth/finish` `{ pasted, expires \| neverExpires, remember? }` | `ConnectionStatus` of `google`: `pasted` is the address of the page after the sign-in, its query part or only the code; the state is checked, the code is exchanged on the server, the credential is stored (session or vault). `400` when no sign-in runs or the paste does not fit (the flow stays), `502` when Google refuses (human only) |
+| POST `connections/google/oauth/cancel` | `{ ok: true }`: drops a started sign-in (human only) |
 | POST `connections/:id/token` `{ token, expires \| neverExpires, remember? }` / DELETE | Set the token for this session, or (`remember`) in the vault; delete |
 | POST `connections/:id/check` `{ deep?, targets? }` | Test connection (read-only); `deep` adds the GitHub write test for the listed targets |
 | GET `connections/github/write-targets` | Targets selectable for the write test |

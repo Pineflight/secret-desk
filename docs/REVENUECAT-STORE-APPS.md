@@ -45,6 +45,8 @@ Creates an In-App Purchase key on the *In-App Purchase* tab of *Users and Access
 
 Parameters added when `revenuecatSync` is `yes`: `revenuecatProject`, `packageName` (for example `com.example.app`), optional `revenuecatAppName`. An existing Play Store app of that package name is found and gets the service account JSON; otherwise one is created. **Caveat:** the recipe refuses a service account that already has a key (Google hands a key out once). To feed RevenueCat, run it with a **second** service account (`accountId` e.g. `revenuecat-play`) that has its own key; the account of an existing upload pipeline stays untouched.
 
+The API variant `google-play-service-account-api` ([PROVIDERS.md](PROVIDERS.md#google-play-service-account-through-the-api)) carries the same hand-off with the same parameters and the same caveat (`rotate: confirmed` creates a new key for an account that has one, and the old key goes through the revoke gate).
+
 ## Entries to create (templates)
 
 Import in the portal (*Team*, import). Names only, no values; `<owner>`, `<product-repo>` and the ids are placeholders. A product that keeps a sandbox project for staging and a live project for production has **two RevenueCat projects**. RevenueCat takes a key into one project, and Apple hands the `.p8` out once, so **each project gets its own In-App Purchase key and its own run**: one entry per stage. A production entry is prepared only: writing it needs a release order.

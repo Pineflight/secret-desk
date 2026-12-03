@@ -1,4 +1,4 @@
-import { ANTHROPIC_KEY_KIND_PROBLEM, isAnthropicAdminKey, isAnthropicApiKey } from "@secret-desk/providers/portable";
+import { ANTHROPIC_KEY_KIND_PROBLEM, GOOGLE_REDIRECT_URI, googleCredentialProblem, isAnthropicAdminKey, isAnthropicApiKey } from "@secret-desk/providers/portable";
 import { parseStripeConnectionId, type StripeAccountMode } from "@secret-desk/core/portable";
 
 /** Beschreibung der Zugaenge, mit denen das Portal arbeitet: Wofuer, wo man ihn anlegt und was er koennen muss. Keine Werte. */
@@ -253,6 +253,20 @@ export function connectionGuide(id: string, owner: string, options: { grafanaBas
         ],
         permissions: ["Team: Admin-Key der Organisation (Workspaces lesen, API-Schluessel lesen und deaktivieren)", "Persoenlich: normaler API-Schluessel (nur Pruefung, dass er funktioniert)"],
       };
+    case "google":
+      return {
+        label: "Google",
+        description: "Meldet secret-desk bei Google an (OAuth 2.0 mit einem eigenen OAuth-Client). Damit aktiviert secret-desk APIs, legt Dienstkonten und Schluessel an und gibt dem Dienstkonto in der Play Console Zugriff auf Apps. Nur ein Refresh-Token wird gehalten, nie ein Passwort.",
+        url: "https://console.cloud.google.com/apis/credentials",
+        steps: [
+          "Einmal in der Cloud-Konsole: Google Auth Platform (APIs und Dienste, OAuth-Zustimmungsbildschirm) einrichten, Nutzertyp Extern, die eigene Google-Adresse als Testnutzer eintragen.",
+          "Unter Clients einen OAuth-Client vom Typ \"Desktop-App\" anlegen. Client-ID und Client-Secret kopieren.",
+          "Hier beide eintragen und den Anmeldelink erzeugen. Der Link oeffnet sich im eigenen Browser: dort bei Google anmelden und beide Rechte erlauben.",
+          `Danach laedt die Seite nicht (${GOOGLE_REDIRECT_URI}): das ist richtig. Die ganze Adresse aus der Adresszeile kopieren und hier einfuegen.`,
+          "Steht der Zustimmungsbildschirm auf \"Testing\", laeuft das Refresh-Token nach 7 Tagen ab. Fuer eine dauerhafte Verbindung den Status auf \"In production\" setzen.",
+        ],
+        permissions: ["https://www.googleapis.com/auth/cloud-platform (Service Usage und IAM: APIs aktivieren, Dienstkonten und Schluessel)", "https://www.googleapis.com/auth/androidpublisher (Play Developer API: Nutzer und Rechte der Play Console)"],
+      };
     case "grafana":
       return {
         label: "Grafana Cloud",
@@ -302,6 +316,7 @@ export function connectionGuide(id: string, owner: string, options: { grafanaBas
  * Gibt eine Fehlermeldung zurueck oder undefined. Unbekannte Praefixe werden nicht beanstandet.
  */
 export function tokenPrefixProblem(id: string, token: string): string | undefined {
+  if (id === "google") return googleCredentialProblem(token);
   if (id === "grafana-cloud") return /^glc_/.test(token.trim()) ? undefined : "Das ist kein Grafana-Cloud-Access-Policy-Token (es beginnt mit glc_). Stack-Tokens (glsa_) gehoeren zur Verbindung Grafana.";
   if (id === "openai") return /^sk-admin-/.test(token.trim()) ? undefined : "Das ist kein OpenAI-Admin-Key (er beginnt mit sk-admin-). Normale Schluessel koennen keine Schluessel erzeugen.";
   if (id === "anthropic") return isAnthropicAdminKey(token) || isAnthropicApiKey(token) ? undefined : ANTHROPIC_KEY_KIND_PROBLEM;

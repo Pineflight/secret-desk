@@ -6,6 +6,7 @@ import { Badge, Button, Checkbox, FormFooter, Notice, Pill, SelectField, TextAre
 import { api, enc } from "@/lib/api";
 import { ConnectionCheckPanel } from "@/components/ConnectionCheck";
 import { FacadeFlow } from "@/components/ProviderFacade";
+import { GoogleConnect } from "@/components/GoogleConnect";
 import { CategorySection, ProviderTile, usePurpose } from "@/components/ProviderCards";
 import { RecipeSignInFlow } from "@/components/RecipeSignIn";
 import { recipeSignInSubject, type FacadeInfo } from "@/lib/facade";
@@ -118,6 +119,7 @@ function VendorDetail({ footerHost, card, conns, facades, signedIn, sub, setSub,
 
   if (sub?.kind === "key") {
     const c = conns.find((x) => x.id === sub.id);
+    if (c?.id === "google") return <GoogleConnect c={c} footerHost={footerHost} onChanged={onChanged} onDone={onDone} />;
     return c ? <ConnectionDetail c={c} footerHost={footerHost} onChanged={onChanged} onDone={onDone} /> : null;
   }
   if (sub?.kind === "hand") {

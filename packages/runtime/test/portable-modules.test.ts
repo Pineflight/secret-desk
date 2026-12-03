@@ -17,7 +17,7 @@ const EXPECTED_RUNTIME_FILES = [
   "known-connections.ts", "live-check-notify.ts", "params.ts", "path-basename.ts", "portable.ts", "runtime-core.ts", "team-token-rights.ts",
 ];
 const EXPECTED_PROVIDER_FILES = [
-  "anthropic.ts", "checks.ts", "cloudflare-access.ts", "cloudflare.ts", "discover.ts", "grafana.ts", "http.ts", "manual.ts", "openai.ts", "portable.ts", "resend.ts", "revenuecat.ts", "stripe.ts",
+  "anthropic.ts", "checks.ts", "cloudflare-access.ts", "cloudflare.ts", "discover.ts", "google-oauth.ts", "grafana.ts", "http.ts", "manual.ts", "openai.ts", "portable.ts", "resend.ts", "revenuecat.ts", "stripe.ts",
   "variable-sources.ts",
 ];
 const EXPECTED_CORE_FILES = [

@@ -1,6 +1,7 @@
 import type { PortableLoginCredentials as LoginCredentials, PortableLoginMethodId as LoginMethodId, PortableSudoAnswer as SudoAnswer } from "./automation-types.js";
 // Types only, and none from the automation package: the portable entry needs that package neither at run time nor for its declarations.
 import type { AgentIdentity } from "./agent-policy.js";
+import type { SecretValue } from "@secret-desk/core/portable";
 
 /**
  * Everything a running `Runtime` keeps in memory while it waits for a person: the one-time codes, approvals and provider
@@ -120,6 +121,22 @@ export interface TeamTokenAnswers {
   confirm: boolean;
 }
 
+/**
+ * The Google sign-in in transit (SD-142): between the consent link and the pasted address. The client secret and the PKCE verifier
+ * exist only here, in memory, for at most `GOOGLE_CONNECT_WINDOW_MS`; one flow per runtime (a new one replaces the old).
+ */
+export interface PendingGoogleConnect {
+  state: string;
+  verifier: SecretValue;
+  clientId: string;
+  clientSecret: SecretValue;
+  /** Epoch milliseconds after which the flow is gone. */
+  deadline: number;
+}
+
+/** How long the owner has between opening the consent link and pasting the address back. */
+export const GOOGLE_CONNECT_WINDOW_MS = 10 * 60_000;
+
 export class InstanceState {
   /** One pending one-time code request per facade run. */
   readonly codeWaiters = new WaiterBook<string>();
@@ -134,6 +151,8 @@ export class InstanceState {
     code: new WaiterBook(),
     confirm: new WaiterBook(),
   };
+  /** The Google sign-in that waits for the pasted address, or null. Read it through `google-connect.ts`: an expired flow counts as absent. */
+  googleConnect: PendingGoogleConnect | null = null;
   /** A live check is running in this runtime right now. */
   liveCheckRunning = false;
   /** Who started the browser run of a secret through the agent interface (agent actions v2): only that agent may cancel it. Identity labels, never a value. */
@@ -147,6 +166,9 @@ export class InstanceState {
       const at = book.sweep(now);
       if (at !== null && (next === null || at < next)) next = at;
     }
+    const google = this.googleConnect;
+    if (google && google.deadline <= now.getTime()) this.googleConnect = null;
+    else if (google && (next === null || google.deadline < next)) next = google.deadline;
     return next;
   }
 }
