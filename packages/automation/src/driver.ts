@@ -23,6 +23,8 @@ export interface FrameDescription {
   buttons: string[];
   /** Visible input, select and textarea elements as `type #id .classes autocomplete=...` (never the value). */
   inputs: string[];
+  /** Set when the frame could not be read fully (why, and what was used instead). */
+  error?: string;
 }
 
 /** What a page shows: its title and every frame (the page itself first). */

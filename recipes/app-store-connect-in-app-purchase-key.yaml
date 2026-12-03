@@ -73,6 +73,20 @@ login:
       - waitFor: { visible: { frame: 'iframe[src*="idmsa.apple.com"]', css: '#password_text_field:visible, input[type="password"]:visible', first: true }, timeoutSeconds: 30 }
       - fill: { frame: 'iframe[src*="idmsa.apple.com"]', css: '#password_text_field:visible, input[type="password"]:visible', first: true, value: "{{login.password}}" }
       - press: { frame: 'iframe[src*="idmsa.apple.com"]', css: '#password_text_field:visible, input[type="password"]:visible', first: true, key: "Enter" }
+    # Apple's own error texts (probe 2026-12-03, fake Apple ID, de-DE and en-US): after a rejected password the widget shows
+    # ".form-message.std-error" (inside ".idms-error"): "Überprüfe die von dir eingegebenen Accountinformationen und versuche es erneut."
+    # / "Check the account information you entered and try again." and clears the password field. The locked and rate-limit texts below are
+    # Apple's known wording, NOT seen live. More specific patterns first.
+    failure:
+      - detect: { visible: { frame: 'iframe[src*="idmsa.apple.com"]', css: '.form-message:visible:text-matches("gesperrt|deaktiviert|locked|disabled", "i"), .idms-error:visible:text-matches("gesperrt|deaktiviert|locked|disabled", "i")', first: true } }
+        message: "Apple meldet: Der Apple-Account ist gesperrt oder deaktiviert. Bitte bei Apple entsperren (iforgot.apple.com)."
+        messageEn: "Apple says the Apple Account is locked or disabled. Unlock it at Apple (iforgot.apple.com)."
+      - detect: { visible: { frame: 'iframe[src*="idmsa.apple.com"]', css: '.form-message:visible:text-matches("zu viele|too many", "i"), .idms-error:visible:text-matches("zu viele|too many", "i")', first: true } }
+        message: "Apple meldet: zu viele Anmeldeversuche. Bitte später noch einmal versuchen."
+        messageEn: "Apple says there were too many sign-in attempts. Try again later."
+      - detect: { visible: { frame: 'iframe[src*="idmsa.apple.com"]', css: '.form-message:visible:text-matches("Accountinformationen|account information|Apple.ID oder Passwort|Apple Account or password|incorrect", "i"), .idms-error:visible:text-matches("Accountinformationen|account information|Apple.ID oder Passwort|Apple Account or password|incorrect", "i")', first: true } }
+        message: "Apple meldet: Apple-ID oder Passwort falsch."
+        messageEn: "Apple says the Apple ID or password is wrong."
     mfa:
       detect:
         any:
