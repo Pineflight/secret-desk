@@ -1,0 +1,199 @@
+# STATUS: NOT live-verified: no Google Auth Platform page of this recipe was read live yet; every selector below is a best guess from the console wording. The first run is a supervised dry run (see docs/RECIPES.md), which stops before the first step that changes something (Add secret, or Create for a new client).
+# Adds a client secret to a Google OAuth 2.0 Web application client in the Google Cloud console (Google Auth Platform, Clients) and hands the
+# secret straight to the portal, so nobody copies it. Google shows a new client secret ONCE, in a dialog: the capture reads it from there
+# into memory (never a log, never a report; the evidence screenshot masks the dialog value, and the one before it is taken before the dialog).
+# Two paths: the client named by `clientName` exists -> open it and click "Add secret" (Google allows two secrets per client; with two the run ends
+# as unsupported and nothing is created, delete the old one in the console first); the client is absent -> create it (Web application, name,
+# the redirect URIs) and read the secret Google shows with it. The client ID (public) goes to a variable entry (parameter clientIdVariable).
+# Deleting the OLD secret is NOT part of this recipe: Google lists secrets with their creation date, and revoking needs the owner to confirm, so it is a documented follow-up (docs/RECIPES.md).
+# Sign-in: guided in the portal (login.form, SD-148): Google account, password and the 2-step code are typed in the portal, not in the browser window.
+# Interface language: English; other languages are not covered.
+id: google-oauth-web-client
+label: Google OAuth web client secret
+host: console.cloud.google.com
+allowHosts: [accounts.google.com]
+params:
+  - key: projectId
+    label: Google-Cloud-Projekt-ID
+    labelEn: Google Cloud project ID
+    pattern: "^[a-z][a-z0-9-]{4,28}[a-z0-9]$"
+    help: "Project ID (not the name) of the Google Cloud project that owns the OAuth client."
+  - key: clientName
+    label: Name des OAuth-Clients
+    labelEn: OAuth client name
+    pattern: "^[A-Za-z0-9][A-Za-z0-9 ()._-]{0,59}$"
+    default: WakeMiles Web (Supabase Auth)
+    help: "Name of the Web application client in the Google Auth Platform. The client is opened when it exists and created when it does not."
+  - key: redirectUriStaging
+    label: Redirect-URI Staging
+    labelEn: Redirect URI (staging)
+    pattern: "^https://[a-z0-9.-]+/auth/v1/callback$"
+    default: https://cxkmeduuyehpuwxqeakh.supabase.co/auth/v1/callback
+    help: "Only used when the client is created. An existing client keeps the redirect URIs it has."
+  - key: redirectUriProduction
+    label: Redirect-URI Produktion
+    labelEn: Redirect URI (production)
+    pattern: "^https://[a-z0-9.-]+/auth/v1/callback$"
+    default: https://ikkoqfbrdeayewnbkbcv.supabase.co/auth/v1/callback
+    help: "Only used when the client is created."
+  - key: redirectUriLocal
+    label: Redirect-URI lokal
+    labelEn: Redirect URI (local)
+    pattern: "^http://(127\\.0\\.0\\.1|localhost):[0-9]{2,5}/auth/v1/callback$"
+    default: http://127.0.0.1:54321/auth/v1/callback
+    help: "Only used when the client is created."
+  - key: clientIdVariable
+    label: Variable fuer die Client-ID
+    labelEn: Variable for the client ID
+    pattern: "^[a-z0-9][a-z0-9-]*$"
+    help: "Inventory id of the variable entry that receives the client ID (not secret), for example var-google-oauth-client-id-wake-miles. Must exist, same stage, with a target."
+login:
+  # Signed in = a page of the Cloud console. Signed out, Google redirects to accounts.google.com, which is not the console host.
+  expect: { url: "^https://console\\.cloud\\.google\\.com/(?!.*(signin|freetrial))" }
+  # Guided sign-in (SD-148): the human types the Google account, password and the 2-step code in the portal; the recipe browser signs in
+  # itself and keeps the session in its persistent profile (~/.secret-desk/browser-profile), so the sign-in survives later runs. Nothing is stored.
+  # NOT VERIFIED live: every selector is a best guess from Google's identifier-first layout (it is the same one the built-in "Sign in with Google" flow in idp.ts uses).
+  # Google may refuse a browser it takes for automated ("This browser or app may not be secure"): that is reported by the failure list below, and the
+  # fallback is the OAuth connection of the Google card (Einrichten, Desktop client), which needs no browser sign-in at all.
+  form:
+    start: "https://console.cloud.google.com/"
+    home: "https://console.cloud.google.com/home/dashboard"
+    steps:
+      - waitFor: { visible: { css: 'input[type="email"]:visible', first: true }, timeoutSeconds: 30 }
+      - fill: { css: 'input[type="email"]:visible', first: true, value: "{{login.username}}" }
+      - press: { css: 'input[type="email"]:visible', first: true, key: "Enter" }
+      - waitFor: { visible: { css: 'input[type="password"]:visible', first: true }, timeoutSeconds: 30 }
+      - fill: { css: 'input[type="password"]:visible', first: true, value: "{{login.password}}" }
+      - press: { css: 'input[type="password"]:visible', first: true, key: "Enter" }
+    # The 2-step verification code (authenticator app, or the code Google sends by text message).
+    mfa:
+      detect: { visible: { css: 'input[name="totpPin"]:visible, input[name="Pin"]:visible, input[autocomplete="one-time-code"]:visible', first: true } }
+      field: { css: 'input[name="totpPin"]:visible, input[name="Pin"]:visible, input[autocomplete="one-time-code"]:visible', first: true }
+      submit: { css: '#totpNext button, #idvPreregisteredPhoneNext button, #idvanyphonecollectNext button, button[type="submit"]:visible', first: true }
+    # The prompt on the phone ("Check your phone", with a number to tap): the portal shows the instruction and waits.
+    approval:
+      detect:
+        any:
+          - { text: "Check your phone" }
+          - { text: "Check your device" }
+      message: Bestaetige die Anmeldung auf deinem Telefon (Google-Aufforderung) und tippe gegebenenfalls die angezeigte Zahl. Das Portal wartet.
+      messageEn: Approve the sign-in on your phone (Google prompt) and tap the number if one is shown. The portal waits.
+      number: { css: "[data-number], .fWWlmf", first: true }
+    # Pages between the password and the code that need one click. NOT VERIFIED.
+    prompts:
+      # The chooser of the 2-step methods: take the authenticator code (challenge type 6).
+      - detect: { text: "Choose how you want to sign in" }
+        click: { css: '[data-challengetype="6"], li:has-text("Authenticator"), div[role="link"]:has-text("Authenticator")', first: true }
+      # A passkey is offered: take another way (leads to the chooser above).
+      - detect: { text: "Use your passkey to confirm" }
+        click: { role: button, name: "/^Try another way$/i", first: true }
+      # The offer to create a passkey.
+      - detect: { text: "Simplify your sign-in" }
+        click: { role: button, name: "/^Not now$/i", first: true }
+    resultSeconds: 300
+    captcha:
+      detect:
+        any:
+          - { visible: { css: 'input[name="ca"], img[src*="captcha"]', first: true } }
+          - { text: "Type the text you hear or see" }
+      message: Google zeigt eine Sicherheitspruefung (CAPTCHA), die das Portal nicht loest. Bitte spaeter erneut versuchen oder die OAuth-Verbindung der Google-Karte nutzen (Einrichten).
+      messageEn: Google shows a security check (CAPTCHA) the portal cannot solve. Try again later, or use the OAuth connection of the Google card (Set up).
+    failure:
+      - detect: { text: "This browser or app may not be secure" }
+        message: Google blockiert diese Anmeldung ("Dieser Browser oder diese App ist moeglicherweise nicht sicher"). Wahrscheinliche Ursache - Google haelt den Browser des Portals fuer automatisiert. Stattdessen die Google-Verbindung per OAuth nutzen (Karte Google, Einrichten, Desktop-Client), sie braucht keine Browser-Anmeldung.
+        messageEn: Google blocks this sign-in ("This browser or app may not be secure"). Likely cause - Google takes the portal's browser for an automated one. Use the OAuth connection instead (Google card, Set up, Desktop client); it needs no browser sign-in.
+      - detect: { text: "Couldn't sign you in" }
+        message: Google hat die Anmeldung abgelehnt ("Couldn't sign you in"). Wahrscheinliche Ursache - Google haelt den Browser fuer unsicher oder das Konto ist gesperrt. Die OAuth-Verbindung der Google-Karte nutzen.
+        messageEn: Google refused the sign-in ("Couldn't sign you in"). Likely cause - Google considers the browser unsafe or the account is locked. Use the OAuth connection of the Google card.
+      - detect: { text: "Wrong password" }
+        message: Google hat das Passwort abgelehnt.
+        messageEn: Google rejected the password.
+      - detect: { text: "Couldn't find your Google Account" }
+        message: Google kennt diese E-Mail-Adresse nicht.
+        messageEn: Google does not know this email address.
+      - detect: { text: "Too many failed attempts" }
+        message: Google hat die Anmeldung wegen zu vieler Versuche gesperrt. Spaeter erneut versuchen.
+        messageEn: Google blocked the sign-in after too many attempts. Try again later.
+  message: Bei Google anmelden (Konto, Passwort, 2-Faktor-Code), bis die Cloud-Konsole geladen ist.
+steps:
+  # --- 1. Find the client. ---
+  - goto: "https://console.cloud.google.com/auth/clients?project={{projectId}}"
+  - waitFor:
+      any:
+        - { visible: { css: 'a[href*="/auth/clients/"]', first: true } }
+        - { visible: { css: ':text-matches("(Create client|No OAuth clients|No rows to display)")', first: true } }
+      timeoutSeconds: 120
+  - set: { var: clientFound, value: "yes" }
+    when: { visible: { css: 'a[href*="/auth/clients/"]:has-text("{{clientName}}")', first: true } }
+  - set: { var: clientMissing, value: "yes" }
+    when: { absent: { css: 'a[href*="/auth/clients/"]:has-text("{{clientName}}")', first: true } }
+  # --- 2a. The client exists: open it and add a secret (the dry run stops here, after the page is read). ---
+  - follow: { css: 'a[href*="/auth/clients/"]:has-text("{{clientName}}")', first: true }
+    when: { var: clientFound, equals: "yes" }
+  - waitFor: { visible: { css: ':text-matches("^(Client secrets?|Client ID)$")', first: true }, timeoutSeconds: 120 }
+    when: { var: clientFound, equals: "yes" }
+  # Google allows two secrets per client: with two the button is missing or disabled, nothing is created.
+  - fail: "This client already has two secrets, so Google will not add a third. Nothing was created. Delete the old secret in the console (Google Auth Platform, Clients, the client, Client secrets) after you checked that nothing uses it, then run again."
+    unsupported: true
+    when:
+      all:
+        - { var: clientFound, equals: "yes" }
+        - { absent: { role: button, name: "/^Add secret$/i", first: true }, timeoutSeconds: 5 }
+  # The evidence screenshot is taken BEFORE the dialog that shows the secret opens.
+  - screenshot: form-before
+    when: { var: clientFound, equals: "yes" }
+  - click: { role: button, name: "/^Add secret$/i", first: true, createsToken: true, createdName: "{{clientName}} secret" }
+    when: { var: clientFound, equals: "yes" }
+  # --- 2b. The client is absent: create it (Web application, name, redirect URIs). ---
+  - goto: "https://console.cloud.google.com/auth/clients/create?project={{projectId}}"
+    when: { var: clientMissing, equals: "yes" }
+  - waitFor: { visible: { css: ':text-matches("^Application type$")', first: true }, timeoutSeconds: 120 }
+    when: { var: clientMissing, equals: "yes" }
+  - click: { role: combobox, name: "/Application type/i", first: true }
+    when: { var: clientMissing, equals: "yes" }
+  - click: { role: option, name: "Web application", first: true }
+    when: { var: clientMissing, equals: "yes" }
+  - fill: { label: "/^Name/i", value: "{{clientName}}", first: true }
+    when: { var: clientMissing, equals: "yes" }
+  # The "Add URI" button of the redirect URI section (the JavaScript origins section has its own one).
+  - click: { css: 'section:has(:text-matches("Authorized redirect URIs")) button:has-text("Add URI")', first: true }
+    when: { var: clientMissing, equals: "yes" }
+  - fill: { label: "/^URIs 1$/", value: "{{redirectUriStaging}}", first: true }
+    when: { var: clientMissing, equals: "yes" }
+  - click: { css: 'section:has(:text-matches("Authorized redirect URIs")) button:has-text("Add URI")', first: true }
+    when: { var: clientMissing, equals: "yes" }
+  - fill: { label: "/^URIs 2$/", value: "{{redirectUriProduction}}", first: true }
+    when: { var: clientMissing, equals: "yes" }
+  - click: { css: 'section:has(:text-matches("Authorized redirect URIs")) button:has-text("Add URI")', first: true }
+    when: { var: clientMissing, equals: "yes" }
+  - fill: { label: "/^URIs 3$/", value: "{{redirectUriLocal}}", first: true }
+    when: { var: clientMissing, equals: "yes" }
+  - screenshot: form-before-create
+    when: { var: clientMissing, equals: "yes" }
+  # Creating the client creates its first secret, which the dialog that follows shows once.
+  - click: { role: button, name: "/^Create$/", first: true, createsToken: true, createdName: "{{clientName}}" }
+    when: { var: clientMissing, equals: "yes" }
+  # --- 3. Both paths end with the dialog that shows the new secret. ---
+  - waitFor:
+      any:
+        - { visible: { css: '[role=dialog] :text-matches("^GOCSPX-[A-Za-z0-9_-]{20,}$")', first: true } }
+        - { visible: { css: '[role=dialog] input[value^="GOCSPX-"]', first: true } }
+      timeoutSeconds: 60
+capture:
+  token:
+    find: { css: '[role=dialog] :text-matches("^GOCSPX-[A-Za-z0-9_-]{20,}$")', first: true }
+    # The dialog may show the secret in a read-only field instead of plain text.
+    alternatives:
+      - find: { css: '[role=dialog] input[value^="GOCSPX-"]', first: true }
+        attribute: value
+    pattern: "^(GOCSPX-[A-Za-z0-9_-]{20,})$"
+    timeoutSeconds: 30
+  companions:
+    clientId:
+      find: { css: ':text-matches("^[0-9]+-[a-z0-9]+\\.apps\\.googleusercontent\\.com$")', first: true }
+      pattern: "^([0-9]+-[a-z0-9]+\\.apps\\.googleusercontent\\.com)$"
+      entryParam: clientIdVariable
+      kind: variable
+mask:
+  - { css: '[role=dialog] :text-matches("^GOCSPX-[A-Za-z0-9_-]{20,}$")' }
+  - { css: '[role=dialog] input[value^="GOCSPX-"]' }
