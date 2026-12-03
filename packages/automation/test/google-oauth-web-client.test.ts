@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { SecretSchema, type IssueContext } from "@secret-desk/core";
-import { loginMethodsOf, FakeDriver, RecipeRunError, createBrowserProvider, dryRunRecipe, loadRecipeFile, recipeParamVars, runRecipe, type Recipe } from "../src/index.js";
+import { FakeDriver, RecipeRunError, createBrowserProvider, describeSelector, dryRunRecipe, loadRecipeFile, loginMethodsOf, recipeParamVars, runRecipe, withAliasVars, type Recipe, type Selector } from "../src/index.js";
 import { VARS } from "./helpers.js";
 
 const FILE = resolve(import.meta.dirname, "../../../recipes/google-oauth-web-client.yaml");
@@ -9,24 +9,37 @@ const FILE = resolve(import.meta.dirname, "../../../recipes/google-oauth-web-cli
 const SECRET = `${"GOCSPX"}-${"fakefakefakefakefake1234"}`;
 const CLIENT_ID = "123456789012-abcdefghijklmnop.apps.googleusercontent.com";
 const NAME = "Example Web Client";
+const URIS = ["https://staging-ref.supabase.co/auth/v1/callback", "https://live-ref.supabase.co/auth/v1/callback", "http://127.0.0.1:54321/auth/v1/callback"];
 
-const ROW = `css a[href*="/auth/clients/"]:has-text("${NAME}")`;
-const LIST_ANY = 'css a[href*="/auth/clients/"]';
-const CLIENT_READY = 'css :text-matches("^(Client secrets?|Client ID)$")';
-const ADD_SECRET = 'button "/^Add secret$/i"';
-const APP_TYPE = 'css :text-matches("^Application type$")';
-const CREATE = 'button "/^Create$/"';
-const SECRET_TEXT = 'css [role=dialog] :text-matches("^GOCSPX-[A-Za-z0-9_-]{20,}$")';
-const CLIENT_ID_CELL = 'css :text-matches("^[0-9]+-[a-z0-9]+\\\\.apps\\\\.googleusercontent\\\\.com$")';
-const ADD_URI = 'css section:has(:text-matches("Authorized redirect URIs")) button:has-text("Add URI")';
+const d_ = (sel: Selector): string => describeSelector(sel);
+const ROW = d_({ css: `a[href*="/auth/clients/"]:has-text("${NAME}")`, first: true });
+const LIST_ANY = d_({ css: 'a[href*="/auth/clients/"]', first: true });
+const INFO = d_({ css: 'button[aria-label="Information and summary"]', first: true });
+const ADD_URI = d_({ css: 'button[aria-label="Add URI"]', first: true });
+const ADD_URI_SECOND = d_({ css: 'button[aria-label="Add URI"] >> nth=1' });
+const FOCUSED = d_({ css: "input:focus", first: true });
+const SAVE = d_({ css: 'button:not([disabled]):text-is("Save")', first: true });
+const PANEL = d_({ css: '[role=dialog]:has-text("Client secrets")', first: true });
+const ADD_SECRET = d_({ css: 'button[aria-label="Add client secret"]', first: true });
+const ADD_SECRET_OFF = d_({ css: 'button[aria-label="Add client secret"]:is([disabled], [aria-disabled="true"])', first: true });
+const CLOSE = d_({ css: 'button[aria-label="Close"]', first: true });
+const COPY = d_({ css: 'button[aria-label^="Copy to clipboard: GOCSPX-"]', first: true });
+const DIALOG_SECRET = d_({ css: '[role=dialog] :text-matches("^GOCSPX-[A-Za-z0-9_-]{20,}$")', first: true });
+const DIALOG_ID = d_({ css: '[role=dialog] :text-matches("^[0-9]+-[a-z0-9]+\\\\.apps\\\\.googleusercontent\\\\.com$")', first: true });
+const COMBO = d_({ role: "combobox", first: true });
+const OPTION = d_({ role: "option", name: "Web application", first: true });
+const NAME_FIELD = d_({ label: "/^Name/", first: true });
+const CREATE = d_({ role: "button", name: "Create", exact: true, first: true });
+const EXTRA_ROW = d_({ css: `input[aria-label="URIs 4"]:below(:text-is("Authorized redirect URIs"))`, first: true });
+const uriInput = (u: string): string => d_({ css: `input[value="${u}"]` });
 
 const vars = (over: Record<string, string> = {}) => ({
   ...VARS,
   projectId: "example-project",
   clientName: NAME,
-  redirectUriStaging: "https://staging-ref.supabase.co/auth/v1/callback",
-  redirectUriProduction: "https://live-ref.supabase.co/auth/v1/callback",
-  redirectUriLocal: "http://127.0.0.1:54321/auth/v1/callback",
+  redirectUris: URIS.join(","),
+  ensureRedirectUris: "yes",
+  pruneRedirectUris: "no",
   clientIdVariable: "var-google-oauth-client-id-example",
   ...over,
 });
@@ -34,134 +47,211 @@ const vars = (over: Record<string, string> = {}) => ({
 /** The recipe as shipped, with waits for elements that are not there cut short for the fake page. */
 async function load(): Promise<Recipe> {
   const recipe = await loadRecipeFile(FILE);
-  return {
-    ...recipe,
-    steps: recipe.steps.map((step) => ("when" in step && step.when && ("visible" in step.when || "absent" in step.when || "all" in step.when) ? ({ ...step, when: shorten(step.when) } as typeof step) : step)),
+  const shorten = (when: object): object => {
+    if ("all" in when) return { all: (when.all as object[]).map(shorten) };
+    return "visible" in when || "absent" in when ? { ...when, timeoutSeconds: 0.05 } : when;
   };
-}
-function shorten(when: object): object {
-  if ("all" in when) return { all: (when.all as object[]).map(shorten) };
-  return "visible" in when || "absent" in when ? { ...when, timeoutSeconds: 0.05 } : when;
+  const quick = (step: Recipe["steps"][number]): Recipe["steps"][number] => {
+    const withWhen = "when" in step && step.when ? ({ ...step, when: shorten(step.when) } as typeof step) : step;
+    return "click" in withWhen && withWhen.click.optional ? { ...withWhen, click: { ...withWhen.click, timeoutSeconds: 0.05 } } : withWhen;
+  };
+  return { ...recipe, steps: recipe.steps.map(quick) };
 }
 
-type State = { client: boolean; twoSecrets?: boolean };
+interface State {
+  client: boolean;
+  /** Redirect URIs the client has already. */
+  have?: string[];
+  twoSecrets?: boolean;
+  /** One more redirect row than the list has. */
+  extra?: boolean;
+}
 
-/** A fake console: the client list shows the client when it exists; the clicks of the recipe open the dialog with the secret. */
-function console_(s: State): FakeDriver {
+/** A fake console. Adding a row and filling it makes the form dirty (the Save button turns enabled); the panel shows the secret after Add client secret. */
+function console_(s: State): { d: FakeDriver; fills: string[] } {
+  const fills: string[] = [];
   const d: FakeDriver = new FakeDriver({
     url: "about:blank",
-    texts: { [SECRET_TEXT]: SECRET, [CLIENT_ID_CELL]: CLIENT_ID },
-    attributes: { [`${ROW}@href`]: "https://console.cloud.google.com/auth/clients/123456789012-abcdefghijklmnop.apps.googleusercontent.com?project=example-project" },
+    texts: { [DIALOG_SECRET]: SECRET, [DIALOG_ID]: CLIENT_ID },
+    attributes: { [`${ROW}@href`]: `https://console.cloud.google.com/auth/clients/${CLIENT_ID}?project=example-project`, [`${COPY}@aria-label`]: `Copy to clipboard: ${SECRET}` },
     on: (e) => {
       if (e.action === "goto") {
         d.url = e.key;
         if (e.key.includes("/auth/clients?")) {
-          d.visible.add(s.client ? LIST_ANY : 'css :text-matches("(Create client|No OAuth clients|No rows to display)")');
+          d.visible.add(s.client ? LIST_ANY : d_({ css: ':text-matches("(Create client|No OAuth clients|No rows to display)")', first: true }));
           if (s.client) d.visible.add(ROW);
         }
-        if (e.key.includes("/auth/clients/1234")) {
-          d.visible.add(CLIENT_READY);
-          if (!s.twoSecrets) d.visible.add(ADD_SECRET);
-          d.visible.add(CLIENT_ID_CELL);
+        if (e.key.includes(`/auth/clients/${CLIENT_ID}`)) {
+          for (const v of [INFO, ADD_URI]) d.visible.add(v);
+          for (const u of s.have ?? []) d.visible.add(uriInput(u));
+          if (s.extra) d.visible.add(EXTRA_ROW);
         }
-        if (e.key.includes("/auth/clients/create")) for (const v of [APP_TYPE, 'combobox "/Application type/i"', 'option "Web application"', 'Feld "/^Name/i"', ADD_URI, 'Feld "/^URIs 1$/"', 'Feld "/^URIs 2$/"', 'Feld "/^URIs 3$/"', CREATE]) d.visible.add(v);
+        if (e.key.includes("/auth/clients/create")) for (const v of [COMBO, OPTION, NAME_FIELD, ADD_URI_SECOND, FOCUSED, CREATE]) d.visible.add(v);
       }
-      if (e.action === "click" && (e.key === ADD_SECRET || e.key === CREATE)) {
-        d.visible.add(SECRET_TEXT);
-        d.visible.add(CLIENT_ID_CELL);
+      if (e.action === "click" && e.key === ADD_URI_SECOND) d.visible.add(SAVE);
+      if (e.action === "click" && e.key === SAVE) d.visible.delete(SAVE);
+      if (e.action === "click" && e.key === CLOSE) {
+        d.visible.delete(PANEL);
+        d.visible.delete(ADD_SECRET);
+        d.visible.delete(ADD_SECRET_OFF);
       }
+      if (e.action === "click" && e.key === INFO) {
+        d.visible.add(PANEL);
+        d.visible.add(CLOSE);
+        d.visible.add(ADD_SECRET);
+        if (s.twoSecrets) d.visible.add(ADD_SECRET_OFF);
+      }
+      if (e.action === "click" && (e.key === ADD_SECRET || e.key === CREATE)) for (const v of [COPY, DIALOG_SECRET, DIALOG_ID]) d.visible.add(v);
     },
   });
+  // Only the create page and the client page have these elements: the fake adds them on goto.
+  d.visible.delete(ADD_URI_SECOND);
+  const fill = d.fill.bind(d);
+  d.fill = async (sel, value) => {
+    await fill(sel, value);
+    fills.push(`${d_(sel)}=${value}`);
+    if (d_(sel) === FOCUSED) d.visible.add(uriInput(value));
+  };
+  return { d, fills };
+}
+
+/** The Add URI click of the foreach is nth=1; make that element exist on the client page too. */
+function withRows(d: FakeDriver): FakeDriver {
+  d.visible.add(ADD_URI_SECOND);
+  d.visible.add(FOCUSED);
   return d;
 }
 
 describe("recipe google-oauth-web-client", () => {
-  it("adds a secret to an existing client and keeps the secret in memory", async () => {
-    const d = console_({ client: true });
+  it("ensures the redirect URIs of an existing client, saves, adds a secret and keeps it in memory", async () => {
+    const { d, fills } = console_({ client: true, have: [URIS[0]!] });
+    withRows(d);
     const r = await runRecipe(await load(), vars(), d);
     expect(r.value.reveal()).toBe(SECRET);
     expect(r.createdName).toBe(`${NAME} secret`);
     expect(r.companions?.map((c) => [c.name, c.entryParam, c.value.reveal(), c.kind])).toEqual([["clientId", "clientIdVariable", CLIENT_ID, "variable"]]);
+    // only the two missing URIs are added, in order, and the form is saved once before the secret is added
+    expect(fills).toEqual([`${FOCUSED}=${URIS[1]}`, `${FOCUSED}=${URIS[2]}`]);
     const clicks = d.calls.filter((c) => c.startsWith("click"));
-    expect(clicks).toEqual([`click ${ADD_SECRET}`]);
-    expect(d.calls.some((c) => c.includes("/auth/clients/create"))).toBe(false);
-    expect(d.filled.size).toBe(0);
+    expect(clicks).toEqual([`click ${INFO}`, `click ${CLOSE}`, `click ${ADD_URI_SECOND}`, `click ${ADD_URI_SECOND}`, `click ${SAVE}`, `click ${INFO}`, `click ${ADD_SECRET}`]);
+    expect(d.calls.some((c) => c.includes("Delete"))).toBe(false);
   });
 
-  it("creates the client with its name and three redirect URIs when it is absent", async () => {
-    const d = console_({ client: false });
+  it("is idempotent: a client that already has every URI is not touched and not saved", async () => {
+    const { d, fills } = console_({ client: true, have: URIS });
+    withRows(d);
+    await runRecipe(await load(), vars(), d);
+    expect(fills).toEqual([]);
+    expect(d.calls.filter((c) => c.startsWith("click"))).toEqual([`click ${INFO}`, `click ${CLOSE}`, `click ${INFO}`, `click ${ADD_SECRET}`]);
+  });
+
+  it("ensureRedirectUris no leaves the URIs alone", async () => {
+    const { d, fills } = console_({ client: true, have: [] });
+    withRows(d);
+    await runRecipe(await load(), vars({ ensureRedirectUris: "no" }), d);
+    expect(fills).toEqual([]);
+    expect(d.calls.some((c) => c.includes(SAVE) || c.includes(ADD_URI_SECOND))).toBe(false);
+  });
+
+  it("pruneRedirectUris yes ends as unsupported when the client has an extra URI, and changes nothing", async () => {
+    const { d } = console_({ client: true, have: URIS, extra: true });
+    withRows(d);
+    const err = (await runRecipe(await load(), vars({ pruneRedirectUris: "yes" }), d).catch((e: unknown) => e)) as RecipeRunError;
+    expect(err).toBeInstanceOf(RecipeRunError);
+    expect(err.message).toMatch(/not in the list/);
+    expect(d.calls.filter((c) => c.startsWith("click"))).toEqual([`click ${INFO}`, `click ${CLOSE}`]);
+    // without prune the extra URI is left in place and the run goes on
+    const ok = console_({ client: true, have: URIS, extra: true });
+    withRows(ok.d);
+    await runRecipe(await load(), vars(), ok.d);
+  });
+
+  it("creates the client with its name and the URIs when it is absent", async () => {
+    const { d, fills } = console_({ client: false });
     const r = await runRecipe(await load(), vars(), d);
     expect(r.value.reveal()).toBe(SECRET);
     expect(r.createdName).toBe(NAME);
-    expect(d.filled.get('Feld "/^Name/i"')).toBe(NAME);
-    expect([d.filled.get('Feld "/^URIs 1$/"'), d.filled.get('Feld "/^URIs 2$/"'), d.filled.get('Feld "/^URIs 3$/"')]).toEqual([
-      "https://staging-ref.supabase.co/auth/v1/callback",
-      "https://live-ref.supabase.co/auth/v1/callback",
-      "http://127.0.0.1:54321/auth/v1/callback",
-    ]);
-    expect(d.calls).not.toContain(`click ${ADD_SECRET}`);
+    expect(d.filled.get(NAME_FIELD)).toBe(NAME);
+    expect(fills.filter((f) => f.startsWith(FOCUSED))).toEqual(URIS.map((u) => `${FOCUSED}=${u}`));
     expect(d.calls.filter((c) => c === `click ${CREATE}`)).toHaveLength(1);
+    expect(d.calls).not.toContain(`click ${ADD_SECRET}`);
+    expect(d.calls).not.toContain(`click ${SAVE}`);
   });
 
-  it("a client with two secrets ends as unsupported and creates nothing", async () => {
-    const d = console_({ client: true, twoSecrets: true });
+  it("a client with two enabled secrets ends as unsupported and creates nothing", async () => {
+    const { d } = console_({ client: true, have: URIS, twoSecrets: true });
+    withRows(d);
     const err = (await runRecipe(await load(), vars(), d).catch((e: unknown) => e)) as RecipeRunError;
-    expect(err).toBeInstanceOf(RecipeRunError);
-    expect(err.message).toMatch(/already has two secrets/);
-    expect(d.calls.filter((c) => c.startsWith("click"))).toEqual([]);
+    expect(err.message).toMatch(/already has two enabled secrets/);
+    expect(d.calls).not.toContain(`click ${ADD_SECRET}`);
+    expect(d.calls).not.toContain(`click ${SAVE}`);
     expect(err.createdName).toBeUndefined();
   });
 
-  it("never lets the secret reach a report, an error or the evidence: the shot before the dialog is unmasked, the one after masks it", async () => {
-    const d = console_({ client: true });
+  it("never lets the secret reach a report, an error or the evidence", async () => {
+    const { d } = console_({ client: true, have: URIS });
+    withRows(d);
     const r = await runRecipe(await load(), vars(), d);
-    expect(JSON.stringify({ ...r, value: undefined, companions: undefined })).not.toContain(SECRET);
+    expect(JSON.stringify({ ...r, value: undefined })).not.toContain(SECRET);
     expect(d.calls.join("\n")).not.toContain(SECRET);
-    // First screenshot: before the click that opens the secret dialog.
-    const firstShot = d.calls.findIndex((c) => c.startsWith("screenshot"));
-    expect(firstShot).toBeGreaterThan(-1);
-    expect(firstShot).toBeLessThan(d.calls.indexOf(`click ${ADD_SECRET}`));
-    // Last screenshot: after the dialog, with the secret element masked.
-    const last = d.shots.at(-1)!;
-    expect(last.masks).toContain(SECRET_TEXT);
-    // A failing capture does not echo the value either.
-    const bad = console_({ client: true });
-    bad.texts.set(SECRET_TEXT, `${SECRET}!`);
-    const err = (await runRecipe(await load(), vars(), bad).catch((e: unknown) => e)) as RecipeRunError;
+    // the shot before the panel opens is unmasked; nothing is shot while the secret is visible except the final one, which masks the whole dialog
+    const first = d.calls.findIndex((c) => c.startsWith("screenshot"));
+    expect(first).toBeGreaterThan(-1);
+    expect(first).toBeLessThan(d.calls.lastIndexOf(`click ${INFO}`));
+    expect(d.shots.at(-1)!.masks).toContain(d_({ css: "[role=dialog]" }));
+    expect(d.shots.at(-1)!.masks).toContain(d_({ css: 'button[aria-label^="Copy to clipboard:"]' }));
+    const bad = console_({ client: true, have: URIS });
+    withRows(bad.d);
+    bad.d.attributes.set(`${COPY}@aria-label`, `Copy to clipboard: ${SECRET}!`);
+    bad.d.texts.set(DIALOG_SECRET, "nothing");
+    const err = (await runRecipe(await load(), vars(), bad.d).catch((e: unknown) => e)) as RecipeRunError;
     expect(err.kind).toBe("capture");
     expect(err.message).not.toContain(SECRET);
   });
 
-  it("the dry run for an existing client stops before Add secret", async () => {
-    const d = console_({ client: true });
-    await dryRunRecipe(await load(), vars(), d);
-    expect(d.calls).not.toContain(`click ${ADD_SECRET}`);
-    expect(d.calls.some((c) => c.startsWith("click"))).toBe(false);
+  it("the dry run looks at the secrets panel read-only, then stops before Save (or before Add client secret with the URIs left alone)", async () => {
+    const a = console_({ client: true, have: [] });
+    withRows(a.d);
+    await dryRunRecipe(await load(), vars(), a.d);
+    expect(a.d.calls).toContain(`click ${INFO}`);
+    expect(a.d.calls).toContain(`click ${CLOSE}`);
+    expect(a.d.calls).not.toContain(`click ${SAVE}`);
+    expect(a.d.calls).not.toContain(`click ${ADD_SECRET}`);
+  });
+
+  it("asks for a desktop-sized window and never clicks Delete", async () => {
+    const { d } = console_({ client: true, have: URIS });
+    withRows(d);
+    await runRecipe(await load(), vars(), d);
+    expect(d.viewport).toEqual({ width: 1280, height: 900 });
+    const recipe = await load();
+    expect(JSON.stringify(recipe.steps.filter((s) => "click" in s))).not.toMatch(/Delete/);
   });
 
   it("the provider routes the client ID to the variable entry its parameter names", async () => {
-    const d = console_({ client: true });
+    const { d } = console_({ client: true, have: URIS });
+    withRows(d);
     const p = createBrowserProvider({ recipe: await load(), driverFactory: () => d });
     expect(p.companionParams).toEqual(["clientIdVariable"]);
-    const params = { projectId: "example-project", clientName: NAME, clientIdVariable: "var-client-id" };
+    const params = { projectId: "example-project", clientName: NAME, redirectUris: URIS.join(","), clientIdVariable: "var-client-id" };
     const secret = SecretSchema.parse({ id: "g-secret", name: "GOOGLE_OAUTH_CLIENT_SECRET", service: "google", stage: "dev", params });
     const issued = await p.issue?.({ secret, params: secret.params, stage: "dev", now: new Date("2026-12-03T10:00:00Z"), label: "x" } as unknown as IssueContext);
     expect(issued?.companions?.map((c) => [c.entryId, c.value.reveal(), c.kind])).toEqual([["var-client-id", CLIENT_ID, "variable"]]);
   });
 
-  it("checks the parameters before a browser opens and uses the Supabase callback defaults", async () => {
+  it("checks the parameters before a browser opens: the URI list is the single source and every element is checked", async () => {
     const recipe = await loadRecipeFile(FILE);
-    const base = { projectId: "example-project", clientIdVariable: "var-client-id" };
-    for (const missing of ["projectId", "clientIdVariable"]) expect(() => recipeParamVars(recipe, { ...base, [missing]: undefined })).toThrow(new RegExp(missing));
-    expect(() => recipeParamVars(recipe, { ...base, redirectUriLocal: "https://evil.test/x" })).toThrow(/redirectUriLocal/);
+    const base = { projectId: "example-project", clientName: NAME, redirectUris: URIS.join(","), clientIdVariable: "var-client-id" };
+    for (const missing of ["projectId", "clientName", "redirectUris", "clientIdVariable"]) expect(() => recipeParamVars(recipe, { ...base, [missing]: undefined })).toThrow(new RegExp(missing));
+    expect(() => recipeParamVars(recipe, { ...base, redirectUris: `${URIS[0]},https://evil.test/x` })).toThrow(/redirectUris/);
+    expect(() => recipeParamVars(recipe, { ...base, redirectUris: `${URIS[0]},,${URIS[1]}` })).toThrow(/redirectUris/);
     expect(() => recipeParamVars(recipe, { ...base, clientName: 'a"b' })).toThrow(/clientName/);
+    expect(() => recipeParamVars(recipe, { ...base, pruneRedirectUris: "maybe" })).toThrow(/pruneRedirectUris/);
     const ok = recipeParamVars(recipe, base);
-    expect(ok["clientName"]).toBe("WakeMiles Web (Supabase Auth)");
-    expect([ok["redirectUriStaging"], ok["redirectUriProduction"], ok["redirectUriLocal"]]).toEqual([
-      "https://cxkmeduuyehpuwxqeakh.supabase.co/auth/v1/callback",
-      "https://ikkoqfbrdeayewnbkbcv.supabase.co/auth/v1/callback",
-      "http://127.0.0.1:54321/auth/v1/callback",
-    ]);
+    expect(ok["redirectUris"]!.split(",")).toEqual(URIS);
+    expect([ok["ensureRedirectUris"], ok["pruneRedirectUris"]]).toEqual(["yes", "no"]);
+    const withCount = withAliasVars(recipe, ok);
+    expect([withCount["redirectUrisCount"], withCount["redirectUrisNext"]]).toEqual(["3", "4"]);
   });
 });
 

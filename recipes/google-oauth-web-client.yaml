@@ -1,17 +1,21 @@
-# STATUS: NOT live-verified: no Google Auth Platform page of this recipe was read live yet; every selector below is a best guess from the console wording. The first run is a supervised dry run (see docs/RECIPES.md), which stops before the first step that changes something (Add secret, or Create for a new client).
-# Adds a client secret to a Google OAuth 2.0 Web application client in the Google Cloud console (Google Auth Platform, Clients) and hands the
-# secret straight to the portal, so nobody copies it. Google shows a new client secret ONCE, in a dialog: the capture reads it from there
-# into memory (never a log, never a report; the evidence screenshot masks the dialog value, and the one before it is taken before the dialog).
-# Two paths: the client named by `clientName` exists -> open it and click "Add secret" (Google allows two secrets per client; with two the run ends
-# as unsupported and nothing is created, delete the old one in the console first); the client is absent -> create it (Web application, name,
-# the redirect URIs) and read the secret Google shows with it. The client ID (public) goes to a variable entry (parameter clientIdVariable).
-# Deleting the OLD secret is NOT part of this recipe: Google lists secrets with their creation date, and revoking needs the owner to confirm, so it is a documented follow-up (docs/RECIPES.md).
+# STATUS: NOT live-verified as a whole. Facts read live in the Cloud console on 2026-12-03 (English UI): client list rows, the client page (Name, Authorized JavaScript origins and Authorized redirect URIs sections, "Add URI" buttons, "URIs N" inputs, Save/Cancel), the "Information and summary" side panel (Client secrets, "Add client secret", the copy button whose aria-label carries the new secret), the create page. NOT verified: typing into a new URI field, the Save click and its result, Add secret and the copy button after it, the create path end to end. The first run is a supervised dry run (see docs/RECIPES.md).
+# Does two things for a Google OAuth 2.0 Web application client (Google Auth Platform, Clients), both from the same parameters:
+#  1. ENSURE the Authorized redirect URIs (parameter redirectUris, the single source: staging, live and local callback). Missing URIs are added; nothing is removed (an existing extra URI
+#     with pruneRedirectUris=yes ends the run as unsupported: removing rows is not automated yet). Save is clicked only when the form is dirty (the Save button is enabled), so a client that is
+#     already right is left alone. Google applies a change after 5 minutes up to a few hours. Skip with ensureRedirectUris=no (the dry run of the secret part uses that).
+#  2. ADD a client secret and hand it to the portal. The secret is shown once in the side panel dialog; the recipe reads it from the aria-label of the copy button
+#     ("Copy to clipboard: GOCSPX-..."), never logs it and takes the evidence screenshot BEFORE the dialog opens; the shot after the capture masks the whole dialog.
+# The client is created (Web application, name, redirect URIs) when it does not exist; Google then shows its first secret in the "OAuth client created" dialog.
+# Google allows two enabled secrets per client: with two the run ends as unsupported and nothing is created. Disabling the OLD secret is a separate follow-up (docs/RECIPES.md): the portal's
+# revoke hook belongs to the NEW value, so it needs its own confirmed action after the new value is stored in GitHub.
+# The client ID (public) goes to the variable entry named by clientIdVariable. The client page's "Delete" button is never clicked.
 # Sign-in: guided in the portal (login.form, SD-148): Google account, password and the 2-step code are typed in the portal, not in the browser window.
-# Interface language: English; other languages are not covered.
+# Interface language: English; other languages are not covered. The window is set to 1280x900 (the console switches to a narrow layout below that).
 id: google-oauth-web-client
 label: Google OAuth web client secret
 host: console.cloud.google.com
 allowHosts: [accounts.google.com]
+viewport: { width: 1280, height: 900 }
 params:
   - key: projectId
     label: Google-Cloud-Projekt-ID
@@ -22,31 +26,30 @@ params:
     label: Name des OAuth-Clients
     labelEn: OAuth client name
     pattern: "^[A-Za-z0-9][A-Za-z0-9 ()._-]{0,59}$"
-    default: WakeMiles Web (Supabase Auth)
-    help: "Name of the Web application client in the Google Auth Platform. The client is opened when it exists and created when it does not."
-  - key: redirectUriStaging
-    label: Redirect-URI Staging
-    labelEn: Redirect URI (staging)
-    pattern: "^https://[a-z0-9.-]+/auth/v1/callback$"
-    default: https://cxkmeduuyehpuwxqeakh.supabase.co/auth/v1/callback
-    help: "Only used when the client is created. An existing client keeps the redirect URIs it has."
-  - key: redirectUriProduction
-    label: Redirect-URI Produktion
-    labelEn: Redirect URI (production)
-    pattern: "^https://[a-z0-9.-]+/auth/v1/callback$"
-    default: https://ikkoqfbrdeayewnbkbcv.supabase.co/auth/v1/callback
-    help: "Only used when the client is created."
-  - key: redirectUriLocal
-    label: Redirect-URI lokal
-    labelEn: Redirect URI (local)
-    pattern: "^http://(127\\.0\\.0\\.1|localhost):[0-9]{2,5}/auth/v1/callback$"
-    default: http://127.0.0.1:54321/auth/v1/callback
-    help: "Only used when the client is created."
+    help: "Name of the Web application client. The client is opened when it exists and created when it does not."
+  - key: redirectUris
+    label: Redirect-URIs (kommagetrennt)
+    labelEn: Redirect URIs (comma separated)
+    list: true
+    pattern: "^https?://[A-Za-z0-9.:-]+/auth/v1/callback$"
+    help: "The single source for the Authorized redirect URIs (staging, live, local): used to create the client and to ensure an existing one. Google applies a change after 5 minutes up to a few hours."
+  - key: ensureRedirectUris
+    label: Redirect-URIs abgleichen
+    labelEn: Ensure the redirect URIs
+    options: ["yes", "no"]
+    default: "yes"
+    help: "yes: add the missing URIs to an existing client and save. no: leave them alone."
+  - key: pruneRedirectUris
+    label: Zusaetzliche Redirect-URIs entfernen
+    labelEn: Remove extra redirect URIs
+    options: ["no", "yes"]
+    default: "no"
+    help: "yes: the run stops as unsupported when the client has URIs that are not in the list (removing them is not automated yet)."
   - key: clientIdVariable
     label: Variable fuer die Client-ID
     labelEn: Variable for the client ID
     pattern: "^[a-z0-9][a-z0-9-]*$"
-    help: "Inventory id of the variable entry that receives the client ID (not secret), for example var-google-oauth-client-id-wake-miles. Must exist, same stage, with a target."
+    help: "Inventory id of the variable entry that receives the client ID (not secret), for example var-google-oauth-client-id-app. Must exist, same stage, with a target."
 login:
   # Signed in = a page of the Cloud console. Signed out, Google redirects to accounts.google.com, which is not the console host.
   expect: { url: "^https://console\\.cloud\\.google\\.com/(?!.*(signin|freetrial))" }
@@ -116,7 +119,7 @@ login:
         messageEn: Google blocked the sign-in after too many attempts. Try again later.
   message: Bei Google anmelden (Konto, Passwort, 2-Faktor-Code), bis die Cloud-Konsole geladen ist.
 steps:
-  # --- 1. Find the client. ---
+  # --- 1. Find the client (the list needs a few seconds to render). ---
   - goto: "https://console.cloud.google.com/auth/clients?project={{projectId}}"
   - waitFor:
       any:
@@ -127,73 +130,124 @@ steps:
     when: { visible: { css: 'a[href*="/auth/clients/"]:has-text("{{clientName}}")', first: true } }
   - set: { var: clientMissing, value: "yes" }
     when: { absent: { css: 'a[href*="/auth/clients/"]:has-text("{{clientName}}")', first: true } }
-  # --- 2a. The client exists: open it and add a secret (the dry run stops here, after the page is read). ---
   - follow: { css: 'a[href*="/auth/clients/"]:has-text("{{clientName}}")', first: true }
     when: { var: clientFound, equals: "yes" }
-  - waitFor: { visible: { css: ':text-matches("^(Client secrets?|Client ID)$")', first: true }, timeoutSeconds: 120 }
+  - waitFor: { visible: { css: 'button[aria-label="Information and summary"]', first: true }, timeoutSeconds: 120 }
     when: { var: clientFound, equals: "yes" }
-  # Google allows two secrets per client: with two the button is missing or disabled, nothing is created.
-  - fail: "This client already has two secrets, so Google will not add a third. Nothing was created. Delete the old secret in the console (Google Auth Platform, Clients, the client, Client secrets) after you checked that nothing uses it, then run again."
+  # --- 1b. Look at the secrets panel first (read only) so that a client with two enabled secrets stops the run before anything is saved. ---
+  - click: { css: 'button[aria-label="Information and summary"]', first: true }
+    when: { var: clientFound, equals: "yes" }
+  - waitFor: { visible: { css: '[role=dialog]:has-text("Client secrets")', first: true }, timeoutSeconds: 60 }
+    when: { var: clientFound, equals: "yes" }
+  # Google allows two enabled secrets per client: with two the button is disabled, nothing is created.
+  - fail: "This client already has two enabled secrets, so Google will not add a third. Nothing was created or changed. Disable the old secret in the console (Information and summary, Client secrets, Disable) after you checked that nothing uses it, then run again."
     unsupported: true
     when:
       all:
         - { var: clientFound, equals: "yes" }
-        - { absent: { role: button, name: "/^Add secret$/i", first: true }, timeoutSeconds: 5 }
-  # The evidence screenshot is taken BEFORE the dialog that shows the secret opens.
+        - { visible: { css: 'button[aria-label="Add client secret"]:is([disabled], [aria-disabled="true"])', first: true } }
+  - click: { css: 'button[aria-label="Close"]', first: true }
+    when: { var: clientFound, equals: "yes" }
+  - waitFor: { hidden: { css: '[role=dialog]:has-text("Client secrets")', first: true }, timeoutSeconds: 30 }
+    when: { var: clientFound, equals: "yes" }
+  # --- 2. Ensure the redirect URIs of the existing client (the second "Add URI" button belongs to them, the first to the JavaScript origins). ---
+  - waitFor: { visible: { css: 'button[aria-label="Add URI"]', first: true }, timeoutSeconds: 60 }
+    when:
+      all:
+        - { var: clientFound, equals: "yes" }
+        - { var: ensureRedirectUris, equals: "yes" }
+  # Per URI: a row is added only when no input holds the URI yet; the new empty input is focused and gets the value.
+  - foreach:
+      list: redirectUris
+      steps:
+        - click: { css: 'button[aria-label="Add URI"] >> nth=1' }
+          when: { absent: { css: 'input[value="{{item}}"]' } }
+        - fill: { css: "input:focus", first: true, value: "{{item}}" }
+          when: { absent: { css: 'input[value="{{item}}"]' } }
+    when:
+      all:
+        - { var: clientFound, equals: "yes" }
+        - { var: ensureRedirectUris, equals: "yes" }
+  # One row too many (below the redirect heading) means the client holds URIs that are not in the list.
+  - fail: "The client has redirect URIs that are not in the list, and removing them is not automated. Nothing was changed. Remove them in the console (Authorized redirect URIs, Delete item) or leave pruneRedirectUris at no."
+    unsupported: true
+    when:
+      all:
+        - { var: pruneRedirectUris, equals: "yes" }
+        - { visible: { css: 'input[aria-label="URIs {{redirectUrisNext}}"]:below(:text-is("Authorized redirect URIs"))', first: true } }
+  # Save only a changed form (the button is enabled then). The dry run stops here.
+  - click: { css: 'button:not([disabled]):text-is("Save")', first: true, stopsDryRun: true }
+    when:
+      all:
+        - { var: clientFound, equals: "yes" }
+        - { var: ensureRedirectUris, equals: "yes" }
+        - { visible: { css: 'button:not([disabled]):text-is("Save")', first: true } }
+  - waitFor:
+      any:
+        - { text: "saved" }
+        - { hidden: { css: 'button:not([disabled]):text-is("Save")' } }
+      timeoutSeconds: 30
+    when:
+      all:
+        - { var: clientFound, equals: "yes" }
+        - { var: ensureRedirectUris, equals: "yes" }
+  # --- 3. Add a secret to the existing client (side panel "Information and summary"). ---
+  # The evidence screenshot is taken BEFORE the panel that shows the secret opens.
   - screenshot: form-before
     when: { var: clientFound, equals: "yes" }
-  - click: { role: button, name: "/^Add secret$/i", first: true, createsToken: true, createdName: "{{clientName}} secret" }
+  - click: { css: 'button[aria-label="Information and summary"]', first: true }
     when: { var: clientFound, equals: "yes" }
-  # --- 2b. The client is absent: create it (Web application, name, redirect URIs). ---
+  - waitFor: { visible: { css: '[role=dialog]:has-text("Client secrets")', first: true }, timeoutSeconds: 60 }
+    when: { var: clientFound, equals: "yes" }
+  - click: { css: 'button[aria-label="Add client secret"]', first: true, createsToken: true, createdName: "{{clientName}} secret" }
+    when: { var: clientFound, equals: "yes" }
+  # --- 3b. The client is absent: create it (Web application, name, redirect URIs). ---
   - goto: "https://console.cloud.google.com/auth/clients/create?project={{projectId}}"
     when: { var: clientMissing, equals: "yes" }
-  - waitFor: { visible: { css: ':text-matches("^Application type$")', first: true }, timeoutSeconds: 120 }
+  - waitFor: { visible: { role: combobox, first: true }, timeoutSeconds: 120 }
     when: { var: clientMissing, equals: "yes" }
-  - click: { role: combobox, name: "/Application type/i", first: true }
+  # The cookie banner's Hide button can cover the Create button.
+  - click: { role: button, name: "Hide", exact: true, optional: true, timeoutSeconds: 5 }
+    when: { var: clientMissing, equals: "yes" }
+  - click: { role: combobox, first: true }
     when: { var: clientMissing, equals: "yes" }
   - click: { role: option, name: "Web application", first: true }
     when: { var: clientMissing, equals: "yes" }
-  - fill: { label: "/^Name/i", value: "{{clientName}}", first: true }
+  - fill: { label: "/^Name/", value: "{{clientName}}", first: true }
     when: { var: clientMissing, equals: "yes" }
-  # The "Add URI" button of the redirect URI section (the JavaScript origins section has its own one).
-  - click: { css: 'section:has(:text-matches("Authorized redirect URIs")) button:has-text("Add URI")', first: true }
-    when: { var: clientMissing, equals: "yes" }
-  - fill: { label: "/^URIs 1$/", value: "{{redirectUriStaging}}", first: true }
-    when: { var: clientMissing, equals: "yes" }
-  - click: { css: 'section:has(:text-matches("Authorized redirect URIs")) button:has-text("Add URI")', first: true }
-    when: { var: clientMissing, equals: "yes" }
-  - fill: { label: "/^URIs 2$/", value: "{{redirectUriProduction}}", first: true }
-    when: { var: clientMissing, equals: "yes" }
-  - click: { css: 'section:has(:text-matches("Authorized redirect URIs")) button:has-text("Add URI")', first: true }
-    when: { var: clientMissing, equals: "yes" }
-  - fill: { label: "/^URIs 3$/", value: "{{redirectUriLocal}}", first: true }
+  - foreach:
+      list: redirectUris
+      steps:
+        - click: { css: 'button[aria-label="Add URI"] >> nth=1' }
+        - fill: { css: "input:focus", first: true, value: "{{item}}" }
     when: { var: clientMissing, equals: "yes" }
   - screenshot: form-before-create
     when: { var: clientMissing, equals: "yes" }
-  # Creating the client creates its first secret, which the dialog that follows shows once.
-  - click: { role: button, name: "/^Create$/", first: true, createsToken: true, createdName: "{{clientName}}" }
+  # Creating the client creates its first secret, which the "OAuth client created" dialog shows once.
+  - click: { role: button, name: "Create", exact: true, first: true, createsToken: true, createdName: "{{clientName}}" }
     when: { var: clientMissing, equals: "yes" }
-  # --- 3. Both paths end with the dialog that shows the new secret. ---
+  # --- 4. Both paths end with the panel or dialog that shows the new secret. ---
   - waitFor:
       any:
+        - { visible: { css: 'button[aria-label^="Copy to clipboard: GOCSPX-"]', first: true } }
         - { visible: { css: '[role=dialog] :text-matches("^GOCSPX-[A-Za-z0-9_-]{20,}$")', first: true } }
-        - { visible: { css: '[role=dialog] input[value^="GOCSPX-"]', first: true } }
       timeoutSeconds: 60
 capture:
   token:
-    find: { css: '[role=dialog] :text-matches("^GOCSPX-[A-Za-z0-9_-]{20,}$")', first: true }
-    # The dialog may show the secret in a read-only field instead of plain text.
+    # The copy button carries the whole value in its aria-label; the visible text node is not a reliable source.
+    find: { css: 'button[aria-label^="Copy to clipboard: GOCSPX-"]', first: true }
+    attribute: aria-label
     alternatives:
-      - find: { css: '[role=dialog] input[value^="GOCSPX-"]', first: true }
-        attribute: value
-    pattern: "^(GOCSPX-[A-Za-z0-9_-]{20,})$"
+      - find: { css: '[role=dialog] :text-matches("^GOCSPX-[A-Za-z0-9_-]{20,}$")', first: true }
+    pattern: "^(?:Copy to clipboard: )?(GOCSPX-[A-Za-z0-9_-]+)$"
     timeoutSeconds: 30
   companions:
     clientId:
-      find: { css: ':text-matches("^[0-9]+-[a-z0-9]+\\.apps\\.googleusercontent\\.com$")', first: true }
+      find: { css: '[role=dialog] :text-matches("^[0-9]+-[a-z0-9]+\\.apps\\.googleusercontent\\.com$")', first: true }
       pattern: "^([0-9]+-[a-z0-9]+\\.apps\\.googleusercontent\\.com)$"
       entryParam: clientIdVariable
       kind: variable
+# The shot after the capture hides the whole dialog (the secret is also in plain text there).
 mask:
-  - { css: '[role=dialog] :text-matches("^GOCSPX-[A-Za-z0-9_-]{20,}$")' }
-  - { css: '[role=dialog] input[value^="GOCSPX-"]' }
+  - { css: '[role=dialog]' }
+  - { css: 'button[aria-label^="Copy to clipboard:"]' }

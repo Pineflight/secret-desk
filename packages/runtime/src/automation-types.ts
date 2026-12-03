@@ -78,6 +78,7 @@ export interface PortablePageDescription {
 
 /** What a recipe run needs from a browser (`BrowserDriver` of the automation package; `screenshot` answers bytes, not a `Buffer`). */
 export interface PortableBrowserDriver {
+  setViewport?(width: number, height: number): Promise<void>;
   open(): Promise<void>;
   goto(url: string): Promise<void>;
   fill(sel: PortableSelector, value: string): Promise<void>;

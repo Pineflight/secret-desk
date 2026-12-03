@@ -222,6 +222,11 @@ export class PlaywrightDriver implements BrowserDriver {
     this.#page = this.#context.pages()[0] ?? (await this.#context.newPage());
   }
 
+  /** Best effort: a page that refuses the emulation keeps its size. */
+  async setViewport(width: number, height: number): Promise<void> {
+    await this.#page?.setViewportSize({ width, height }).catch(() => undefined);
+  }
+
   async #openRemote(chromium: typeof import("playwright-core").chromium, endpoint: string): Promise<void> {
     const shown = redactCdpEndpoint(endpoint);
     const timeout = this.#opts.actionTimeoutMs ?? 15_000;

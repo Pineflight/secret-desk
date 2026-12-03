@@ -65,6 +65,13 @@ export class FakeDriver implements BrowserDriver {
     this.calls.push("open");
   }
 
+  viewport: { width: number; height: number } | undefined;
+
+  async setViewport(width: number, height: number): Promise<void> {
+    this.viewport = { width, height };
+    this.calls.push(`viewport ${width}x${height}`);
+  }
+
   async goto(url: string): Promise<void> {
     this.calls.push(`goto ${url}`);
     this.url = url;

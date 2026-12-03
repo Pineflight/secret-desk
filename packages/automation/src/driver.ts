@@ -39,6 +39,8 @@ export interface PageDescription {
 export interface BrowserDriver {
   /** Fenster oeffnen. Wird von runRecipe aufgerufen. */
   open(): Promise<void>;
+  /** Optional: render the page at this window size (a recipe's `viewport`). */
+  setViewport?(width: number, height: number): Promise<void>;
   goto(url: string): Promise<void>;
   fill(sel: Selector, value: string): Promise<void>;
   select(sel: Selector, value: string): Promise<void>;
