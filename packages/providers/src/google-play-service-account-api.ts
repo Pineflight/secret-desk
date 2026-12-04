@@ -283,7 +283,8 @@ async function listPlayUsers(ctx: Ctx, session: GoogleSession, developerId: stri
   const out: PlayUser[] = [];
   let pageToken: string | undefined;
   for (let page = 0; page < MAX_PAGES; page += 1) {
-    const json = await googleApi<unknown>(NAME, ctx, session, "GET", `${PLAY}/developers/${seg(developerId)}/users?pageSize=200${pageToken ? `&pageToken=${seg(pageToken)}` : ""}`);
+    // Google refuses any other page size for this list (HTTP 400): -1 is the only accepted value.
+    const json = await googleApi<unknown>(NAME, ctx, session, "GET", `${PLAY}/developers/${seg(developerId)}/users?pageSize=-1${pageToken ? `&pageToken=${seg(pageToken)}` : ""}`);
     for (const u of asList(json, "users")) {
       const email = str(u["email"]);
       if (!email) continue;
@@ -302,16 +303,18 @@ async function listPlayUsers(ctx: Ctx, session: GoogleSession, developerId: stri
 const PLAY_HINT = "Die angemeldete Person braucht in der Play Console das Recht, Nutzer und Berechtigungen zu verwalten, und die Play Developer API muss im Projekt der OAuth-Client-ID aktiv sein.";
 
 /** Gives the account the permissions for each app. Adds what is missing, never removes what the owner added. */
-async function ensurePlayAccess(ctx: Ctx, session: GoogleSession, s: Settings): Promise<{ createdUser: boolean; granted: string[] }> {
+async function ensurePlayAccess(ctx: Ctx, session: GoogleSession, s: Settings): Promise<string[]> {
   const wanted = playPermissions(s.production);
   const base = `${PLAY}/developers/${seg(s.developerId)}/users`;
   let user: PlayUser | undefined;
-  let createdUser = false;
   try {
     user = (await listPlayUsers(ctx, session, s.developerId)).find((u) => lower(u.email) === lower(s.email));
     if (!user) {
-      await googleApi(NAME, ctx, session, "POST", base, { email: s.email, developerAccountPermissions: [] });
-      createdUser = true;
+      // Google refuses a user without grants ("No permissions set") and a grant for an unknown user (404):
+      // a new user is created together with its app grants, so no grant call follows for these apps.
+      const grants = s.packages.map((packageName) => ({ packageName, appLevelPermissions: wanted }));
+      await googleApi(NAME, ctx, session, "POST", base, { email: s.email, grants });
+      return [...s.packages];
     }
   } catch (err) {
     throw explain(err, "Play-Console-Zugriff", PLAY_HINT);
@@ -329,7 +332,7 @@ async function ensurePlayAccess(ctx: Ctx, session: GoogleSession, s: Settings): 
     }
     granted.push(packageName);
   }
-  return { createdUser, granted };
+  return granted;
 }
 
 /** The text of a created key's `privateKeyData` (Base64 of the JSON key file), or undefined when it cannot be decoded. */
