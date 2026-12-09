@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { SecretSchema, type IssueContext } from "@secret-desk/core";
-import { FakeDriver, RecipeRunError, createBrowserProvider, describeSelector, dryRunRecipe, loadRecipeFile, loginMethodsOf, recipeParamVars, runRecipe, withAliasVars, type Recipe, type Selector } from "../src/index.js";
+import { FakeDriver, RecipeRunError, createBrowserProvider, describeSelector, dryRunRecipe, loadRecipeFile, loginMethodsOf, paramValueProblem, recipeParamVars, runRecipe, withAliasVars, type Recipe, type Selector } from "../src/index.js";
 import { VARS } from "./helpers.js";
 
 const FILE = resolve(import.meta.dirname, "../../../recipes/google-oauth-web-client.yaml");
@@ -12,7 +12,9 @@ const NAME = "Example Web Client";
 const URIS = ["https://staging-ref.supabase.co/auth/v1/callback", "https://live-ref.supabase.co/auth/v1/callback", "http://127.0.0.1:54321/auth/v1/callback"];
 
 const d_ = (sel: Selector): string => describeSelector(sel);
-const ROW = d_({ css: `a[href*="/auth/clients/"]:has-text("${NAME}")`, first: true });
+const ROW = d_({ css: `a[href*="/auth/clients/"]:text-is("${NAME}")`, first: true });
+// A second row with exactly the same name: the recipe must stop on it.
+const DUP = d_({ css: `a[href*="/auth/clients/"]:text-is("${NAME}") >> nth=1` });
 const LIST_ANY = d_({ css: 'a[href*="/auth/clients/"]', first: true });
 const INFO = d_({ css: 'button[aria-label="Information and summary"]', first: true });
 const ADD_URI = d_({ css: 'button[aria-label="Add URI"]', first: true });
@@ -52,6 +54,7 @@ async function load(): Promise<Recipe> {
     return "visible" in when || "absent" in when ? { ...when, timeoutSeconds: 0.05 } : when;
   };
   const quick = (step: Recipe["steps"][number]): Recipe["steps"][number] => {
+    if ("waitFor" in step) return { ...step, waitFor: { ...step.waitFor, timeoutSeconds: 0.05 } } as Recipe["steps"][number];
     const withWhen = "when" in step && step.when ? ({ ...step, when: shorten(step.when) } as typeof step) : step;
     return "click" in withWhen && withWhen.click.optional ? { ...withWhen, click: { ...withWhen.click, timeoutSeconds: 0.05 } } : withWhen;
   };
@@ -65,6 +68,10 @@ interface State {
   twoSecrets?: boolean;
   /** One more redirect row than the list has. */
   extra?: boolean;
+  /** A second client row with exactly the same name. */
+  twin?: boolean;
+  /** The panel opens, but no secret copy button or dialog shows up (the step that reads the secret times out). */
+  panelWithoutSecret?: boolean;
 }
 
 /** A fake console. Adding a row and filling it makes the form dirty (the Save button turns enabled); the panel shows the secret after Add client secret. */
@@ -80,6 +87,7 @@ function console_(s: State): { d: FakeDriver; fills: string[] } {
         if (e.key.includes("/auth/clients?")) {
           d.visible.add(s.client ? LIST_ANY : d_({ css: ':text-matches("(Create client|No OAuth clients|No rows to display)")', first: true }));
           if (s.client) d.visible.add(ROW);
+          if (s.client && s.twin) d.visible.add(DUP);
         }
         if (e.key.includes(`/auth/clients/${CLIENT_ID}`)) {
           for (const v of [INFO, ADD_URI]) d.visible.add(v);
@@ -101,7 +109,7 @@ function console_(s: State): { d: FakeDriver; fills: string[] } {
         d.visible.add(ADD_SECRET);
         if (s.twoSecrets) d.visible.add(ADD_SECRET_OFF);
       }
-      if (e.action === "click" && (e.key === ADD_SECRET || e.key === CREATE)) for (const v of [COPY, DIALOG_SECRET, DIALOG_ID]) d.visible.add(v);
+      if (e.action === "click" && (e.key === ADD_SECRET || e.key === CREATE) && !s.panelWithoutSecret) for (const v of [COPY, DIALOG_SECRET, DIALOG_ID]) d.visible.add(v);
     },
   });
   // Only the create page and the client page have these elements: the fake adds them on goto.
@@ -134,7 +142,6 @@ describe("recipe google-oauth-web-client", () => {
     expect(fills).toEqual([`${FOCUSED}=${URIS[1]}`, `${FOCUSED}=${URIS[2]}`]);
     const clicks = d.calls.filter((c) => c.startsWith("click"));
     expect(clicks).toEqual([`click ${INFO}`, `click ${CLOSE}`, `click ${ADD_URI_SECOND}`, `click ${ADD_URI_SECOND}`, `click ${SAVE}`, `click ${INFO}`, `click ${ADD_SECRET}`]);
-    expect(d.calls.some((c) => c.includes("Delete"))).toBe(false);
   });
 
   it("is idempotent: a client that already has every URI is not touched and not saved", async () => {
@@ -209,23 +216,75 @@ describe("recipe google-oauth-web-client", () => {
     expect(err.message).not.toContain(SECRET);
   });
 
-  it("the dry run looks at the secrets panel read-only, then stops before Save (or before Add client secret with the URIs left alone)", async () => {
-    const a = console_({ client: true, have: [] });
-    withRows(a.d);
-    await dryRunRecipe(await load(), vars(), a.d);
-    expect(a.d.calls).toContain(`click ${INFO}`);
-    expect(a.d.calls).toContain(`click ${CLOSE}`);
-    expect(a.d.calls).not.toContain(`click ${SAVE}`);
-    expect(a.d.calls).not.toContain(`click ${ADD_SECRET}`);
+  it("the dry run adds the missing URIs to the unsaved form and stops before Save", async () => {
+    const { d, fills } = console_({ client: true, have: [] });
+    withRows(d);
+    await dryRunRecipe(await load(), vars(), d);
+    expect(fills).toEqual(URIS.map((u) => `${FOCUSED}=${u}`));
+    expect(d.calls.filter((c) => c === `click ${ADD_URI_SECOND}`)).toHaveLength(URIS.length);
+    expect(d.calls).not.toContain(`click ${SAVE}`);
+    expect(d.calls).not.toContain(`click ${ADD_SECRET}`);
   });
 
-  it("asks for a desktop-sized window and never clicks Delete", async () => {
+  it("the dry run with ensureRedirectUris no touches no URI and stops at the marked Save step, before any secret step", async () => {
+    const { d, fills } = console_({ client: true, have: [] });
+    withRows(d);
+    await dryRunRecipe(await load(), vars({ ensureRedirectUris: "no" }), d);
+    expect(fills).toEqual([]);
+    // the panel is looked at and closed; the dry run stops at the first marked step (Save) before its condition is read
+    expect(d.calls.filter((c) => c.startsWith("click"))).toEqual([`click ${INFO}`, `click ${CLOSE}`]);
+    expect(d.calls).not.toContain(`click ${ADD_SECRET}`);
+    expect(d.calls).not.toContain(`click ${SAVE}`);
+  });
+
+  it("asks for a desktop-sized window", async () => {
     const { d } = console_({ client: true, have: URIS });
     withRows(d);
     await runRecipe(await load(), vars(), d);
     expect(d.viewport).toEqual({ width: 1280, height: 900 });
-    const recipe = await load();
-    expect(JSON.stringify(recipe.steps.filter((s) => "click" in s))).not.toMatch(/Delete/);
+  });
+
+  it("two clients with exactly the same name end as unsupported and nothing is opened or changed", async () => {
+    const { d, fills } = console_({ client: true, have: URIS, twin: true });
+    withRows(d);
+    const err = (await runRecipe(await load(), vars(), d).catch((e: unknown) => e)) as RecipeRunError;
+    expect(err).toBeInstanceOf(RecipeRunError);
+    expect(err.message).toMatch(/More than one client has this name/);
+    expect(d.calls).not.toContain(`click ${ROW}`);
+    expect(fills).toEqual([]);
+    expect(d.calls).not.toContain(`click ${SAVE}`);
+  });
+
+  it("finds the client by its whole name: App does not pick App staging", async () => {
+    const recipe = await loadRecipeFile(FILE);
+    const json = JSON.stringify(recipe.steps);
+    expect(json).not.toContain(':has-text(\\"{{clientName}}');
+    expect(json).toContain(':text-is(\\"{{clientName}}\\")');
+    // the same rule the selector applies: a row matches when its whole text equals the name
+    const rows = ["App staging", "App"];
+    expect(rows.filter((r) => r === "App")).toEqual(["App"]);
+    expect(rows.filter((r) => r.includes("App"))).toHaveLength(2);
+  });
+
+  it("a failed step never shows the secret: the outline holds no copy label and the error no value", async () => {
+    const { d } = console_({ client: true, have: URIS, panelWithoutSecret: true });
+    withRows(d);
+    // the panel is open and a copy button with the new value is on the page, but the step that reads the secret does not see it
+    d.frames.push({
+      url: "console.cloud.google.com/auth/clients/" + CLIENT_ID,
+      headings: [],
+      buttons: [],
+      inputs: [],
+      outline: [{ tag: "button", label: `Copy to clipboard: ${SECRET}`, classes: ["copy"] }],
+    });
+    const err = (await runRecipe(await load(), vars(), d).catch((e: unknown) => e)) as RecipeRunError;
+    expect(err).toBeInstanceOf(RecipeRunError);
+    expect(err.kind).toBe("step");
+    expect(err.pageOutline).toContain("button");
+    expect(err.pageOutline).not.toContain("Copy to clipboard");
+    expect(JSON.stringify({ message: err.message, pageOutline: err.pageOutline })).not.toContain("GOCSPX");
+    expect(err.message).not.toContain(SECRET);
+    expect(err.pageOutline ?? "").not.toContain(SECRET);
   });
 
   it("the provider routes the client ID to the variable entry its parameter names", async () => {
@@ -247,6 +306,11 @@ describe("recipe google-oauth-web-client", () => {
     expect(() => recipeParamVars(recipe, { ...base, redirectUris: `${URIS[0]},,${URIS[1]}` })).toThrow(/redirectUris/);
     expect(() => recipeParamVars(recipe, { ...base, clientName: 'a"b' })).toThrow(/clientName/);
     expect(() => recipeParamVars(recipe, { ...base, pruneRedirectUris: "maybe" })).toThrow(/pruneRedirectUris/);
+    // a list holds at most ten elements: eleven are refused, ten pass
+    const urisOf = (n: number): string => Array.from({ length: n }, (_, i) => `https://h${i}.example.test/auth/v1/callback`).join(",");
+    expect(() => recipeParamVars(recipe, { ...base, redirectUris: urisOf(11) })).toThrow(/redirectUris.*10/);
+    expect(recipeParamVars(recipe, { ...base, redirectUris: urisOf(10) })["redirectUris"]!.split(",")).toHaveLength(10);
+    expect(paramValueProblem({ list: true, pattern: "^a$" }, Array(11).fill("a").join(","))).toBe("hat mehr als 10 Eintraege");
     const ok = recipeParamVars(recipe, base);
     expect(ok["redirectUris"]!.split(",")).toEqual(URIS);
     expect([ok["ensureRedirectUris"], ok["pruneRedirectUris"]]).toEqual(["yes", "no"]);

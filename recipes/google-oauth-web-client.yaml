@@ -126,11 +126,16 @@ steps:
         - { visible: { css: 'a[href*="/auth/clients/"]', first: true } }
         - { visible: { css: ':text-matches("(Create client|No OAuth clients|No rows to display)")', first: true } }
       timeoutSeconds: 120
+  # The name must match the whole row text (":text-is"), not a part of it: "App" must not pick "App staging".
+  # Two rows with exactly this name: the run cannot tell which one is meant, so it stops before anything is changed.
+  - fail: "More than one client has this name. Nothing was changed. Rename or delete the duplicate in the console, then run again."
+    unsupported: true
+    when: { visible: { css: 'a[href*="/auth/clients/"]:text-is("{{clientName}}") >> nth=1' } }
   - set: { var: clientFound, value: "yes" }
-    when: { visible: { css: 'a[href*="/auth/clients/"]:has-text("{{clientName}}")', first: true } }
+    when: { visible: { css: 'a[href*="/auth/clients/"]:text-is("{{clientName}}")', first: true } }
   - set: { var: clientMissing, value: "yes" }
-    when: { absent: { css: 'a[href*="/auth/clients/"]:has-text("{{clientName}}")', first: true } }
-  - follow: { css: 'a[href*="/auth/clients/"]:has-text("{{clientName}}")', first: true }
+    when: { absent: { css: 'a[href*="/auth/clients/"]:text-is("{{clientName}}")', first: true } }
+  - follow: { css: 'a[href*="/auth/clients/"]:text-is("{{clientName}}")', first: true }
     when: { var: clientFound, equals: "yes" }
   - waitFor: { visible: { css: 'button[aria-label="Information and summary"]', first: true }, timeoutSeconds: 120 }
     when: { var: clientFound, equals: "yes" }
