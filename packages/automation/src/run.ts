@@ -1,6 +1,6 @@
 import { SecretValue, redact } from "@secret-desk/core";
 import type { BrowserDriver, ResolvedCondition } from "./driver.js";
-import { hostAllowed, isCreating, paramValueProblem, resolveRecipe, type CaptureValue, type Condition, type Recipe, type Step, type When } from "./recipe.js";
+import { LIST_PARAM_MAX, hostAllowed, isCreating, paramValueProblem, resolveRecipe, type CaptureValue, type Condition, type Recipe, type Step, type When } from "./recipe.js";
 import { describeSelector, pickSelector, type Selector } from "./selector.js";
 import { SUDO_FLOWS, SudoError, confirmAccess, sudoPageShown, type SudoHooks } from "./sudo.js";
 import { formatPageOutline } from "./outline.js";
@@ -133,6 +133,7 @@ export function checkRecipeParams(recipe: Pick<Recipe, "params">, vars: Vars): v
       continue;
     }
     if (paramValueProblem(p, value) === undefined) continue;
+    if (p.list && value.split(",").length > LIST_PARAM_MAX) throw new RecipeRunError("params", `Parameter ${p.key} (${p.label}): hoechstens ${LIST_PARAM_MAX} Werte erlaubt.`);
     if (p.options && !p.options.includes(value)) throw new RecipeRunError("params", `Parameter ${p.key} (${p.label}): der Wert ist nicht erlaubt (erlaubt: ${p.options.join(", ")}).`);
     throw new RecipeRunError("params", `Parameter ${p.key} (${p.label}): der Wert hat nicht das erwartete Format.`);
   }

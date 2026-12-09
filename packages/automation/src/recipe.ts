@@ -420,10 +420,14 @@ export const RecipeParamSchema = z
   });
 export type RecipeParam = z.infer<typeof RecipeParamSchema>;
 
+/** Most elements a list parameter may hold: a longer list is a mistake (or a paste error), not a use case. */
+export const LIST_PARAM_MAX = 10;
+
 /** Why `value` is not allowed for the parameter (pattern/options), or undefined. Does not look at required. */
 export function paramValueProblem(p: Pick<RecipeParam, "pattern" | "options"> & { list?: boolean | undefined }, value: string): string | undefined {
   if (p.list) {
     const elements = value.split(",").map((e) => e.trim());
+    if (elements.length > LIST_PARAM_MAX) return `hat mehr als ${LIST_PARAM_MAX} Eintraege`;
     for (const e of elements) {
       const problem = e === "" ? "hat nicht das erwartete Format" : paramValueProblem({ ...(p.pattern !== undefined ? { pattern: p.pattern } : {}), ...(p.options ? { options: p.options } : {}) }, e);
       if (problem) return problem;
