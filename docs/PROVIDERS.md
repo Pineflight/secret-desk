@@ -337,6 +337,28 @@ What one run does, in this order (everything that can be repeated first, the one
 
 **Not verified live.** The calls are built from Google's API reference and covered by tests with mocked answers; none has run against Google yet. Two points to watch in the first supervised run: whether the Play Developer API lets the user of a developer account create a service account's user and grants (the `users` and `grants` resources), and the exact permission names above. The first run is a human-supervised trial run, like the browser recipe's.
 
+## Firebase Android config (google-services.json) through the API
+
+`firebase-android-config-api` reads the `google-services.json` of an **existing** Android app of a Firebase project, through the Firebase Management API, with the connection [`google`](INTEGRATIONS.md#google-google). It creates nothing: no app, no key, no account. Create the Android app in the Firebase console first.
+
+| Parameter | Meaning |
+|---|---|
+| `projectId` | Required: the Firebase project (the project ID, not the name). |
+| `packageName` | Required: the Android package name of the app, for example `com.example.app`. Exactly one app of the project must carry it. |
+
+What the run does:
+
+1. **Enables the Firebase Management API** (`firebase.googleapis.com`) in the project (Service Usage API, `services/<api>:enable`, then waits for the operation; an API that is already on answers at once).
+2. **Lists the Android apps** of the project (`GET /v1beta1/projects/<project>/androidApps`, 100 per page, every page is read). A project with more than 20 pages is refused rather than guessed. Right after enabling, a 403 `SERVICE_DISABLED` is retried once after a short wait.
+3. **Picks the app** with the package name. **None** and **several** apps both refuse, with the reason in plain words.
+4. **Reads the config file** (`GET .../androidApps/<appId>/config`), decodes `configFileContents` from Base64 and checks that it is a JSON text whose client entries name the same package. The decoded file is the value.
+
+The entry is **read-only** (`readOnly`): nothing is created or revoked, the portal offers *read again* instead of *generate*. The provider has no revoke, so the revoke gate reports `no-revoke` and never calls the provider (the same as the random-value providers). The value does not expire through this provider (`expiresAt` is empty).
+
+**The checks after issuing** show value-free results: the file names the expected package; the Firebase API is enabled in the project; the file Firebase holds now equals the stored value (a changed file fails, a missing app or a failed read is a warning with the reason).
+
+**Not verified live.** The calls are built from Google's API reference and covered by tests with mocked answers; none has run against Firebase yet.
+
 ## Peecho via the browser (read-only)
 
 `peecho-api-keys-browser` reads the two API keys that Peecho shows in its dashboard (*Merchant API Key* and *Secret key*) with the [read-only recipe](RECIPES.md#reading-values-instead-of-creating-them-kind-read) `recipes/peecho-api-keys.yaml`. Peecho has no API and no button to create, replace or reveal these keys; they are fixed and only readable, so renewal means *read again* (for example after Peecho support changed the key by e-mail). Nothing is created or revoked, and the keys do not expire.

@@ -109,11 +109,12 @@ describe("Google", () => {
   it("has one card: the connection google, the API provider and the browser recipe of the Play service account", () => {
     const v = vendorById("google")!;
     expect(v.connections).toEqual(["google"]);
-    expect(v.providers).toEqual(["google-play-service-account-api"]);
+    expect(v.providers).toEqual(["google-play-service-account-api", "firebase-android-config-api"]);
     expect(v.recipes).toEqual(["google-play-service-account"]);
     expect(v.category).toBe("other");
     expect(vendorOfConnection("google")?.id).toBe("google");
     expect(vendorOfProvider("google-play-service-account-api")?.id).toBe("google");
+    expect(vendorOfProvider("firebase-android-config-api")?.id).toBe("google");
     expect(vendorOfProvider("google-play-service-account-browser")?.id).toBe("google");
     expect(vendorOfRecipe("google-play-service-account")?.id).toBe("google");
     expect(vendorById("google-play")).toBeUndefined();
