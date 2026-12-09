@@ -38,12 +38,18 @@ export class SecretValue {
   }
 }
 
-/** Ersetzt jeden bekannten Wert in einem Text durch ***. Fuer Protokolle und Fehlermeldungen. */
+/**
+ * The shape of a Google OAuth client secret. Masked in every text, even where the run does not know the value yet (a page outline
+ * or an error read while the secret is already on the screen).
+ */
+const GOOGLE_CLIENT_SECRET_SHAPE = /GOCSPX-[A-Za-z0-9_-]+/g;
+
+/** Ersetzt jeden bekannten Wert in einem Text durch ***. Fuer Protokolle und Fehlermeldungen. Ein Google-Client-Secret wird immer maskiert. */
 export function redact(text: string, secrets: Iterable<SecretValue | string>): string {
   let out = text;
   for (const s of secrets) {
     const v = typeof s === "string" ? s : s.reveal();
     if (v.length >= 4) out = out.split(v).join("***");
   }
-  return out;
+  return out.replace(GOOGLE_CLIENT_SECRET_SHAPE, "***");
 }

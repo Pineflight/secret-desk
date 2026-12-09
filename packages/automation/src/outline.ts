@@ -22,6 +22,12 @@ const SECRET_LIKE = /pass(?:word|wd|code|phrase)?|secret|token|otp|one-time|cred
 /** The same pattern as text, for the in-page script (it must skip such elements while it reads text). */
 export const SECRET_LIKE_SOURCE = SECRET_LIKE.source;
 
+/**
+ * A copy or clipboard control. Its label can carry the value it copies (a copy button holding a new secret), so the label never goes
+ * into the outline.
+ */
+const COPY_CONTROL = /copy|clipboard/i;
+
 const PEM_MARKER = /-{3,}\s*(?:BEGIN|END)[^-]*-{3,}/g;
 /** Three base64url segments separated by dots (a JWT or a similar signed token). */
 const JWT_LIKE = /[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g;
@@ -102,7 +108,8 @@ export function outlineLine(el: OutlineElement): string {
     if (href) parts.push(`href=${href}`);
     const title = attr(el.title);
     if (title) parts.push(`title="${title}"`);
-    const label = attr(el.label);
+    const copyControl = COPY_CONTROL.test(el.label ?? "") || COPY_CONTROL.test(el.name ?? "");
+    const label = copyControl ? undefined : attr(el.label);
     if (label) parts.push(`label="${label}"`);
     const placeholder = attr(el.placeholder);
     if (placeholder) parts.push(`placeholder="${placeholder}"`);

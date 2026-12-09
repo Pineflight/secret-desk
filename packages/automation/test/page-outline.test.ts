@@ -9,6 +9,14 @@ const page = (outline: OutlineElement[], over: Partial<PageDescription> = {}): P
 });
 
 describe("outlineLine", () => {
+  it("omits the label of a copy or clipboard control, which can carry the value it copies", () => {
+    const line = outlineLine({ tag: "button", label: "Copy to clipboard: GOCSPX-fakefakefakefakefake1234", classes: ["copy"] });
+    expect(line).toBe("button .copy");
+    expect(line).not.toMatch(/GOCSPX|Copy to clipboard|label=/);
+    expect(outlineLine({ tag: "button", name: "copy-value", label: "Save" })).toBe("button name=copy-value");
+    expect(outlineLine({ tag: "button", name: "save", label: "Save" })).toBe('button name=save label="Save"');
+  });
+
   it("shows tag, role, id, class and data attribute names, and the text of a button, never a data value", () => {
     const line = outlineLine({ tag: "button", role: "button", id: "save", classes: ["btn", "primary"], data: ["data-testid", "data-state"], text: "Save" });
     expect(line).toBe('button role=button #save .btn.primary [data-testid data-state] "Save"');
