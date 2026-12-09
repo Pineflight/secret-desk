@@ -83,7 +83,7 @@ export const VENDORS: readonly VendorDef[] = [
   vendor({ id: "vesselapi", label: "VesselAPI", category: "data", icon: "vesselapi", recipes: ["vesselapi-api-key"] }),
   vendor({ id: "app-store-connect", label: "App Store Connect", category: "other", icon: "appstore", recipes: ["app-store-connect-team-key", "app-store-connect-in-app-purchase-key"] }),
   vendor({ id: "apple-developer", label: "Apple Developer", category: "other", icon: "apple", recipes: ["apple-push-key", "apple-sign-in-key"] }),
-  vendor({ id: "google", label: "Google", category: "other", icon: "google", connections: ["google"], providers: ["google-play-service-account-api"], recipes: ["google-play-service-account"] }),
+  vendor({ id: "google", label: "Google", category: "other", icon: "google", connections: ["google"], providers: ["google-play-service-account-api", "google-service-account-api"], recipes: ["google-play-service-account"] }),
   vendor({ id: "peecho", label: "Peecho", category: "print", icon: "peecho", recipes: ["peecho-api-keys"] }),
 ];
 

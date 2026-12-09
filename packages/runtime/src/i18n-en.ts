@@ -13,6 +13,15 @@ import { VARIABLE_SOURCES } from "@secret-desk/core";
 import { createDefaultRegistry } from "@secret-desk/providers";
 
 const EXACT_ENTRIES: ReadonlyArray<readonly [string, string]> = [
+  ["accountId: 6 bis 30 Zeichen, Kleinbuchstaben, Ziffern und Bindestriche", "accountId: 6 to 30 characters, lowercase letters, digits and hyphens"],
+  ["displayName: 4 bis 30 Zeichen, Buchstaben, Ziffern, Leerzeichen und Bindestriche", "displayName: 4 to 30 characters, letters, digits, spaces and hyphens"],
+  ["Die angemeldete Person braucht im Projekt das Recht resourcemanager.projects.getIamPolicy (zum Beispiel Rolle Projekt-IAM-Administrator). Fuer projectRoles muss cloudresourcemanager.googleapis.com in enableApis stehen.", "The signed-in person needs the permission resourcemanager.projects.getIamPolicy in the project (for example role Project IAM Admin). For projectRoles, cloudresourcemanager.googleapis.com must be in enableApis."],
+  ["Die angemeldete Person braucht im Projekt das Recht resourcemanager.projects.setIamPolicy (zum Beispiel Rolle Projekt-IAM-Administrator).", "The signed-in person needs the permission resourcemanager.projects.setIamPolicy in the project (for example role Project IAM Admin)."],
+  ["secret-desk aktiviert die APIs, legt das Dienstkonto an, gibt ihm die Projekt-Rollen und erzeugt einen JSON-Schluessel.", "secret-desk enables the APIs, creates the service account, grants it the project roles and creates a JSON key."],
+  ["Keine Projekt-Rollen (projectRoles leer)", "No project roles (projectRoles empty)"],
+  ["Die Projekt-Rollen des Kontos sind gesetzt", "The project roles of the account are set"],
+  ["Dem Konto fehlen Projekt-Rollen", "The account lacks project roles"],
+  ["Ob der Dienst ihn annimmt, zeigt erst der erste Lauf mit dem Schluessel.", "Whether the service accepts it only shows on the first run with the key."],
   // Authorisation hook
   ["Die Berechtigungspruefung hat die Aktion nicht zugelassen.", "The authorization check did not allow the action."],
   ["Die Pruefung wird gerade bearbeitet oder ist schon erledigt.", "The review is being processed or is already done."],

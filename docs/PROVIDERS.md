@@ -16,6 +16,7 @@ Each provider supplies its own checks and review points. The *Verified* column s
 | `resend-api-key` | automatic | `resend` | **not verified** |
 | `grafana-service-account-token` | automatic | `grafana` (the stack token), `grafana-cloud` as the way around it (see below) | **not verified**; the service account by name and the Cloud API route are from memory, **not verified live** |
 | `grafana-access-policy-token` | automatic | `grafana-cloud` (a grafana.com token with `accesspolicies:write`; created by the guided sign-in, recipe `grafana-cloud-access-policy`) | from memory of the Cloud API, **not verified live** |
+| `google-service-account-api` | automatic | `google` (OAuth client of the Cloud console, signed in once; see [Google](INTEGRATIONS.md#google-google)) | not verified live (documentation read) |
 | `vapid-keypair` | automatic | none | locally (P-256 from `node:crypto`; derivation checked in tests) |
 | `android-upload-keystore` | automatic | none | locally (RSA 2048 PKCS12 via `node-forge`; reopened and checked before it is shown, tested against Java `keytool`) |
 | `revenuecat-secret-key` | manual (carries the discovery for variable sources) | `revenuecat` | API reference read (list endpoints, field names, permissions); public key prefixes **not verified** |
@@ -336,6 +337,33 @@ What one run does, in this order (everything that can be repeated first, the one
 **Failures are explained in plain words:** a 403 from the Service Usage, IAM or Play API names the role or permission that is missing, and a refused key creation names the organization policy `iam.disableServiceAccountKeyCreation` (a policy of the Cloud organization that blocks user-managed keys; an organization admin has to allow them for the project).
 
 **Not verified live.** The calls are built from Google's API reference and covered by tests with mocked answers; none has run against Google yet. Two points to watch in the first supervised run: whether the Play Developer API lets the user of a developer account create a service account's user and grants (the `users` and `grants` resources), and the exact permission names above. The first run is a human-supervised trial run, like the browser recipe's.
+
+## Google service account through the API (generic)
+
+`google-service-account-api` creates a service account for a workload with one JSON key, **through the Google APIs**, with the connection [`google`](INTEGRATIONS.md#google-google). It is the generic sibling of [`google-play-service-account-api`](#google-play-service-account-through-the-api): the same account and key flow, without the Play Console grant and without the RevenueCat hand-off.
+
+| Parameter | Meaning |
+|---|---|
+| `projectId` | Required: the Google Cloud project that owns the service account (the project ID, not the name). |
+| `accountId` | Service account ID, default `service-account`. The e-mail is `<id>@<projectId>.iam.gserviceaccount.com`. |
+| `displayName` | Name in the Cloud console, default `Service Account`. Only used when the account is created. |
+| `enableApis` | Optional: further APIs to enable, such as `cloudresourcemanager.googleapis.com`, comma-separated without spaces (at most 10). `iam.googleapis.com` is always enabled. |
+| `projectRoles` | Optional: project roles for the account, such as `roles/example.viewer`, comma-separated without spaces (at most 10). Needs `cloudresourcemanager.googleapis.com` in `enableApis`. |
+| `rotate` | `no` (default) or `confirmed`: see step 3. |
+| `serviceAccountEmailVariable` | Optional: inventory ID of a variable entry that receives the service account e-mail (not secret; same stage, with a target). |
+
+What one run does, in this order:
+
+1. **Enables the APIs** `iam.googleapis.com` and the optional `enableApis` (Service Usage API, then waits for each operation).
+2. **Creates the service account** or reuses it. Right after enabling, Google may answer 403 `SERVICE_DISABLED` for a short while: the run waits and tries again.
+3. **Refuses when the account already has a user-managed key**, unless `rotate: confirmed`. Nothing is created and no project role is changed.
+4. **Grants the project roles** (Resource Manager API): reads the project policy at version 3, adds the account as `serviceAccount:<email>` to each role where it is missing, and writes the policy back with its etag. Bindings that are already there, and conditional bindings, stay as they are. When Google reports a conflicting policy change (409), the run reads and writes again, up to five times. Nothing is written when every role is already held.
+5. **Creates one JSON key** (`TYPE_GOOGLE_CREDENTIALS_FILE`). Google returns it in this one answer; it is held in memory and goes to the review as the secret value. When the answer cannot be used, the key exists at Google: the run reports it as *issued but failed* with the key ID, and the revoke gate removes it.
+6. **Returns the service account e-mail** as a companion value for `serviceAccountEmailVariable`.
+
+Verify checks that the key file belongs to the account, that the key still exists at Google, and (when `projectRoles` is set) that the account still holds each role. Revoke deletes the key by its ID; a key that is already gone counts as revoked.
+
+Not verified live against Google. The project policy write-back is covered by tests with fixtures only.
 
 ## Peecho via the browser (read-only)
 
