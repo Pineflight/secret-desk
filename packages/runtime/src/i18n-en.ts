@@ -1104,6 +1104,7 @@ const PATTERN_ENTRIES: ReadonlyArray<PatternEntry> = [
   [/^Pflichtparameter (\S+) \((.*)\) fehlt\.$/s, "Required parameter $1 ($2) is missing."],
   [/^Parameter (\S+) \((.*)\): der Wert ist nicht erlaubt \(erlaubt: (.*)\)\.$/s, "Parameter $1 ($2): the value is not allowed (allowed: $3)."],
   [/^Parameter (\S+) \((.*)\): der Wert hat nicht das erwartete Format\.$/s, "Parameter $1 ($2): the value does not have the expected format."],
+  [/^Parameter (\S+) \((.*)\): hoechstens (\d+) Werte erlaubt\.$/s, "Parameter $1 ($2): at most $3 values are allowed."],
   [/^Parameter (\S+): "(.*)" hat nicht das erwartete Format$/s, "Parameter $1: \"$2\" does not have the expected format"],
   [/^Der Schluessel (\S+) ist eine feste Rezeptvariable und darf nicht als Parameter dienen$/, "The key $1 is a fixed recipe variable and cannot be a parameter"],
   [/^Parameter (\S+) ist doppelt deklariert$/, "Parameter $1 is declared twice"],
