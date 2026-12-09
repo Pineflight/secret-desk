@@ -376,8 +376,8 @@ Not verified live against Google. The project policy write-back is covered by te
 
 What the run does:
 
-1. **Enables the Firebase Management API** (`firebase.googleapis.com`) in the project (Service Usage API, `services/<api>:enable`, then waits for the operation; an API that is already on answers at once).
-2. **Lists the Android apps** of the project (`GET /v1beta1/projects/<project>/androidApps`, 100 per page, every page is read). A project with more than 20 pages is refused rather than guessed. Right after enabling, a 403 `SERVICE_DISABLED` is retried once after a short wait.
+1. **Enables the Firebase Management API** (`firebase.googleapis.com`) in the project (Service Usage API, `services/<api>:enable`, then waits for the operation; an API that is already on answers at once). This switch is the only change the run makes in the project; it creates no credential.
+2. **Lists the Android apps** of the project (`GET /v1beta1/projects/<project>/androidApps`, 100 per page, every page is read). A project with more than 20 pages is refused rather than guessed. Right after enabling, Google may answer 403 `SERVICE_DISABLED` for a short while: the run waits and tries again (six tries in total, five seconds apart).
 3. **Picks the app** with the package name. **None** and **several** apps both refuse, with the reason in plain words.
 4. **Reads the config file** (`GET .../androidApps/<appId>/config`), decodes `configFileContents` from Base64 and checks that it is a JSON text whose client entries name the same package. The decoded file is the value.
 
