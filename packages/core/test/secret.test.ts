@@ -19,4 +19,9 @@ describe("SecretValue", () => {
     expect(redact("Fehler mit geheim-123456 im Text", [s])).toBe("Fehler mit *** im Text");
     expect(redact("kurz abc", ["abc"])).toBe("kurz abc");
   });
+  it("redact masks a Google client secret by its shape, even when no value is known", () => {
+    const shaped = `${"GOCSPX"}-${"fakefakefakefakefake1234"}`;
+    expect(redact(`Copy to clipboard: ${shaped} am Ende`, [])).toBe("Copy to clipboard: *** am Ende");
+    expect(redact(`${shaped}`, [s])).not.toContain("GOCSPX");
+  });
 });

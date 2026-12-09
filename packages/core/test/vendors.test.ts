@@ -110,7 +110,7 @@ describe("Google", () => {
     const v = vendorById("google")!;
     expect(v.connections).toEqual(["google"]);
     expect(v.providers).toEqual(["google-play-service-account-api", "google-service-account-api", "firebase-android-config-api"]);
-    expect(v.recipes).toEqual(["google-play-service-account"]);
+    expect(v.recipes).toEqual(["google-oauth-web-client", "google-play-service-account"]);
     expect(v.category).toBe("other");
     expect(vendorOfConnection("google")?.id).toBe("google");
     expect(vendorOfProvider("google-play-service-account-api")?.id).toBe("google");

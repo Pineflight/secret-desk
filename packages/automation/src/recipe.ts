@@ -111,16 +111,9 @@ export function whenVars(when: When): string[] {
 
 const VarName = z.string().regex(/^[a-z][A-Za-z0-9]{0,30}$/, "Schluessel aus Buchstaben und Ziffern, beginnt mit einem Kleinbuchstaben (hoechstens 31 Zeichen)");
 
-const stepVariants = {
-  goto: z.object({ goto: z.string().min(1), when: When }).strict(),
-  /**
-   * Reads the address from the `href` of the element and opens it, under the same host rules as `goto` (a link whose address
-   * differs per account, for example one that carries a numeric id). Fails closed when the element or its `href` is missing or the
-   * address leaves the allowed hosts.
-   */
-  follow: z.object({ follow: withSelector({}), when: When }).strict(),
+/** The steps a `foreach` block may hold (and the ordinary steps of the same kinds). */
+const simpleSteps = {
   fill: z.object({ fill: withSelector({ value: z.string() }), each: Each, when: When }).strict(),
-  select: z.object({ select: withSelector({ value: z.string().min(1) }), each: Each, when: When }).strict(),
   check: z.object({ check: withSelector({ checked: z.boolean().default(true) }), each: Each, when: When }).strict(),
   click: z
     .object({
@@ -178,6 +171,18 @@ const stepVariants = {
       when: When,
     })
     .strict(),
+};
+
+const stepVariants = {
+  goto: z.object({ goto: z.string().min(1), when: When }).strict(),
+  /**
+   * Reads the address from the `href` of the element and opens it, under the same host rules as `goto` (a link whose address
+   * differs per account, for example one that carries a numeric id). Fails closed when the element or its `href` is missing or the
+   * address leaves the allowed hosts.
+   */
+  follow: z.object({ follow: withSelector({}), when: When }).strict(),
+  select: z.object({ select: withSelector({ value: z.string().min(1) }), each: Each, when: When }).strict(),
+  ...simpleSteps,
   pause: z
     .object({
       pause: z.object({ human: z.string().min(1), until: ConditionSchema }).strict(),
@@ -225,6 +230,28 @@ const stepVariants = {
       }).superRefine((v, ctx) => {
         if (v.createdName !== undefined && !v.createsToken) ctx.addIssue({ code: "custom", message: "createdName belongs to createsToken: true only" });
       }),
+      when: When,
+    })
+    .strict(),
+  /**
+   * Runs the nested steps once per element of a list parameter (declared with `list: true`), one element after the other, so a recipe can
+   * interleave "add a row" and "fill the row" per element ({{item}}). The nested steps are click, fill, check, press or waitFor, each
+   * with an optional `when` that may name {{item}} (evaluated per element); they never create anything and are no dry-run stop.
+   */
+  foreach: z
+    .object({
+      foreach: z
+        .object({
+          list: z.string().regex(/^[a-z][A-Za-z0-9]{0,30}$/, "Name of a parameter declared with list: true"),
+          steps: z.array(z.union([simpleSteps.click, simpleSteps.fill, simpleSteps.check, simpleSteps.press, simpleSteps.waitFor])).min(1).max(8),
+        })
+        .strict()
+        .superRefine((f, ctx) => {
+          f.steps.forEach((n, i) => {
+            if ("each" in n && n.each) ctx.addIssue({ code: "custom", path: ["steps", i, "each"], message: "A foreach step holds no each" });
+            if (isCreating(n) || ("click" in n && n.click.stopsDryRun)) ctx.addIssue({ code: "custom", path: ["steps", i], message: "A foreach step must not create anything or stop a dry run" });
+          });
+        }),
       when: When,
     })
     .strict(),
@@ -372,6 +399,11 @@ export const RecipeParamSchema = z
     aliases: z.record(z.string().min(1), z.string().min(1)).optional(),
     default: z.string().optional(),
     help: z.string().min(1).optional(),
+    /**
+     * The value is a comma separated list (for example redirect URIs). `pattern` and `options` then apply to every element. A step with
+     * `each: <key>` runs once per element ({{item}}); the variables {{<key>Count}} and {{<key>Next}} (count + 1) are available.
+     */
+    list: z.boolean().optional(),
   })
   .strict()
   .superRefine((p, ctx) => {
@@ -388,8 +420,20 @@ export const RecipeParamSchema = z
   });
 export type RecipeParam = z.infer<typeof RecipeParamSchema>;
 
+/** Most elements a list parameter may hold: a longer list is a mistake (or a paste error), not a use case. */
+export const LIST_PARAM_MAX = 10;
+
 /** Why `value` is not allowed for the parameter (pattern/options), or undefined. Does not look at required. */
-export function paramValueProblem(p: Pick<RecipeParam, "pattern" | "options">, value: string): string | undefined {
+export function paramValueProblem(p: Pick<RecipeParam, "pattern" | "options"> & { list?: boolean | undefined }, value: string): string | undefined {
+  if (p.list) {
+    const elements = value.split(",").map((e) => e.trim());
+    if (elements.length > LIST_PARAM_MAX) return `hat mehr als ${LIST_PARAM_MAX} Eintraege`;
+    for (const e of elements) {
+      const problem = e === "" ? "hat nicht das erwartete Format" : paramValueProblem({ ...(p.pattern !== undefined ? { pattern: p.pattern } : {}), ...(p.options ? { options: p.options } : {}) }, e);
+      if (problem) return problem;
+    }
+    return undefined;
+  }
   if (p.options && !p.options.includes(value)) return `ist nicht erlaubt (erlaubt: ${p.options.join(", ")})`;
   if (p.pattern !== undefined && !new RegExp(p.pattern).test(value)) return "hat nicht das erwartete Format";
   return undefined;
@@ -490,6 +534,8 @@ export const RecipeSchema = z
       .strict()
       .optional(),
     steps: z.array(StepSchema).min(1),
+    /** Window size the page is rendered at (a console that switches to a narrow layout below some width). Best effort: a driver that cannot resize ignores it. */
+    viewport: z.object({ width: z.number().int().min(320).max(3840), height: z.number().int().min(320).max(2400) }).strict().optional(),
     /**
      * `create` (default): the recipe creates a token at the provider (one click carries `createsToken: true`) and reads it once.
      * `read`: the recipe only reads values the provider already shows (keys that cannot be created or rotated through the
@@ -533,6 +579,10 @@ export const RecipeSchema = z
     for (const p of r.params) {
       known.add(p.key);
       if (p.aliases) known.add(`${p.key}Pattern`);
+      if (p.list) {
+        known.add(`${p.key}Count`);
+        known.add(`${p.key}Next`);
+      }
     }
     const checkText = (value: unknown, path: (string | number)[]): void => {
       for (const text of stringsOf(value)) {
@@ -557,6 +607,12 @@ export const RecipeSchema = z
     const check = (steps: Step[], base: string): void =>
       steps.forEach((step, i) => {
         checkText(step, [base, i]);
+        if ("foreach" in step) {
+          if (!r.params.some((p) => p.key === step.foreach.list && p.list)) ctx.addIssue({ code: "custom", path: [base, i, "foreach", "list"], message: `foreach names ${step.foreach.list}, which is not a parameter declared with list: true` });
+          step.foreach.steps.forEach((n, j) => {
+            if ("when" in n) for (const v of whenVars(n.when)) if (!whenKnown.has(v)) ctx.addIssue({ code: "custom", path: [base, i, "foreach", "steps", j, "when", "var"], message: `Unbekannte Variable ${v}` });
+          });
+        }
         if ("when" in step) for (const v of whenVars(step.when)) if (!whenKnown.has(v)) ctx.addIssue({ code: "custom", path: [base, i, "when", "var"], message: `Unbekannte Variable ${v}` });
         if ("goto" in step) gotoProblem(step.goto, allHostsOf(r)).forEach((message) => ctx.addIssue({ code: "custom", path: [base, i, "goto"], message }));
       });

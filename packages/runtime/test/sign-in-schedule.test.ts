@@ -23,6 +23,8 @@ function driverFor(w: World): FakeDriver {
       const host = new URL(e.key).hostname;
       w.opened.push(host);
       drv.url = w.signedIn[host] ? `https://${host}/${host.endsWith("peecho.com") ? "dashboard/orders" : "home"}` : `https://${host}/login`;
+      // Signed out, Google sends the browser to its own sign-in host (the Google recipes expect a console page).
+      if (host === "console.cloud.google.com" && !w.signedIn[host]) drv.url = "https://accounts.google.com/v3/signin/identifier";
       if (w.signedIn[host]) {
         // Whatever the recipe expects after sign-in: make every plausible condition true.
         drv.pageText.add("signed in");
