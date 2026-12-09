@@ -1,0 +1,253 @@
+# STATUS: NOT live-verified as a whole. Facts read live in the Cloud console on 2026-12-03 (English UI): client list rows, the client page (Name, Authorized JavaScript origins and Authorized redirect URIs sections, "Add URI" buttons, "URIs N" inputs, Save/Cancel), the "Information and summary" side panel (Client secrets, "Add client secret", the copy button whose aria-label carries the new secret), the create page. NOT verified: typing into a new URI field, the Save click and its result, Add secret and the copy button after it, the create path end to end. The first run is a supervised dry run (see docs/RECIPES.md).
+# Does two things for a Google OAuth 2.0 Web application client (Google Auth Platform, Clients), both from the same parameters:
+#  1. ENSURE the Authorized redirect URIs (parameter redirectUris, the single source: staging, live and local callback). Missing URIs are added; nothing is removed (an existing extra URI
+#     with pruneRedirectUris=yes ends the run as unsupported: removing rows is not automated yet). Save is clicked only when the form is dirty (the Save button is enabled), so a client that is
+#     already right is left alone. Google applies a change after 5 minutes up to a few hours. Skip with ensureRedirectUris=no (the dry run of the secret part uses that).
+#  2. ADD a client secret and hand it to the portal. The secret is shown once in the side panel dialog; the recipe reads it from the aria-label of the copy button
+#     ("Copy to clipboard: GOCSPX-..."), never logs it and takes the evidence screenshot BEFORE the dialog opens; the shot after the capture masks the whole dialog.
+# The client is created (Web application, name, redirect URIs) when it does not exist; Google then shows its first secret in the "OAuth client created" dialog.
+# Google allows two enabled secrets per client: with two the run ends as unsupported and nothing is created. Disabling the OLD secret is a separate follow-up (docs/RECIPES.md): the portal's
+# revoke hook belongs to the NEW value, so it needs its own confirmed action after the new value is stored in GitHub.
+# The client ID (public) goes to the variable entry named by clientIdVariable. The client page's "Delete" button is never clicked.
+# Sign-in: guided in the portal (login.form, SD-148): Google account, password and the 2-step code are typed in the portal, not in the browser window.
+# Interface language: English; other languages are not covered. The window is set to 1280x900 (the console switches to a narrow layout below that).
+id: google-oauth-web-client
+label: Google OAuth web client secret
+host: console.cloud.google.com
+allowHosts: [accounts.google.com]
+viewport: { width: 1280, height: 900 }
+params:
+  - key: projectId
+    label: Google-Cloud-Projekt-ID
+    labelEn: Google Cloud project ID
+    pattern: "^[a-z][a-z0-9-]{4,28}[a-z0-9]$"
+    help: "Project ID (not the name) of the Google Cloud project that owns the OAuth client."
+  - key: clientName
+    label: Name des OAuth-Clients
+    labelEn: OAuth client name
+    pattern: "^[A-Za-z0-9][A-Za-z0-9 ()._-]{0,59}$"
+    help: "Name of the Web application client. The client is opened when it exists and created when it does not."
+  - key: redirectUris
+    label: Redirect-URIs (kommagetrennt)
+    labelEn: Redirect URIs (comma separated)
+    list: true
+    pattern: "^https?://[A-Za-z0-9.:-]+/auth/v1/callback$"
+    help: "The single source for the Authorized redirect URIs (staging, live, local): used to create the client and to ensure an existing one. Google applies a change after 5 minutes up to a few hours."
+  - key: ensureRedirectUris
+    label: Redirect-URIs abgleichen
+    labelEn: Ensure the redirect URIs
+    options: ["yes", "no"]
+    default: "yes"
+    help: "yes: add the missing URIs to an existing client and save. no: leave them alone."
+  - key: pruneRedirectUris
+    label: Zusaetzliche Redirect-URIs entfernen
+    labelEn: Remove extra redirect URIs
+    options: ["no", "yes"]
+    default: "no"
+    help: "yes: the run stops as unsupported when the client has URIs that are not in the list (removing them is not automated yet)."
+  - key: clientIdVariable
+    label: Variable fuer die Client-ID
+    labelEn: Variable for the client ID
+    pattern: "^[a-z0-9][a-z0-9-]*$"
+    help: "Inventory id of the variable entry that receives the client ID (not secret), for example var-google-oauth-client-id-app. Must exist, same stage, with a target."
+login:
+  # Signed in = a page of the Cloud console. Signed out, Google redirects to accounts.google.com, which is not the console host.
+  expect: { url: "^https://console\\.cloud\\.google\\.com/(?!.*(signin|freetrial))" }
+  # Guided sign-in (SD-148): the human types the Google account, password and the 2-step code in the portal; the recipe browser signs in
+  # itself and keeps the session in its persistent profile (~/.secret-desk/browser-profile), so the sign-in survives later runs. Nothing is stored.
+  # NOT VERIFIED live: every selector is a best guess from Google's identifier-first layout (it is the same one the built-in "Sign in with Google" flow in idp.ts uses).
+  # Google may refuse a browser it takes for automated ("This browser or app may not be secure"): that is reported by the failure list below, and the
+  # fallback is the OAuth connection of the Google card (Einrichten, Desktop client), which needs no browser sign-in at all.
+  form:
+    start: "https://console.cloud.google.com/"
+    home: "https://console.cloud.google.com/home/dashboard"
+    steps:
+      - waitFor: { visible: { css: 'input[type="email"]:visible', first: true }, timeoutSeconds: 30 }
+      - fill: { css: 'input[type="email"]:visible', first: true, value: "{{login.username}}" }
+      - press: { css: 'input[type="email"]:visible', first: true, key: "Enter" }
+      - waitFor: { visible: { css: 'input[type="password"]:visible', first: true }, timeoutSeconds: 30 }
+      - fill: { css: 'input[type="password"]:visible', first: true, value: "{{login.password}}" }
+      - press: { css: 'input[type="password"]:visible', first: true, key: "Enter" }
+    # The 2-step verification code (authenticator app, or the code Google sends by text message).
+    mfa:
+      detect: { visible: { css: 'input[name="totpPin"]:visible, input[name="Pin"]:visible, input[autocomplete="one-time-code"]:visible', first: true } }
+      field: { css: 'input[name="totpPin"]:visible, input[name="Pin"]:visible, input[autocomplete="one-time-code"]:visible', first: true }
+      submit: { css: '#totpNext button, #idvPreregisteredPhoneNext button, #idvanyphonecollectNext button, button[type="submit"]:visible', first: true }
+    # The prompt on the phone ("Check your phone", with a number to tap): the portal shows the instruction and waits.
+    approval:
+      detect:
+        any:
+          - { text: "Check your phone" }
+          - { text: "Check your device" }
+      message: Bestaetige die Anmeldung auf deinem Telefon (Google-Aufforderung) und tippe gegebenenfalls die angezeigte Zahl. Das Portal wartet.
+      messageEn: Approve the sign-in on your phone (Google prompt) and tap the number if one is shown. The portal waits.
+      number: { css: "[data-number], .fWWlmf", first: true }
+    # Pages between the password and the code that need one click. NOT VERIFIED.
+    prompts:
+      # The chooser of the 2-step methods: take the authenticator code (challenge type 6).
+      - detect: { text: "Choose how you want to sign in" }
+        click: { css: '[data-challengetype="6"], li:has-text("Authenticator"), div[role="link"]:has-text("Authenticator")', first: true }
+      # A passkey is offered: take another way (leads to the chooser above).
+      - detect: { text: "Use your passkey to confirm" }
+        click: { role: button, name: "/^Try another way$/i", first: true }
+      # The offer to create a passkey.
+      - detect: { text: "Simplify your sign-in" }
+        click: { role: button, name: "/^Not now$/i", first: true }
+    resultSeconds: 300
+    captcha:
+      detect:
+        any:
+          - { visible: { css: 'input[name="ca"], img[src*="captcha"]', first: true } }
+          - { text: "Type the text you hear or see" }
+      message: Google zeigt eine Sicherheitspruefung (CAPTCHA), die das Portal nicht loest. Bitte spaeter erneut versuchen oder die OAuth-Verbindung der Google-Karte nutzen (Einrichten).
+      messageEn: Google shows a security check (CAPTCHA) the portal cannot solve. Try again later, or use the OAuth connection of the Google card (Set up).
+    failure:
+      - detect: { text: "This browser or app may not be secure" }
+        message: Google blockiert diese Anmeldung ("Dieser Browser oder diese App ist moeglicherweise nicht sicher"). Wahrscheinliche Ursache - Google haelt den Browser des Portals fuer automatisiert. Stattdessen die Google-Verbindung per OAuth nutzen (Karte Google, Einrichten, Desktop-Client), sie braucht keine Browser-Anmeldung.
+        messageEn: Google blocks this sign-in ("This browser or app may not be secure"). Likely cause - Google takes the portal's browser for an automated one. Use the OAuth connection instead (Google card, Set up, Desktop client); it needs no browser sign-in.
+      - detect: { text: "Couldn't sign you in" }
+        message: Google hat die Anmeldung abgelehnt ("Couldn't sign you in"). Wahrscheinliche Ursache - Google haelt den Browser fuer unsicher oder das Konto ist gesperrt. Die OAuth-Verbindung der Google-Karte nutzen.
+        messageEn: Google refused the sign-in ("Couldn't sign you in"). Likely cause - Google considers the browser unsafe or the account is locked. Use the OAuth connection of the Google card.
+      - detect: { text: "Wrong password" }
+        message: Google hat das Passwort abgelehnt.
+        messageEn: Google rejected the password.
+      - detect: { text: "Couldn't find your Google Account" }
+        message: Google kennt diese E-Mail-Adresse nicht.
+        messageEn: Google does not know this email address.
+      - detect: { text: "Too many failed attempts" }
+        message: Google hat die Anmeldung wegen zu vieler Versuche gesperrt. Spaeter erneut versuchen.
+        messageEn: Google blocked the sign-in after too many attempts. Try again later.
+  message: Bei Google anmelden (Konto, Passwort, 2-Faktor-Code), bis die Cloud-Konsole geladen ist.
+steps:
+  # --- 1. Find the client (the list needs a few seconds to render). ---
+  - goto: "https://console.cloud.google.com/auth/clients?project={{projectId}}"
+  - waitFor:
+      any:
+        - { visible: { css: 'a[href*="/auth/clients/"]', first: true } }
+        - { visible: { css: ':text-matches("(Create client|No OAuth clients|No rows to display)")', first: true } }
+      timeoutSeconds: 120
+  - set: { var: clientFound, value: "yes" }
+    when: { visible: { css: 'a[href*="/auth/clients/"]:has-text("{{clientName}}")', first: true } }
+  - set: { var: clientMissing, value: "yes" }
+    when: { absent: { css: 'a[href*="/auth/clients/"]:has-text("{{clientName}}")', first: true } }
+  - follow: { css: 'a[href*="/auth/clients/"]:has-text("{{clientName}}")', first: true }
+    when: { var: clientFound, equals: "yes" }
+  - waitFor: { visible: { css: 'button[aria-label="Information and summary"]', first: true }, timeoutSeconds: 120 }
+    when: { var: clientFound, equals: "yes" }
+  # --- 1b. Look at the secrets panel first (read only) so that a client with two enabled secrets stops the run before anything is saved. ---
+  - click: { css: 'button[aria-label="Information and summary"]', first: true }
+    when: { var: clientFound, equals: "yes" }
+  - waitFor: { visible: { css: '[role=dialog]:has-text("Client secrets")', first: true }, timeoutSeconds: 60 }
+    when: { var: clientFound, equals: "yes" }
+  # Google allows two enabled secrets per client: with two the button is disabled, nothing is created.
+  - fail: "This client already has two enabled secrets, so Google will not add a third. Nothing was created or changed. Disable the old secret in the console (Information and summary, Client secrets, Disable) after you checked that nothing uses it, then run again."
+    unsupported: true
+    when:
+      all:
+        - { var: clientFound, equals: "yes" }
+        - { visible: { css: 'button[aria-label="Add client secret"]:is([disabled], [aria-disabled="true"])', first: true } }
+  - click: { css: 'button[aria-label="Close"]', first: true }
+    when: { var: clientFound, equals: "yes" }
+  - waitFor: { hidden: { css: '[role=dialog]:has-text("Client secrets")', first: true }, timeoutSeconds: 30 }
+    when: { var: clientFound, equals: "yes" }
+  # --- 2. Ensure the redirect URIs of the existing client (the second "Add URI" button belongs to them, the first to the JavaScript origins). ---
+  - waitFor: { visible: { css: 'button[aria-label="Add URI"]', first: true }, timeoutSeconds: 60 }
+    when:
+      all:
+        - { var: clientFound, equals: "yes" }
+        - { var: ensureRedirectUris, equals: "yes" }
+  # Per URI: a row is added only when no input holds the URI yet; the new empty input is focused and gets the value.
+  - foreach:
+      list: redirectUris
+      steps:
+        - click: { css: 'button[aria-label="Add URI"] >> nth=1' }
+          when: { absent: { css: 'input[value="{{item}}"]' } }
+        - fill: { css: "input:focus", first: true, value: "{{item}}" }
+          when: { absent: { css: 'input[value="{{item}}"]' } }
+    when:
+      all:
+        - { var: clientFound, equals: "yes" }
+        - { var: ensureRedirectUris, equals: "yes" }
+  # One row too many (below the redirect heading) means the client holds URIs that are not in the list.
+  - fail: "The client has redirect URIs that are not in the list, and removing them is not automated. Nothing was changed. Remove them in the console (Authorized redirect URIs, Delete item) or leave pruneRedirectUris at no."
+    unsupported: true
+    when:
+      all:
+        - { var: pruneRedirectUris, equals: "yes" }
+        - { visible: { css: 'input[aria-label="URIs {{redirectUrisNext}}"]:below(:text-is("Authorized redirect URIs"))', first: true } }
+  # Save only a changed form (the button is enabled then). The dry run stops here.
+  - click: { css: 'button:not([disabled]):text-is("Save")', first: true, stopsDryRun: true }
+    when:
+      all:
+        - { var: clientFound, equals: "yes" }
+        - { var: ensureRedirectUris, equals: "yes" }
+        - { visible: { css: 'button:not([disabled]):text-is("Save")', first: true } }
+  - waitFor:
+      any:
+        - { text: "saved" }
+        - { hidden: { css: 'button:not([disabled]):text-is("Save")' } }
+      timeoutSeconds: 30
+    when:
+      all:
+        - { var: clientFound, equals: "yes" }
+        - { var: ensureRedirectUris, equals: "yes" }
+  # --- 3. Add a secret to the existing client (side panel "Information and summary"). ---
+  # The evidence screenshot is taken BEFORE the panel that shows the secret opens.
+  - screenshot: form-before
+    when: { var: clientFound, equals: "yes" }
+  - click: { css: 'button[aria-label="Information and summary"]', first: true }
+    when: { var: clientFound, equals: "yes" }
+  - waitFor: { visible: { css: '[role=dialog]:has-text("Client secrets")', first: true }, timeoutSeconds: 60 }
+    when: { var: clientFound, equals: "yes" }
+  - click: { css: 'button[aria-label="Add client secret"]', first: true, createsToken: true, createdName: "{{clientName}} secret" }
+    when: { var: clientFound, equals: "yes" }
+  # --- 3b. The client is absent: create it (Web application, name, redirect URIs). ---
+  - goto: "https://console.cloud.google.com/auth/clients/create?project={{projectId}}"
+    when: { var: clientMissing, equals: "yes" }
+  - waitFor: { visible: { role: combobox, first: true }, timeoutSeconds: 120 }
+    when: { var: clientMissing, equals: "yes" }
+  # The cookie banner's Hide button can cover the Create button.
+  - click: { role: button, name: "Hide", exact: true, optional: true, timeoutSeconds: 5 }
+    when: { var: clientMissing, equals: "yes" }
+  - click: { role: combobox, first: true }
+    when: { var: clientMissing, equals: "yes" }
+  - click: { role: option, name: "Web application", first: true }
+    when: { var: clientMissing, equals: "yes" }
+  - fill: { label: "/^Name/", value: "{{clientName}}", first: true }
+    when: { var: clientMissing, equals: "yes" }
+  - foreach:
+      list: redirectUris
+      steps:
+        - click: { css: 'button[aria-label="Add URI"] >> nth=1' }
+        - fill: { css: "input:focus", first: true, value: "{{item}}" }
+    when: { var: clientMissing, equals: "yes" }
+  - screenshot: form-before-create
+    when: { var: clientMissing, equals: "yes" }
+  # Creating the client creates its first secret, which the "OAuth client created" dialog shows once.
+  - click: { role: button, name: "Create", exact: true, first: true, createsToken: true, createdName: "{{clientName}}" }
+    when: { var: clientMissing, equals: "yes" }
+  # --- 4. Both paths end with the panel or dialog that shows the new secret. ---
+  - waitFor:
+      any:
+        - { visible: { css: 'button[aria-label^="Copy to clipboard: GOCSPX-"]', first: true } }
+        - { visible: { css: '[role=dialog] :text-matches("^GOCSPX-[A-Za-z0-9_-]{20,}$")', first: true } }
+      timeoutSeconds: 60
+capture:
+  token:
+    # The copy button carries the whole value in its aria-label; the visible text node is not a reliable source.
+    find: { css: 'button[aria-label^="Copy to clipboard: GOCSPX-"]', first: true }
+    attribute: aria-label
+    alternatives:
+      - find: { css: '[role=dialog] :text-matches("^GOCSPX-[A-Za-z0-9_-]{20,}$")', first: true }
+    pattern: "^(?:Copy to clipboard: )?(GOCSPX-[A-Za-z0-9_-]+)$"
+    timeoutSeconds: 30
+  companions:
+    clientId:
+      find: { css: '[role=dialog] :text-matches("^[0-9]+-[a-z0-9]+\\.apps\\.googleusercontent\\.com$")', first: true }
+      pattern: "^([0-9]+-[a-z0-9]+\\.apps\\.googleusercontent\\.com)$"
+      entryParam: clientIdVariable
+      kind: variable
+# The shot after the capture hides the whole dialog (the secret is also in plain text there).
+mask:
+  - { css: '[role=dialog]' }
+  - { css: 'button[aria-label^="Copy to clipboard:"]' }

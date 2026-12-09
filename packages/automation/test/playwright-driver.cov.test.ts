@@ -69,6 +69,7 @@ function fakeBrowser(state: Partial<LocatorState> = {}, existingPage = false) {
     url: vi.fn(() => "https://example.test/page"),
     keyboard: { press: vi.fn(async (k: string) => void log.push(`keyboard.press(${k})`)) },
     screenshot: vi.fn(async (_o: unknown) => Buffer.from("PNG")),
+    setViewportSize: vi.fn(async (_size: unknown) => undefined),
   };
   const context = {
     setDefaultTimeout: vi.fn(),
@@ -129,6 +130,16 @@ describe("PlaywrightDriver local launch", () => {
     await driver.goto("https://example.test/");
     expect(page.goto).toHaveBeenCalledWith("https://example.test/", { waitUntil: "domcontentloaded" });
   });
+  it("resizes the page when a recipe asks for a window size, and ignores a page that refuses", async () => {
+    const { driver, page } = await opened({}, true, {});
+    await driver.setViewport(1280, 900);
+    expect(page.setViewportSize).toHaveBeenCalledWith({ width: 1280, height: 900 });
+    page.setViewportSize.mockRejectedValueOnce(new Error("refused"));
+    await expect(driver.setViewport(800, 600)).resolves.toBeUndefined();
+    const closed = new PlaywrightDriver({});
+    await expect(closed.setViewport(1, 1)).resolves.toBeUndefined();
+  });
+
   it("uses the default profile folder, default timeout and headless mode on request, and opens a page when there is none", async () => {
     const b = fakeBrowser();
     launchPersistentContext.mockResolvedValue(b.context);

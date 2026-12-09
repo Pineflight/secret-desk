@@ -158,6 +158,12 @@ export function recipeParamVars(recipe: Pick<Recipe, "params">, params: Record<s
 export function withAliasVars(recipe: Pick<Recipe, "params">, vars: Vars): Vars {
   const out: Vars = { ...vars };
   for (const p of recipe.params) {
+    // A list parameter (comma separated) also gives `<key>Count` and `<key>Next` (count + 1), for "is there one row too many" checks.
+    if (p.list) {
+      const n = (vars[p.key] ?? "").split(",").filter((x) => x.trim() !== "").length;
+      out[`${p.key}Count`] = String(n);
+      out[`${p.key}Next`] = String(n + 1);
+    }
     if (!p.aliases) continue;
     const value = (vars[p.key] ?? "").trim();
     const source = Object.hasOwn(p.aliases, value) ? p.aliases[value] : undefined;
@@ -183,6 +189,7 @@ function describeStep(step: Step): string {
   if ("download" in step) return `download ${describeSelector(pickSelector(step.download))}`;
   if ("confirmAccess" in step) return `confirmAccess ${step.confirmAccess.flow}`;
   if ("set" in step) return `set ${step.set.var}`;
+  if ("foreach" in step) return `foreach ${step.foreach.list}`;
   if ("fail" in step) return "fail";
   return `screenshot ${step.screenshot}`;
 }
@@ -299,19 +306,32 @@ class Runner {
     return false;
   }
 
+  /** Runs the nested steps of a `foreach` once per list element, in order; each nested `when` is looked at with {{item}} set. */
+  async #foreach(spec: Extract<Step, { foreach: unknown }>["foreach"]): Promise<void> {
+    const items = (this.vars[spec.list] ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+    for (const item of items) {
+      const vars = { ...this.vars, item };
+      for (const nested of spec.steps) {
+        this.#aborted();
+        if ("when" in nested && nested.when && !(await this.#whenHolds(nested.when, vars))) continue;
+        await this.#run(nested, vars);
+      }
+    }
+  }
+
   /** Evaluates the `when` of a step now: a variable check, an element that is (or becomes within the timeout) visible, or all of them. */
-  async #whenHolds(when: NonNullable<When>): Promise<boolean> {
+  async #whenHolds(when: NonNullable<When>, vars: Vars = this.vars): Promise<boolean> {
     if ("all" in when) {
-      for (const one of when.all) if (!(await this.#whenHolds(one))) return false;
+      for (const one of when.all) if (!(await this.#whenHolds(one, vars))) return false;
       return true;
     }
     if ("var" in when) {
-      const value = (this.vars[when.var] ?? "").trim();
+      const value = (vars[when.var] ?? "").trim();
       return when.equals !== undefined ? value === when.equals : value !== when.notEquals;
     }
     const waitMs = (when.timeoutSeconds ?? 0) * 1000;
     if ("absent" in when) {
-      const sel = pickSelector(renderValue(when.absent, this.vars));
+      const sel = pickSelector(renderValue(when.absent, vars));
       if (waitMs <= 0) return !(await this.driver.isVisible(sel).catch(() => false));
       try {
         await this.driver.waitFor({ visible: sel }, waitMs, this.options.signal);
@@ -321,7 +341,7 @@ class Runner {
         throw err;
       }
     }
-    const sel = pickSelector(renderValue(when.visible, this.vars));
+    const sel = pickSelector(renderValue(when.visible, vars));
     if (waitMs <= 0) return this.driver.isVisible(sel).catch(() => false);
     try {
       await this.driver.waitFor({ visible: sel }, waitMs, this.options.signal);
@@ -431,6 +451,7 @@ class Runner {
     if ("fill" in step) return this.driver.fill(pickSelector(renderValue(step.fill, vars)), renderValue(step.fill.value, vars));
     if ("select" in step) return this.driver.select(pickSelector(renderValue(step.select, vars)), renderValue(step.select.value, vars));
     if ("check" in step) return this.driver.check(pickSelector(renderValue(step.check, vars)), step.check.checked);
+    if ("foreach" in step) return this.#foreach(step.foreach);
     if ("press" in step) {
       const sel = pickSelector(renderValue(step.press, vars));
       return this.driver.press(step.press.key, Object.keys(sel).length ? sel : undefined);
@@ -594,10 +615,16 @@ class Runner {
   }
 }
 
+/** Sets the window size a recipe asks for (`viewport`), for a driver that can resize. */
+async function sizeWindow(recipe: Recipe, driver: BrowserDriver): Promise<void> {
+  if (recipe.viewport) await driver.setViewport?.(recipe.viewport.width, recipe.viewport.height);
+}
+
 /** Rezept bis vor den ersten createsToken-Schritt ausfuehren (Probelauf). Erzeugt nichts. */
 export async function dryRunRecipe(recipe: Recipe, vars: Vars, driver: BrowserDriver, hooks: RunHooks = {}, options: RunOptions = {}): Promise<DryRunResult> {
   const r = new Runner(recipe, vars, driver, hooks, options);
   await driver.open();
+  await sizeWindow(recipe, driver);
   try {
     await r.execute(recipe.steps, true);
     return { executed: r.executed, screenshots: r.screenshots };
@@ -613,6 +640,7 @@ export async function dryRunRecipe(recipe: Recipe, vars: Vars, driver: BrowserDr
 export async function runRecipe(recipe: Recipe, vars: Vars, driver: BrowserDriver, hooks: RunHooks = {}, options: RunOptions = {}): Promise<RunResult> {
   const r = new Runner(recipe, vars, driver, hooks, options);
   await driver.open();
+  await sizeWindow(recipe, driver);
   try {
     await r.execute(recipe.steps, false);
     return await capture(r, recipe, vars, driver, options);
@@ -626,6 +654,7 @@ export async function revokeRecipe(recipe: Recipe, vars: Vars, driver: BrowserDr
   if (!recipe.revoke) throw new RecipeRunError("step", `Rezept ${recipe.id} kennt keinen Widerruf: beim Anbieter von Hand widerrufen.`);
   const r = new Runner(recipe, vars, driver, hooks, options);
   await driver.open();
+  await sizeWindow(recipe, driver);
   try {
     await r.execute(recipe.revoke.steps, false);
   } finally {
