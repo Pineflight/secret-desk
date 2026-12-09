@@ -1022,6 +1022,24 @@ const EXACT_ENTRIES: ReadonlyArray<readonly [string, string]> = [
   ["Steht der Zustimmungsbildschirm auf \"Testing\", laeuft das Refresh-Token nach 7 Tagen ab. Fuer eine dauerhafte Verbindung den Status auf \"In production\" setzen.", "While the consent screen is on \"Testing\", the refresh token expires after 7 days. For a lasting connection set the status to \"In production\"."],
   ["https://www.googleapis.com/auth/cloud-platform (Service Usage und IAM: APIs aktivieren, Dienstkonten und Schluessel)", "https://www.googleapis.com/auth/cloud-platform (Service Usage and IAM: enable APIs, service accounts and keys)"],
   ["https://www.googleapis.com/auth/androidpublisher (Play Developer API: Nutzer und Rechte der Play Console)", "https://www.googleapis.com/auth/androidpublisher (Play Developer API: users and permissions of the Play Console)"],
+  // Firebase Android config through the API (SD-160).
+  ["projectId: Format passt nicht", "projectId: format does not match"],
+  ["packageName: Format passt nicht", "packageName: format does not match"],
+  ["Die angemeldete Person braucht im Projekt das Recht serviceusage.services.enable (Rolle Service Usage Admin).", "The signed-in person needs the permission serviceusage.services.enable in the project (role Service Usage Admin)."],
+  ["Die angemeldete Person braucht im Firebase-Projekt das Recht, Firebase-Apps zu lesen (Rolle Firebase Viewer).", "The signed-in person needs the permission to read Firebase apps in the Firebase project (role Firebase Viewer)."],
+  ["Firebase hat keine Konfigurationsdatei geliefert", "Firebase returned no configuration file"],
+  ["Die Konfigurationsdatei ist kein Base64 mit UTF-8-Text", "The configuration file is not Base64 with UTF-8 text"],
+  ["Die Konfigurationsdatei ist kein gueltiges JSON", "The configuration file is not valid JSON"],
+  ["secret-desk aktiviert die Firebase-API im Projekt, sucht die Android-App mit dem Paketnamen und liest ihre google-services.json.", "secret-desk enables the Firebase API in the project, finds the Android app with the package name and reads its google-services.json."],
+  ["Eine Konfigurationsdatei ist kein Geheimnis: sie wird nur gelesen und nichts wird angelegt oder widerrufen.", "A configuration file is not a secret: it is only read, and nothing is created or revoked."],
+  ["Die Datei ist eine Konfiguration und kein Zugang: ein Widerruf entfaellt, ein neuer Abruf liest sie erneut", "The file is a configuration and not an access credential: no revoke applies, a new read reads it again."],
+  ["Der Wert wird nur in die vorgesehenen Ziele geschrieben, nicht in ein Repository eingecheckt", "The value is written only to the intended targets, not checked into a repository."],
+  ["Die Datei nennt das erwartete Paket", "The file names the expected package"],
+  ["Die Datei nennt nicht das erwartete Paket", "The file does not name the expected package"],
+  ["Die Firebase-API ist im Projekt aktiv", "The Firebase API is active in the project"],
+  ["Die Firebase-API ist im Projekt nicht aktiv", "The Firebase API is not active in the project"],
+  ["Die Datei bei Firebase entspricht dem gespeicherten Wert", "The file at Firebase matches the stored value"],
+  ["Die Datei bei Firebase weicht vom gespeicherten Wert ab", "The file at Firebase differs from the stored value"],
 ];
 
 type PatternEntry = readonly [RegExp, string];
@@ -1426,6 +1444,12 @@ const PATTERN_ENTRIES: ReadonlyArray<PatternEntry> = [
   [/^(\S+): Produktions-Release ist erlaubt, obwohl productionRelease no ist$/, "$1: production release is allowed although productionRelease is no"],
   [/^Es fehlen: (.+)\. Neu verbinden und beide Haken setzen\.$/, "Missing: $1. Reconnect and tick both boxes."],
   [/^Danach laedt die Seite nicht \((.+)\): das ist richtig\. Die ganze Adresse aus der Adresszeile kopieren und hier einfuegen\.$/, "After that the page does not load ($1): that is correct. Copy the whole address from the address bar and paste it here."],
+  // Firebase Android config through the API (SD-160). Specific patterns first.
+  [/^Das Projekt hat mehr als (\d+) Seiten mit Android-Apps\. Die App wird nicht geraten\.$/, "The project has more than $1 pages of Android apps. The app is not guessed."],
+  [/^Im Projekt (\S+) gibt es keine Android-App mit dem Paketnamen (\S+)\. Die App dort anlegen und ihre google-services\.json herunterladen\.$/, "In project $1 there is no Android app with the package name $2. Create the app there and download its google-services.json."],
+  [/^Im Projekt (\S+) gibt es (\d+) Android-Apps mit dem Paketnamen (\S+)\. Welche gemeint ist, bleibt offen; doppelte Apps in Firebase entfernen, bis nur noch eine uebrig ist\.$/, "In project $1 there are $2 Android apps with the package name $3. Which one is meant stays open; remove duplicate apps in Firebase until only one is left."],
+  [/^Die Android-App (\S+) gehoert zum Firebase-Projekt (\S+)$/, "The Android app $1 belongs to the Firebase project $2"],
+  [/^Die Konfigurationsdatei nennt nicht das Paket (\S+)\. Die App und das Paket in Firebase pruefen\.$/, "The configuration file does not name the package $1. Check the app and the package in Firebase."],
   // The prefix of a provider error: "name (HTTP 403): message".
   [/^([a-z][a-z0-9-]*(?: \(HTTP \d+\))?): (.+)$/, "$1: $2"],
   // "schluessel (Beschriftung)": nur die Beschriftung wird uebersetzt (Parameterliste in Pflichtparameter-Meldungen).

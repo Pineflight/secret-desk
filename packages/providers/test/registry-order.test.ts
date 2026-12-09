@@ -18,6 +18,7 @@ const DEFAULT_ORDER = [
   "android-upload-keystore",
   "google-play-service-account-api",
   "google-service-account-api",
+  "firebase-android-config-api",
   "stripe-restricted-key", "supabase-access-token", "github-fine-grained-token", "telegram-bot",
 ];
 const PORTABLE_ORDER = [
