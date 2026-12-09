@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FakeDriver, PlaywrightDriver, type BrowserProvider } from "@secret-desk/automation";
+import { FakeDriver, PlaywrightDriver, RecipeRunError, type BrowserProvider } from "@secret-desk/automation";
 import { IssuanceError, InventoryError, ParamsInvalidError, ProviderRegistry } from "@secret-desk/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AutomationError, AutomationManager, viewerUrlFrom } from "../src/automation.js";
@@ -150,6 +150,15 @@ describe("tracked runs", () => {
     expect(rt.automation.state("sec-a")).toMatchObject({ status: "done", issuanceId: "issuance-1" });
     await rt.automation.run("sec-b", fakeProvider(), async () => 1);
     expect(rt.automation.state("sec-b").issuanceId).toBeUndefined();
+  });
+
+  it("run: a step failure keeps the value-free page outline in the run state (SD-155)", async () => {
+    const { rt } = await setup();
+    const outline = 'page title "Keys"\nframe 1 developer.example.test/keys\n  li "Sign in with Apple" button "Configure"';
+    await expect(rt.automation.run("sec-a", fakeProvider(), async () => Promise.reject(new RecipeRunError("step", "Schritt 10 fehlgeschlagen", undefined, undefined, outline)))).rejects.toBeInstanceOf(AutomationError);
+    expect(rt.automation.state("sec-a")).toMatchObject({ status: "failed", pageOutline: outline });
+    await expect(rt.automation.run("sec-b", fakeProvider(), async () => Promise.reject(new RecipeRunError("step", "no outline")))).rejects.toBeInstanceOf(AutomationError);
+    expect(rt.automation.state("sec-b").pageOutline).toBeUndefined();
   });
 
   it("run: an error without a message gets a generic text, known errors pass through, others become AutomationError", async () => {

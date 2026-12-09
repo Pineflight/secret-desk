@@ -46,7 +46,7 @@ const exact = (path: string): RegExp => new RegExp(`^https://${path.replace(/[.*
 const IAM = "iam.googleapis.com/v1";
 const accountPath = `${IAM}/projects/${PROJECT}/serviceAccounts/${enc(EMAIL)}`;
 const PLAY = `androidpublisher.googleapis.com/androidpublisher/v3/developers/${DEVELOPER}/users`;
-const usersList = `${PLAY}?pageSize=200`;
+const usersList = `${PLAY}?pageSize=-1`;
 const grantsPath = `${PLAY}/${enc(EMAIL)}/grants`;
 const serviceUrl = (api: string): string => `serviceusage.googleapis.com/v1/projects/${PROJECT}/services/${api}`;
 
@@ -135,13 +135,13 @@ describe("issuing on a fresh project", () => {
       `GET ${accountPath}/keys?keyTypes=USER_MANAGED`,
       `GET ${usersList}`,
       `POST ${PLAY}`,
-      `POST ${grantsPath}`,
       `POST ${accountPath}/keys`,
     ]);
     const byUrl = (u: string, m: string) => calls.find((c) => c.method === m && c.url.endsWith(u))!;
     expect(bodyOf(byUrl("/serviceAccounts", "POST"))).toEqual({ accountId: ACCOUNT, serviceAccount: { displayName: "Play Publisher" } });
-    expect(bodyOf(byUrl("/users", "POST"))).toEqual({ email: EMAIL, developerAccountPermissions: [] });
-    expect(bodyOf(byUrl("/grants", "POST"))).toEqual({ packageName: APP, appLevelPermissions: [...PLAY_TESTING_PERMISSIONS] });
+    // The user is created together with its app grants; no separate grant call follows.
+    expect(bodyOf(byUrl("/users", "POST"))).toEqual({ email: EMAIL, grants: [{ packageName: APP, appLevelPermissions: [...PLAY_TESTING_PERMISSIONS] }] });
+    expect(calls.filter((c) => c.url.endsWith("/grants"))).toHaveLength(0);
     expect(bodyOf(byUrl("/keys", "POST"))).toEqual({ privateKeyType: "TYPE_GOOGLE_CREDENTIALS_FILE", keyAlgorithm: "KEY_ALG_RSA_2048" });
     // Every Google call carries the access token as bearer; the token call carries none.
     for (const c of calls.slice(1)) expect(c.headers["Authorization"]).toBe(`Bearer ${ACCESS}`);
@@ -154,9 +154,11 @@ describe("issuing on a fresh project", () => {
     const params = { projectId: PROJECT, developerId: DEVELOPER, appPackages: `${APP},${APP},${APP2}`, productionRelease: "yes" };
     const out = await provider.issue!({ ...issueCtx(fetch, params), params, connections: store() });
     expect(out.companions).toBeUndefined();
-    const grants = calls.filter((c) => c.method === "POST" && c.url.endsWith("/grants"));
-    expect(grants.map((c) => bodyOf(c)["packageName"])).toEqual([APP, APP2]);
-    expect(bodyOf(grants[0]!)["appLevelPermissions"]).toEqual([...PLAY_TESTING_PERMISSIONS, PLAY_PRODUCTION_PERMISSION]);
+    const created = calls.find((c) => c.method === "POST" && c.url.endsWith(`/developers/${DEVELOPER}/users`))!;
+    const grants = bodyOf(created)["grants"] as { packageName: string; appLevelPermissions: string[] }[];
+    expect(grants.map((g) => g.packageName)).toEqual([APP, APP2]);
+    expect(grants[0]!.appLevelPermissions).toEqual([...PLAY_TESTING_PERMISSIONS, PLAY_PRODUCTION_PERMISSION]);
+    expect(calls.filter((c) => c.url.endsWith("/grants"))).toHaveLength(0);
     expect(bodyOf(calls.find((c) => c.url.endsWith("/serviceAccounts") && c.method === "POST")!)).toEqual({ accountId: ACCOUNT, serviceAccount: { displayName: "Play Publisher" } });
   });
 
@@ -244,7 +246,7 @@ describe("issuing on a project that has some of it", () => {
     let page = 0;
     const list: Route = {
       method: "GET",
-      url: /users\?pageSize=200/,
+      url: /users\?pageSize=-1/,
       reply: () => (page++ === 0 ? { body: { users: [{ email: "someone@example.com" }], nextPageToken: "tok/1" } } : { body: { users: [{ email: EMAIL, grants: [{ packageName: APP, appLevelPermissions: [...PLAY_TESTING_PERMISSIONS] }] }] } }),
     };
     const { fetch, calls } = routeFetch(list, ...reuse({}));
@@ -253,8 +255,22 @@ describe("issuing on a project that has some of it", () => {
     expect(urls(calls)).not.toContain(`POST ${PLAY}`);
   });
 
+  it("asks for the user list with pageSize -1, the only size Google accepts", async () => {
+    const { fetch, calls } = routeFetch(...reuse(existingUser([{ packageName: APP, appLevelPermissions: [...PLAY_TESTING_PERMISSIONS] }])));
+    await provider.issue!(ctx(fetch));
+    expect(calls.filter((c) => c.method === "GET" && c.url.includes("/users?")).map((c) => c.url)).toEqual([`https://${usersList}`]);
+  });
+
+  it("gives an existing user without any grant the app grant by POST", async () => {
+    const { fetch, calls } = routeFetch(...reuse(existingUser([])));
+    await provider.issue!(ctx(fetch));
+    expect(urls(calls)).not.toContain(`POST ${PLAY}`);
+    const grant = calls.find((c) => c.method === "POST" && c.url.endsWith("/grants"))!;
+    expect(bodyOf(grant)).toEqual({ packageName: APP, appLevelPermissions: [...PLAY_TESTING_PERMISSIONS] });
+  });
+
   it("stops reading the user list after the page limit", async () => {
-    const endless: Route = { method: "GET", url: /users\?pageSize=200/, reply: { body: { users: [], nextPageToken: "more" } } };
+    const endless: Route = { method: "GET", url: /users\?pageSize=-1/, reply: { body: { users: [], nextPageToken: "more" } } };
     const { fetch, calls } = routeFetch(endless, ...fresh());
     await provider.issue!(ctx(fetch));
     expect(calls.filter((c) => c.method === "GET" && c.url.includes("users?"))).toHaveLength(20);
@@ -394,7 +410,9 @@ describe("the Play Console grant", () => {
     expect(e1.message).toContain("Play-Console-Zugriff: Google verweigert den Zugriff");
     const create = routeFetch(...fresh([{ method: "POST", url: exact(PLAY), reply: { status: 403, body: {} } }]));
     expect((await fail(provider.issue!(ctx(create.fetch)))).message).toContain("Play-Console-Zugriff");
-    const grant = routeFetch(...fresh([{ method: "POST", url: exact(grantsPath), reply: { status: 403, body: {} } }]));
+    // An existing user without the app grant: the grant call is the one that is refused.
+    const existing: Route = { method: "GET", url: exact(usersList), reply: { body: { users: [{ email: EMAIL, grants: [] }] } } };
+    const grant = routeFetch(...fresh([existing, { method: "POST", url: exact(grantsPath), reply: { status: 403, body: {} } }]));
     const e3 = await fail(provider.issue!(ctx(grant.fetch)));
     expect(e3.message).toContain(`Zugriff auf die App ${APP}: Google verweigert den Zugriff`);
     // A failure before the key leaves no key behind.

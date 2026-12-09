@@ -60,15 +60,38 @@ login:
   form:
     start: "https://developer.apple.com/account/"
     home: "https://developer.apple.com/account/resources/authkeys/list"
+    # SD-152: a trusted browser signs in without a code and Apple lands on its own default page (App Store Connect: /apps), not on `home`,
+    # so `expect` never held and the run waited for the full result time. Once the browser is on the provider's host with no Apple ID
+    # form on the page, the sign-in loads `home` once and checks `expect` there.
+    landed:
+      all:
+        - { url: "^https://developer\\.apple\\.com/(?!account/login)" }
+        - { hidden: { frame: 'iframe[src*="idmsa.apple.com"]', css: 'input:visible', first: true } }
     # Apple's widget shows the Apple ID first; the password field sits in the page before it is shown, so the selectors match
     # visible elements only (:visible). Enter continues the form in both layouts (no button id assumed). Not fully verified.
     steps:
       - waitFor: { visible: { frame: 'iframe[src*="idmsa.apple.com"]', css: '#account_name_text_field:visible, input[type="email"]:visible', first: true }, timeoutSeconds: 30 }
       - fill: { frame: 'iframe[src*="idmsa.apple.com"]', css: '#account_name_text_field:visible, input[type="email"]:visible', first: true, value: "{{login.username}}" }
-      - press: { frame: 'iframe[src*="idmsa.apple.com"]', css: '#account_name_text_field:visible, input[type="email"]:visible', first: true, key: "Enter" }
+      - click: { frame: 'iframe[src*="idmsa.apple.com"]', role: button, name: '/^(Fortfahren|Continue)$/i', first: true }
+      # Apple shows the password field already in stage 1; wait for stage 2 (button Sign In) so the password is not typed during the re-render (SD-151, verified live 2026-12-03)
+      - waitFor: { visible: { frame: 'iframe[src*="idmsa.apple.com"]', role: button, name: '/^(Anmelden|Sign In)$/i', first: true }, timeoutSeconds: 30 }
       - waitFor: { visible: { frame: 'iframe[src*="idmsa.apple.com"]', css: '#password_text_field:visible, input[type="password"]:visible', first: true }, timeoutSeconds: 30 }
       - fill: { frame: 'iframe[src*="idmsa.apple.com"]', css: '#password_text_field:visible, input[type="password"]:visible', first: true, value: "{{login.password}}" }
       - press: { frame: 'iframe[src*="idmsa.apple.com"]', css: '#password_text_field:visible, input[type="password"]:visible', first: true, key: "Enter" }
+    # Apple's own error texts (probe 2026-12-03, fake Apple ID, de-DE and en-US): after a rejected password the widget shows
+    # ".form-message.std-error" (inside ".idms-error"): "Überprüfe die von dir eingegebenen Accountinformationen und versuche es erneut."
+    # / "Check the account information you entered and try again." and clears the password field. The locked and rate-limit texts below are
+    # Apple's known wording, NOT seen live. More specific patterns first.
+    failure:
+      - detect: { visible: { frame: 'iframe[src*="idmsa.apple.com"]', css: '.form-message:visible:text-matches("gesperrt|deaktiviert|locked|disabled", "i"), .idms-error:visible:text-matches("gesperrt|deaktiviert|locked|disabled", "i")', first: true } }
+        message: "Apple meldet: Der Apple-Account ist gesperrt oder deaktiviert. Bitte bei Apple entsperren (iforgot.apple.com)."
+        messageEn: "Apple says the Apple Account is locked or disabled. Unlock it at Apple (iforgot.apple.com)."
+      - detect: { visible: { frame: 'iframe[src*="idmsa.apple.com"]', css: '.form-message:visible:text-matches("zu viele|too many", "i"), .idms-error:visible:text-matches("zu viele|too many", "i")', first: true } }
+        message: "Apple meldet: zu viele Anmeldeversuche. Bitte später noch einmal versuchen."
+        messageEn: "Apple says there were too many sign-in attempts. Try again later."
+      - detect: { visible: { frame: 'iframe[src*="idmsa.apple.com"]', css: '.form-message:visible:text-matches("Accountinformationen|account information|Apple.ID oder Passwort|Apple Account or password|incorrect", "i"), .idms-error:visible:text-matches("Accountinformationen|account information|Apple.ID oder Passwort|Apple Account or password|incorrect", "i")', first: true } }
+        message: "Apple meldet: Apple-ID oder Passwort falsch."
+        messageEn: "Apple says the Apple ID or password is wrong."
     # The six code boxes: typed key by key (the focus moves on by itself). Apple submits the code once all six are in: no submit step.
     # The six code boxes (Apple's class form-security-code-input; older layouts use char-ids). Three places are looked at: the idmsa
     # frame, the same frame nested in an Apple ID frame, and the page itself. The first visible box is the field. NOT VERIFIED.

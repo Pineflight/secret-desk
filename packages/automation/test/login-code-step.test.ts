@@ -237,6 +237,13 @@ describe("stalled sign-in after the password", () => {
     expect(e.messageEn).toBe("After the password, the provider neither signed in nor asked for a code within 0 s. The page could not be described.");
   });
 
+  it("says so when no frame could be read, and shows the note of a partly read frame (SD-152)", async () => {
+    const none = await failure(signIn(recipeWith(form({ mfa: undefined })), creds(), stuckPage({ frames: [] }), {}, { ...fast, resultMs: 30 }));
+    expect(none.message).toContain('The page shows the title "Sign in - Apple". No frame of the page could be read.');
+    const partly = await failure(signIn(recipeWith(form({ mfa: undefined })), creds(), stuckPage({ frames: [{ url: "idmsa.example.test/x", headings: [], buttons: [], inputs: [], error: "script failed (Error: x), read through locators" }] }), {}, { ...fast, resultMs: 30 }));
+    expect(partly.message).toContain("inputs none; note: script failed (Error: x), read through locators.");
+  });
+
   it("gives the message without the page description when describing the page fails", async () => {
     const driver = stuckPage();
     driver.describePage = async () => {

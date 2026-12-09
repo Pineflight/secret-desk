@@ -304,6 +304,12 @@ export const LoginFormSchema = z
     start: z.string().min(1),
     /** Page that shows whether a browser session is still signed in (default: start). */
     home: z.string().min(1).optional(),
+    /**
+     * The provider's own landing page after a sign-in without a code (a trusted browser): it is not `home`, so `login.expect` does
+     * not hold there. When this condition holds and `expect` does not, the sign-in loads `home` once and checks `expect` again.
+     * Needs `home`.
+     */
+    landed: ConditionSchema.optional(),
     steps: z.array(StepSchema).min(1),
     /**
      * The provider asks for a one-time code. It is typed into `field`, then confirmed with `submit` (omitted: the page submits

@@ -3,6 +3,7 @@ import type { BrowserDriver, ResolvedCondition } from "./driver.js";
 import { hostAllowed, isCreating, paramValueProblem, resolveRecipe, type CaptureValue, type Condition, type Recipe, type Step, type When } from "./recipe.js";
 import { describeSelector, pickSelector, type Selector } from "./selector.js";
 import { SUDO_FLOWS, SudoError, confirmAccess, sudoPageShown, type SudoHooks } from "./sudo.js";
+import { formatPageOutline } from "./outline.js";
 import { renderTemplate } from "./template.js";
 import { WaitAbortedError, WaitTimeoutError, conditionMet } from "./wait.js";
 
@@ -91,7 +92,12 @@ export class RecipeRunError extends Error {
   readonly createdName: string | undefined;
   /** The identifier the provider gave the new key, when the recipe had read it before the failure (a `readId` step): what a revoke targets. */
   readonly externalId: string | undefined;
-  constructor(kind: RunErrorKind, message: string, createdName?: string, externalId?: string) {
+  /**
+   * A failed step only: a value-free outline of the page (roles, tags, ids, class and data attribute names, texts of buttons, links
+   * and table rows; never an input value), at most 8 KB, so that an agent or developer can see why a selector did not match.
+   */
+  readonly pageOutline: string | undefined;
+  constructor(kind: RunErrorKind, message: string, createdName?: string, externalId?: string, pageOutline?: string) {
     super(
       !createdName
         ? message
@@ -100,6 +106,7 @@ export class RecipeRunError extends Error {
           : `${message} Beim Anbieter kann schon ein Token namens "${createdName}" angelegt sein: dort pruefen und loeschen.`,
     );
     this.externalId = externalId;
+    this.pageOutline = pageOutline;
     this.name = "RecipeRunError";
     this.kind = kind;
     this.createdName = createdName;
@@ -254,8 +261,8 @@ class Runner {
     this.#known.push(v);
   }
 
-  fail(kind: RunErrorKind, message: string, withCreated = true): never {
-    throw new RecipeRunError(kind, redact(message, this.#known), withCreated ? this.createdName : undefined, withCreated ? this.externalId : undefined);
+  fail(kind: RunErrorKind, message: string, withCreated = true, pageOutline?: string): never {
+    throw new RecipeRunError(kind, redact(message, this.#known), withCreated ? this.createdName : undefined, withCreated ? this.externalId : undefined, pageOutline);
   }
 
   #aborted(): void {
@@ -281,7 +288,7 @@ class Runner {
         try {
           holds = await this.#whenHolds(step.when);
         } catch (err) {
-          this.#rethrow(err, i, step);
+          return this.#rethrow(err, i, step);
         }
         if (!holds) continue;
       }
@@ -292,7 +299,7 @@ class Runner {
         try {
           if (await this.#run(step, vars)) this.executed++;
         } catch (err) {
-          this.#rethrow(err, i, step);
+          return this.#rethrow(err, i, step);
         }
       }
     }
@@ -345,7 +352,17 @@ class Runner {
     }
   }
 
-  #rethrow(err: unknown, i: number, step: Step): never {
+  /** A value-free outline of the page the failed step stood on, or undefined when the driver cannot describe it or the read fails. */
+  async #pageOutline(): Promise<string | undefined> {
+    if (!this.driver.describePage) return undefined;
+    try {
+      return formatPageOutline(await this.driver.describePage(), this.#known);
+    } catch {
+      return undefined;
+    }
+  }
+
+  async #rethrow(err: unknown, i: number, step: Step): Promise<never> {
     if (err instanceof RecipeRunError) throw err;
     if (err instanceof HookFailure) throw err.original;
     if (err instanceof WaitAbortedError) this.fail("abort", "Abgebrochen.");
@@ -357,7 +374,7 @@ class Runner {
           : "Aktion nicht moeglich";
     // Only the error type: the message of a browser library can repeat what is on the page.
     console.warn(`secret-desk: recipe ${this.recipe.id} step ${i + 1} failed with ${(err as Error).name}`);
-    return this.fail("step", `Schritt ${i + 1} (${describeStep(step)}) fehlgeschlagen: ${reason}.`);
+    return this.fail("step", `Schritt ${i + 1} (${describeStep(step)}) fehlgeschlagen: ${reason}.`, true, await this.#pageOutline());
   }
 
   async checkHost(): Promise<void> {

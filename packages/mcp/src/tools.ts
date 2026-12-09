@@ -275,7 +275,7 @@ const NEW_TOOLS: ToolDef[] = [
   },
   {
     name: "desk_run_status",
-    description: `State of the run of a secret: running, waiting-human (with reason sign-in, 2fa or paste-in), awaiting-review, failed, done. ${HUMAN_RULE} Poll with pauses, not in a tight loop.`,
+    description: `State of the run of a secret: running, waiting-human (with reason sign-in, 2fa or paste-in), awaiting-review, failed, done. A run that failed at a recipe step also returns pageOutline: a value-free outline of the page (no input values) to see why a selector did not match. ${HUMAN_RULE} Poll with pauses, not in a tight loop.`,
     inputSchema: { secretId: z.string() },
     run: (c, i) => c.request("GET", `/runs/${encodeURIComponent(String(i.secretId))}`),
   },

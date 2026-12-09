@@ -13,6 +13,34 @@ export interface ResolvedCondition {
   any?: ResolvedCondition[];
 }
 
+/**
+ * One element of the outline of a page, as the in-page script reads it. Never an input value: for input, select and textarea
+ * elements the driver sends no text at all, only the kind, id, class names, data attribute names and static attributes.
+ */
+export interface OutlineElement {
+  tag: string;
+  role?: string;
+  /** Visible text of a button, link, heading, option, label, dialog or table row (not of a form field). */
+  text?: string;
+  id?: string;
+  classes?: string[];
+  /** Names of the data-* attributes, never their values. */
+  data?: string[];
+  /** The type of an input or button. */
+  type?: string;
+  /** The name attribute of a form field. */
+  name?: string;
+  autocomplete?: string;
+  /** Static placeholder of a field (not its value). */
+  placeholder?: string;
+  /** The title attribute (static text of the element, never a value). */
+  title?: string;
+  /** The aria-label. */
+  label?: string;
+  /** The resolved address of a link (the in-page script sends the browser's absolute form; only http and https paths are shown). */
+  href?: string;
+}
+
 /** What one frame of a page shows, for diagnostics of a sign-in that stopped. Text only: never input values. */
 export interface FrameDescription {
   /** Address of the frame: host and path, without query and fragment ("about:blank" and the like as the protocol). */
@@ -23,6 +51,10 @@ export interface FrameDescription {
   buttons: string[];
   /** Visible input, select and textarea elements as `type #id .classes autocomplete=...` (never the value). */
   inputs: string[];
+  /** Value-free outline of the visible elements (see `OutlineElement`), for the diagnosis of a failed step. */
+  outline?: OutlineElement[];
+  /** Set when the frame could not be read fully (why, and what was used instead). */
+  error?: string;
 }
 
 /** What a page shows: its title and every frame (the page itself first). */

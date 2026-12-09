@@ -123,7 +123,7 @@ describe("PlaywrightDriver nested frames and page description", () => {
     const described = (content: Record<string, unknown>) => ({ evaluate: vi.fn(async () => content) });
     const main = { ...described({ headings: ["Sign in"], buttons: ["Next"], inputs: ["input type=email #account"] }), url: () => "https://example.test/login?next=/x#top" };
     const widget = { ...described({ headings: ["Enter the code"], buttons: [], inputs: ["input type=tel .form-security-code-input autocomplete=one-time-code"] }), url: () => "https://idmsa.example.test/signin/widget?token=secret#code" };
-    const blank = { evaluate: vi.fn(async () => Promise.reject(new Error("detached"))), url: () => "about:blank" };
+    const blank = { evaluate: vi.fn(async () => Promise.reject(new Error("detached"))), url: () => "about:blank", locator: vi.fn(() => ({ filter: () => ({ allInnerTexts: () => Promise.reject(new Error("gone")) }) })) };
     page.title = vi.fn(async () => "Sign in - Example");
     page.frames = vi.fn(() => [main, widget, blank]) as never;
     expect(await driver.describePage!()).toEqual({
@@ -131,6 +131,7 @@ describe("PlaywrightDriver nested frames and page description", () => {
       frames: [
         { url: "example.test/login", headings: ["Sign in"], buttons: ["Next"], inputs: ["input type=email #account"] },
         { url: "idmsa.example.test/signin/widget", headings: ["Enter the code"], buttons: [], inputs: ["input type=tel .form-security-code-input autocomplete=one-time-code"] },
+        { url: "about:", headings: [], buttons: [], inputs: [], error: "unreadable (Error: detached; Error: gone)" },
       ],
     });
     expect(main.evaluate).toHaveBeenCalledWith(expect.stringContaining("querySelectorAll"));
@@ -152,5 +153,61 @@ describe("PlaywrightDriver nested frames and page description", () => {
       ],
     });
   });
+
+  it("keeps a frame whose script fails: reads headings and buttons through locators and notes why (SD-152)", async () => {
+    const { driver, page } = await openedDriver();
+    const list = (texts: string[]) => ({ filter: vi.fn(() => ({ allInnerTexts: vi.fn(async () => texts) })) });
+    const csp = {
+      evaluate: vi.fn(async () => Promise.reject(new Error("Refused to evaluate\nsecond line"))),
+      url: () => "https://idmsa.example.test/signin",
+      locator: vi.fn((css: string) => (css.startsWith("h1") ? list(["  Sign   in ", ""]) : list(["Continue"]))),
+    };
+    page.title = vi.fn(async () => "Sign in");
+    page.frames = vi.fn(() => [csp]) as never;
+    expect(await driver.describePage!()).toEqual({
+      title: "Sign in",
+      frames: [{ url: "idmsa.example.test/signin", headings: ["Sign in"], buttons: ["Continue"], inputs: [], error: "script failed (Error: Refused to evaluate), read through locators" }],
+    });
+  });
+
+  it("names a rejection that is not an Error object", async () => {
+    const { driver, page } = await openedDriver();
+    const odd = { evaluate: vi.fn(async () => Promise.reject("plain text")), url: () => "https://example.test/", locator: vi.fn(() => ({ filter: () => ({ allInnerTexts: () => Promise.reject("again") }) })) };
+    page.title = vi.fn(async () => "T");
+    page.frames = vi.fn(() => [odd]) as never;
+    expect((await driver.describePage!()).frames[0]!.error).toBe("unreadable (Error: plain text; Error: again)");
+  });
+
+  it("lists a frame whose script hangs as unreadable instead of waiting for it", async () => {
+    vi.useFakeTimers();
+    try {
+      const { driver, page } = await openedDriver();
+      const hung = { evaluate: vi.fn(() => new Promise(() => undefined)), url: () => "https://idmsa.example.test/x", locator: vi.fn(() => ({ filter: vi.fn(() => ({ allInnerTexts: vi.fn(() => new Promise(() => undefined)) })) })) };
+      page.title = vi.fn(async () => "T");
+      page.frames = vi.fn(() => [hung]) as never;
+      const done = driver.describePage!();
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(await done).toEqual({ title: "T", frames: [{ url: "idmsa.example.test/x", headings: [], buttons: [], inputs: [], error: "unreadable (Error: timed out; Error: timed out)" }] });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
+describe("the in-page outline script (SD-155)", () => {
+  it("hands the outline of a frame on, and the script reads no value of any field", async () => {
+    const { driver, page } = await openedDriver();
+    const outline = [{ tag: "button", text: "Configure" }];
+    const main = { evaluate: vi.fn(async () => ({ headings: [], buttons: [], inputs: [], outline })), url: () => "https://example.test/keys" };
+    page.title = vi.fn(async () => "Keys");
+    page.frames = vi.fn(() => [main]) as never;
+    expect(await driver.describePage!()).toEqual({ title: "Keys", frames: [{ url: "example.test/keys", headings: [], buttons: [], inputs: [], outline }] });
+    const script = main.evaluate.mock.calls[0]![0] as unknown as string;
+    // Never the value of a field, never the text of a field or editable element, and secret-like elements are skipped.
+    expect(script).not.toMatch(/\.value\b|\.valueAsNumber|getAttribute\("value"\)|\.innerText|\.selectedOptions|\.checked/);
+    expect(script).toContain("input, select, textarea, [contenteditable]");
+    expect(script).toContain("secretLike");
+    expect(script).toMatch(/new RegExp\(".*pass.*secret.*token.*"/);
+    expect(script).toContain('n.startsWith("data-")');
+  });
+});

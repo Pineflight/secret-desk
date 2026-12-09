@@ -62,12 +62,32 @@ export interface PortableResolvedCondition {
   any?: PortableResolvedCondition[];
 }
 
+/** One element of a value-free page outline (`OutlineElement` of the automation package). */
+export interface PortableOutlineElement {
+  tag: string;
+  role?: string;
+  text?: string;
+  id?: string;
+  classes?: string[];
+  data?: string[];
+  type?: string;
+  name?: string;
+  autocomplete?: string;
+  placeholder?: string;
+  title?: string;
+  label?: string;
+  href?: string;
+}
+
 /** What one frame of a page shows for a sign-in that stopped (`FrameDescription` of the automation package). */
 export interface PortableFrameDescription {
   url: string;
   headings: string[];
   buttons: string[];
   inputs: string[];
+  outline?: PortableOutlineElement[];
+  /** Set when the frame could not be read fully (why, and what was used instead). */
+  error?: string;
 }
 
 /** What a page shows for a sign-in that stopped: its title and every frame (`PageDescription` of the automation package). */

@@ -47,6 +47,11 @@ export interface AutomationRunState {
   issuanceId?: string;
   /** Name, unter dem beim Anbieter schon ein Token angelegt sein kann (bei failed/cancelled). */
   createdName?: string;
+  /**
+   * A run that failed at a step: a value-free outline of the page the step stood on (roles, tags, ids, class and data attribute
+   * names, button, link and table row texts; never an input value), at most 8 KB. For diagnosing a selector that did not match.
+   */
+  pageOutline?: string;
   /** Guided sign-in (facade) runs only, see facade.ts: */
   kind?: "signin" | "connect";
   /** What the provider waits for from the human right now. */

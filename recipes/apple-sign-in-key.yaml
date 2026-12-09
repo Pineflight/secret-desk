@@ -1,11 +1,13 @@
 # STATUS: NOT live-verified as a whole. On the real Apple page on 2026-12-01 (dry run, stopped before Register) only these parts were
 # checked, the same as for apple-push-key: the login marker (the header "Name - TEAMID"), the key name rules (letters, digits and
 # spaces only), the key list and the "+" link, the registration form up to the service checkbox.
-# KNOWN WRONG, NOT VERIFIED: the "Primary App ID" control on the Configure page is a react-select (a custom dropdown with no native
-# <select>, input id react-select-2-input, placeholder "Select..."). The `select` step for appId below therefore does not work. It is
-# kept unchanged on purpose: the options of the dropdown have not been seen yet, and no selector is guessed. Nothing after Save is verified:
-# Continue, Register, the download page (key id, Download button), the existing-key row, the revoke section and the guided sign-in.
-# The first real run is a supervised trial run (see docs/RECIPES.md), and it cannot pass the appId step until that step is rewritten.
+# SD-155 (2026-12-03, live run on the Pi): the old step 10 of 18 (a waitFor for the LABEL "Primary App ID") timed out. The control is a
+# react-select (no native <select>, input id react-select-2-input, placeholder "Select..."), whose input is not tied to that label.
+# REWRITTEN, NOT VERIFIED live: the wait, and the App ID choice (ArrowDown on the react-select input, type the App ID, click the option
+# [id^="react-select"][id*="-option-"] that holds it). It follows react-select's standard markup, which the page has not been seen to show yet.
+# Nothing after Save is verified: Continue, Register, the download page (key id, Download button), the existing-key row, the revoke section
+# and the guided sign-in. The first real run is a supervised trial run (see docs/RECIPES.md). On a failed step the run status carries a
+# value-free page outline (pageOutline), which shows the real options and class names to correct the selectors.
 # Creates a Sign in with Apple key bound to a primary App ID and downloads its private key (the .p8 file). Apple hands the file out ONCE: this recipe
 # downloads it into memory (the `download` step; the browser writes the file only transiently to its private downloads folder and it is
 # deleted at once) and the portal stores it as the secret. The key id and the team id are read from the page and go to two other
@@ -65,15 +67,38 @@ login:
   form:
     start: "https://developer.apple.com/account/"
     home: "https://developer.apple.com/account/resources/authkeys/list"
+    # SD-152: a trusted browser signs in without a code and Apple lands on its own default page (App Store Connect: /apps), not on `home`,
+    # so `expect` never held and the run waited for the full result time. Once the browser is on the provider's host with no Apple ID
+    # form on the page, the sign-in loads `home` once and checks `expect` there.
+    landed:
+      all:
+        - { url: "^https://developer\\.apple\\.com/(?!account/login)" }
+        - { hidden: { frame: 'iframe[src*="idmsa.apple.com"]', css: 'input:visible', first: true } }
     # Apple's widget shows the Apple ID first; the password field sits in the page before it is shown, so the selectors match
     # visible elements only (:visible). Enter continues the form in both layouts (no button id assumed). Not fully verified.
     steps:
       - waitFor: { visible: { frame: 'iframe[src*="idmsa.apple.com"]', css: '#account_name_text_field:visible, input[type="email"]:visible', first: true }, timeoutSeconds: 30 }
       - fill: { frame: 'iframe[src*="idmsa.apple.com"]', css: '#account_name_text_field:visible, input[type="email"]:visible', first: true, value: "{{login.username}}" }
-      - press: { frame: 'iframe[src*="idmsa.apple.com"]', css: '#account_name_text_field:visible, input[type="email"]:visible', first: true, key: "Enter" }
+      - click: { frame: 'iframe[src*="idmsa.apple.com"]', role: button, name: '/^(Fortfahren|Continue)$/i', first: true }
+      # Apple shows the password field already in stage 1; wait for stage 2 (button Sign In) so the password is not typed during the re-render (SD-151, verified live 2026-12-03)
+      - waitFor: { visible: { frame: 'iframe[src*="idmsa.apple.com"]', role: button, name: '/^(Anmelden|Sign In)$/i', first: true }, timeoutSeconds: 30 }
       - waitFor: { visible: { frame: 'iframe[src*="idmsa.apple.com"]', css: '#password_text_field:visible, input[type="password"]:visible', first: true }, timeoutSeconds: 30 }
       - fill: { frame: 'iframe[src*="idmsa.apple.com"]', css: '#password_text_field:visible, input[type="password"]:visible', first: true, value: "{{login.password}}" }
       - press: { frame: 'iframe[src*="idmsa.apple.com"]', css: '#password_text_field:visible, input[type="password"]:visible', first: true, key: "Enter" }
+    # Apple's own error texts (probe 2026-12-03, fake Apple ID, de-DE and en-US): after a rejected password the widget shows
+    # ".form-message.std-error" (inside ".idms-error"): "Überprüfe die von dir eingegebenen Accountinformationen und versuche es erneut."
+    # / "Check the account information you entered and try again." and clears the password field. The locked and rate-limit texts below are
+    # Apple's known wording, NOT seen live. More specific patterns first.
+    failure:
+      - detect: { visible: { frame: 'iframe[src*="idmsa.apple.com"]', css: '.form-message:visible:text-matches("gesperrt|deaktiviert|locked|disabled", "i"), .idms-error:visible:text-matches("gesperrt|deaktiviert|locked|disabled", "i")', first: true } }
+        message: "Apple meldet: Der Apple-Account ist gesperrt oder deaktiviert. Bitte bei Apple entsperren (iforgot.apple.com)."
+        messageEn: "Apple says the Apple Account is locked or disabled. Unlock it at Apple (iforgot.apple.com)."
+      - detect: { visible: { frame: 'iframe[src*="idmsa.apple.com"]', css: '.form-message:visible:text-matches("zu viele|too many", "i"), .idms-error:visible:text-matches("zu viele|too many", "i")', first: true } }
+        message: "Apple meldet: zu viele Anmeldeversuche. Bitte später noch einmal versuchen."
+        messageEn: "Apple says there were too many sign-in attempts. Try again later."
+      - detect: { visible: { frame: 'iframe[src*="idmsa.apple.com"]', css: '.form-message:visible:text-matches("Accountinformationen|account information|Apple.ID oder Passwort|Apple Account or password|incorrect", "i"), .idms-error:visible:text-matches("Accountinformationen|account information|Apple.ID oder Passwort|Apple Account or password|incorrect", "i")', first: true } }
+        message: "Apple meldet: Apple-ID oder Passwort falsch."
+        messageEn: "Apple says the Apple ID or password is wrong."
     # The six code boxes (Apple's class form-security-code-input; older layouts use char-ids). Three places are looked at: the idmsa
     # frame, the same frame nested in an Apple ID frame, and the page itself. The first visible box is the field. NOT VERIFIED.
     # Typed key by key (the focus moves on by itself). Apple submits the code once all six are in: no submit step.
@@ -132,10 +157,23 @@ steps:
   - fill: { label: '/^(Key Name|Schlüsselname)$/i', value: "{{keyName}} {{stamp}}", first: true }
   - check: { role: checkbox, name: '/^(Sign in with Apple|Mit Apple anmelden)$/i', checked: true, first: true }
   # Sign in with Apple needs a primary App ID: Configure opens the choice, Save keeps it.
-  # Scoped to the Sign in with Apple row (a li), as for the push key. KNOWN WRONG: the Primary App ID control is a react-select (see STATUS).
+  # Scoped to the Sign in with Apple row (a li), as for the push key.
   - click: { css: 'li:has-text("Sign in with Apple") button:text-matches("^(Configure|Konfigurieren)$", "i")', first: true }
-  - waitFor: { visible: { label: '/^(Primary App ID|Primäre App-ID)$/i', first: true } }
-  - select: { label: '/^(Primary App ID|Primäre App-ID)$/i', value: "{{appId}}", first: true }
+  # SD-155: the old wait here (step 10 of 18) looked for a LABEL "Primary App ID" and timed out live: the dropdown is a react-select, whose
+  # input is not tied to that label, so no field has the label as its name. The wait now looks for the label text OR the react-select input.
+  - waitFor:
+      any:
+        - { visible: { text: '/(Primary App ID|Primäre App-ID)/i', first: true } }
+        - { visible: { css: 'input[id^="react-select"][id$="-input"]', first: true } }
+      timeoutSeconds: 30
+  # The Primary App ID is a react-select (live: input id react-select-N-input, placeholder "Select..."), not a native <select>. ArrowDown on its
+  # input opens the menu without a pointer click (the input is only a few pixels wide and can sit under another element), the typed text
+  # filters the options, and the option whose text holds the App ID is clicked (react-select gives its options the ids
+  # react-select-N-option-M). NOT VERIFIED live: the option texts (name, identifier or both) and that the input is searchable.
+  - press: { css: 'input[id^="react-select"][id$="-input"]', first: true, key: "ArrowDown" }
+  - fill: { css: 'input[id^="react-select"][id$="-input"]', first: true, value: "{{appId}}" }
+  - waitFor: { visible: { css: '[id^="react-select"][id*="-option-"]:has-text("{{appId}}")', first: true }, timeoutSeconds: 15 }
+  - click: { css: '[id^="react-select"][id*="-option-"]:has-text("{{appId}}")', first: true }
   - click: { role: button, name: '/^(Save|Sichern|Speichern)$/i', first: true }
   - screenshot: form-before
   - click: { role: button, name: '/^(Continue|Weiter)$/i', first: true }

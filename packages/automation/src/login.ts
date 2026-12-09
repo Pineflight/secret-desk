@@ -202,7 +202,9 @@ const shownList = (texts: readonly string[]): string => (texts.length > 0 ? text
 
 /** The page as a stalled sign-in's message describes it: the title, then each frame (host and path, headings, buttons, inputs). */
 function describeShown(page: PageDescription): string {
-  const frames = page.frames.slice(0, SHOWN_FRAMES).map((f, i) => `Frame ${i + 1} (${shown(f.url)}): headings ${shownList(f.headings.slice(0, SHOWN_HEADINGS))}; buttons ${shownList(f.buttons.slice(0, SHOWN_HEADINGS))}; inputs ${shownList(f.inputs)}.`);
+  const frames = page.frames.slice(0, SHOWN_FRAMES).map((f, i) => `Frame ${i + 1} (${shown(f.url)}): headings ${shownList(f.headings.slice(0, SHOWN_HEADINGS))}; buttons ${shownList(f.buttons.slice(0, SHOWN_HEADINGS))}; inputs ${shownList(f.inputs)}${f.error ? `; note: ${shown(f.error)}` : ""}.`);
+  // No frame at all means the driver could not read any; say so instead of staying silent about it.
+  if (frames.length === 0) frames.push("No frame of the page could be read.");
   return [`The page shows the title "${shown(page.title)}".`, ...frames].join(" ");
 }
 
@@ -427,6 +429,8 @@ export async function signIn(recipeIn: Recipe, creds: LoginCredentials, driver: 
     let promptClicks = 0;
     // Since when the provider is on a page without a result (0: not waiting for a result).
     let resultSince = 0;
+    // The provider's own landing page (SD-152): `home` is loaded once from there, so that `expect` can hold.
+    let wentHome = false;
     if (typedPassword && !(await met(expect))) {
       typedPassword = false;
       resultSince = Date.now();
@@ -442,6 +446,12 @@ export async function signIn(recipeIn: Recipe, creds: LoginCredentials, driver: 
         return { url };
       }
       await refused();
+      if (!wentHome && form.landed && form.home !== undefined && (await met(form.landed))) {
+        wentHome = true;
+        await hostGuard();
+        await driver.goto(form.home).catch(() => undefined);
+        continue;
+      }
       const onIdpNow = onIdp(await hostNow());
       // Identity-provider pages: a passkey prompt (take the code fallback), the first-use consent (the human confirms in the portal).
       if (idp && onIdpNow && Date.now() >= settleUntil) {

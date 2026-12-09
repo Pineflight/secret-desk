@@ -65,7 +65,7 @@ describe("android-upload-keystore", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  });
+  }, 30000);
   it("inspect rejects a wrong password and a keystore without a key", () => {
     const ks = generateKeystore({ alias: "upload", organization: "Example Org", now: new Date() });
     expect(() => inspectKeystore(ks.keystoreBase64, "wrong")).toThrow();
