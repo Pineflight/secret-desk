@@ -50,7 +50,10 @@ params:
     help: "webhooks: only Webhook Endpoints, Event Destinations with Write. full-except-sensitive: Stripe's full access without sensitive operations. refunds: Charges and Refunds with Write, Payment Intents and Invoices with Read (for partial refunds). checkout: Checkout Sessions and Customers with Write, Products and Prices with Read, Charges and Refunds with Write (for a shop that creates Checkout Sessions and handles refunds)."
 login:
   # Signed in = a dashboard page of an account. Signed out, the dashboard redirects to /login.
-  expect: { url: "^https://dashboard\\.stripe\\.com/acct_[A-Za-z0-9]+/" }
+  # A browser that is already signed in and opens /login lands on /login_success ("Sign in successful") and stays there in the
+  # automated browser (seen 2026-12-11). That page is shown only to a valid session, so it counts as signed in too; without
+  # it the check waited for the email field and failed with "Sign-in step 1 (waitFor) failed".
+  expect: { url: "^https://dashboard\\.stripe\\.com/(acct_[A-Za-z0-9]+/|login_success([?#]|$))" }
   message: Bei Stripe anmelden (Passwort, 2FA).
   # Single sign-on: the button on Stripe's sign-in page (seen on the live page, cookie-less context, 2026-11-03). The
   # Google part is built in and not verified.
