@@ -41,7 +41,7 @@ function driverFor(site: Site): FakeDriver {
   let live = false;
   const d: FakeDriver = new FakeDriver({
     pollMs: 2,
-    visible: ['button "Reject all" (exact)', 'button "Create restricted key" (exact)', 'css input[type="search"]', 'css role=group[name="Permission level"s] >> role=radio[name="Write"s]', 'Feld "Name" (exact)', 'button "Create key"', CONTINUE, 'radio "Custom permissions"', 'radio "Full access—except sensitive operations"'],
+    visible: ['button "Reject all" (exact)', 'button "Create restricted key" (exact)', 'css input[type="search"]:not([placeholder="Search by name"])', 'css role=group[name="Permission level"s] >> role=radio[name="Write"s]', 'Feld "Name" (exact)', 'button "Create key"', CONTINUE, 'radio "Custom permissions"', 'radio "Full access—except sensitive operations"'],
     on: (e, drv) => {
       if (e.action === "goto") {
         drv.url = e.key;
@@ -77,7 +77,7 @@ function driverFor(site: Site): FakeDriver {
         drv.pageText.add(stage === 1 ? "Assign permissions to your key" : stage === 2 ? (custom ? "Select permissions" : "Name and review your key") : "Name and review your key");
         return;
       }
-      if (e.action === "fill" && e.key === 'css input[type="search"]') drv.pageText.add("Webhook Endpoints, Event Destinations");
+      if (e.action === "fill" && e.key === 'css input[type="search"]:not([placeholder="Search by name"])') drv.pageText.add("Webhook Endpoints, Event Destinations");
       if (e.action === "fill" && e.key === 'Feld "Name" (exact)') {
         site.keyMade = "named";
         if (live && site.passwordPrompt) {
