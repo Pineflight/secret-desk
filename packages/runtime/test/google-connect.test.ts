@@ -113,8 +113,8 @@ describe("finishing it", () => {
     const w = world();
     const { authUrl } = await start(w);
     const pasted = `${GOOGLE_REDIRECT_URI}/?state=${stateOf(authUrl)}&code=${encodeURIComponent(CODE)}&scope=x`;
-    const status = await finishGoogleConnect(w.rt, { pasted, expires: "2026-12-09", remember: false });
-    expect(status).toMatchObject({ id: "google", connected: true, source: "session", expires: "2026-12-09" });
+    const status = await finishGoogleConnect(w.rt, { pasted, expires: "2099-12-31", remember: false });
+    expect(status).toMatchObject({ id: "google", connected: true, source: "session", expires: "2099-12-31" });
     expectNoSecret(JSON.stringify(status));
     // The exchange got the code and the verifier whose hash the link carried.
     expect(w.sent).toHaveLength(1);
