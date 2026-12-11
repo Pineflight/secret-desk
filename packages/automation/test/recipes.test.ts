@@ -12,7 +12,7 @@ describe("bundled recipes", () => {
     const recipes = await loadRecipes([RECIPES]);
     expect(recipes.map((r) => r.id).sort()).toEqual(["anthropic-admin-key", "anthropic-api-key", "app-store-connect-in-app-purchase-key", "app-store-connect-team-key", "apple-push-key", "apple-sign-in-key", "github-fine-grained-token", "google-oauth-web-client", "google-play-service-account", "grafana-cloud-access-policy", "openai-admin-key", "openai-api-key", "peecho-api-keys", "revenuecat-secret-api-key", "stripe-restricted-key", "supabase-access-token", "vesselapi-api-key"]);
   });
-  it("stripe-restricted-key counts the login_success page of a signed-in browser as signed in", async () => {
+  it("stripe-restricted-key counts the bare account address and the login_success page of a signed-in browser as signed in", async () => {
     const r = (await loadRecipes([RECIPES])).find((x) => x.id === "stripe-restricted-key")!;
     const expectUrl = (r.login?.expect as { url?: string } | undefined)?.url;
     expect(expectUrl).toBeDefined();
@@ -20,6 +20,9 @@ describe("bundled recipes", () => {
     expect(signedIn.test("https://dashboard.stripe.com/acct_1AbC/dashboard")).toBe(true);
     expect(signedIn.test("https://dashboard.stripe.com/login_success?redirect=%2Facct_1AbC")).toBe(true);
     expect(signedIn.test("https://dashboard.stripe.com/login_success")).toBe(true);
+    expect(signedIn.test("https://dashboard.stripe.com/acct_1AbC")).toBe(true);
+    expect(signedIn.test("https://dashboard.stripe.com/acct_1AbC?x=1")).toBe(true);
+    expect(signedIn.test("https://dashboard.stripe.com/acct_1AbC.evil")).toBe(false);
     expect(signedIn.test("https://dashboard.stripe.com/login")).toBe(false);
     expect(signedIn.test("https://dashboard.stripe.com/login?redirect=%2Flogin_success")).toBe(false);
     expect(signedIn.test("https://dashboard.stripe.com/login_successful")).toBe(false);
