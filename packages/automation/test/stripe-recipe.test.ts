@@ -22,12 +22,12 @@ async function recipe(): Promise<Recipe> {
 }
 
 /** A fake of the key wizard: each "Continue" shows the next heading; "Create key" shows the result with the key in data-text. */
-function wizard(opts: { banner?: boolean; key?: string } = {}): FakeDriver {
+function wizard(opts: { banner?: boolean; key?: string; extraVisible?: string[] } = {}): FakeDriver {
   let stage = 0;
   let custom = false;
   const d: FakeDriver = new FakeDriver({
     pollMs: 2,
-    visible: ['button "Create restricted key" (exact)', 'css input[type="search"]', 'css role=group[name="Permission level"s] >> role=radio[name="Write"s]', 'Feld "Name" (exact)', 'button "Create key"', CONTINUE, 'radio "Custom permissions"', 'radio "Full access—except sensitive operations"', ...(opts.banner === false ? [] : [BANNER])],
+    visible: ['button "Create restricted key" (exact)', 'css input[type="search"]:not([placeholder="Search by name"])', 'css role=group[name="Permission level"s] >> role=radio[name="Write"s]', 'Feld "Name" (exact)', 'button "Create key"', CONTINUE, 'radio "Custom permissions"', 'radio "Full access—except sensitive operations"', ...(opts.banner === false ? [] : [BANNER]), ...(opts.extraVisible ?? [])],
     on: (e, drv) => {
       if (e.action === "goto") {
         drv.url = e.key;
@@ -43,7 +43,7 @@ function wizard(opts: { banner?: boolean; key?: string } = {}): FakeDriver {
         drv.pageText.add(heading);
         return;
       }
-      if (e.action === "fill" && e.key === 'css input[type="search"]') drv.pageText.add("Webhook Endpoints, Event Destinations");
+      if (e.action === "fill" && e.key === 'css input[type="search"]:not([placeholder="Search by name"])') drv.pageText.add("Webhook Endpoints, Event Destinations");
       if (e.action === "click" && e.key === 'button "Create key"') {
         drv.pageText.add("Your new secret key");
         drv.visible.add('css text="Your new secret key" >> xpath=ancestor::*[.//*[starts-with(@aria-label,"rk_")]][1] >> [aria-label^="rk_"]');
@@ -73,7 +73,7 @@ describe("stripe-restricted-key recipe", () => {
     expect(banner).toBeLessThan(firstContinue);
     expect(d.calls.join("\n")).not.toContain("Accept all");
     expect(d.calls).toContain('check radio "Custom permissions"');
-    expect(d.calls).toContain('fill css input[type="search"]');
+    expect(d.calls).toContain('fill css input[type="search"]:not([placeholder="Search by name"])');
     expect(d.calls).toContain('check css role=group[name="Permission level"s] >> role=radio[name="Write"s]');
     expect(d.calls).not.toContain('check radio "Full access—except sensitive operations"');
     expect(d.filled.get('Feld "Name" (exact)')).toBe(VARS.name);
@@ -562,26 +562,22 @@ describe("stripe-restricted-key recipe, checkout preset", () => {
     expect([...order].sort((a, b) => a - b)).toEqual(order);
   });
 
-  it("refuses the checkout preset on the wizard before any key exists", async () => {
+  it("sets the checkout permissions on the wizard row by row (probed 2026-12-11)", async () => {
     const r = await recipe();
-    const d = new FakeDriver({
-      pollMs: 2,
-      visible: [BANNER],
-      on: (e, drv) => {
-        if (e.action === "goto") {
-          drv.url = e.key;
-          drv.pageText.add("Choose how you");
-          drv.visible.add('Text "Choose how you"');
-        }
-      },
-    });
-    const err = (await runRecipe(r, vars(r, { account: ACCOUNT, mode: "sandbox", preset: "checkout" }), d).catch((e: unknown) => e)) as RecipeRunError;
-    expect(err).toBeInstanceOf(RecipeRunError);
-    expect(err.message).toMatch(/single-page form only/);
-    expect(err.createdName).toBeUndefined();
-    expect(d.calls.some((c) => c.startsWith("fill"))).toBe(false);
-    expect(d.calls).not.toContain(`click ${CONTINUE}`);
-    expect(d.calls).not.toContain(`click ${CREATE_EXACT}`);
+    const ROWS: [string, string][] = [["Checkout Sessions", "Write"], ["Customers", "Write"], ["Products", "Read"], ["Prices", "Read"], ["Charges and Refunds", "Write"]];
+    const row = (name: string) => `css [data-testid="permission-row"]:has(:text-is("${name}"))`;
+    const level = (name: string, l: string) => `css [data-testid="permission-row"]:has(:text-is("${name}")) >> nth=0 >> role=radio[name="${l}"s]`;
+    const d = wizard({ extraVisible: ROWS.flatMap(([n, l]) => [row(n), level(n, l)]) });
+    const res = await runRecipe(r, vars(r, { account: ACCOUNT, mode: "sandbox", preset: "checkout" }), d, {}, { pollMs: 2 });
+    expect(res.value.reveal()).toBe(KEY);
+    expect(d.calls).toContain('check radio "Custom permissions"');
+    const checks = ROWS.map(([n, l]) => d.calls.indexOf(`check ${level(n, l)}`));
+    expect(checks.every((i) => i >= 0)).toBe(true);
+    expect([...checks].sort((a, b) => a - b)).toEqual(checks);
+    // Only the listed levels are set: never the webhooks row, never full access.
+    expect(d.calls).not.toContain('check css role=group[name="Permission level"s] >> role=radio[name="Write"s]');
+    expect(d.calls).not.toContain('check radio "Full access—except sensitive operations"');
+    expect(d.calls.indexOf(`check ${level("Charges and Refunds", "Write")}`)).toBeLessThan(d.calls.indexOf('click button "Create key"'));
   });
 
   it("a dry run of the checkout preset stops before Create key", async () => {
