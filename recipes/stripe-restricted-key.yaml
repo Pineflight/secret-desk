@@ -1,4 +1,4 @@
-# STATUS: wizard variant: full run verified live on 2026-11-04 (two sandboxes), earlier parts on 2026-11-03. Single-page variant: verified by probe on 2026-11-04 (fields, create, copy link in the list, key expiry), not as a full recipe run. The live mode, the full-access preset of the single-page variant (refused there) and the sign-in form are not verified. The checkout preset (2026-11-26) is not verified live: its row labels and the Write/Read levels are not probed yet
+# STATUS: wizard variant: full run verified live on 2026-11-04 (two sandboxes), earlier parts on 2026-11-03. Wizard of 2026-12 ("Create secret key", filter field "Search by resource or endpoint", rows [data-testid=permission-row]) probed read-only on 2026-12-11 up to the permission step, incl. the rows of the checkout preset; no key created in the probe. Single-page variant: verified by probe on 2026-11-04 (fields, create, copy link in the list, key expiry), not as a full recipe run. The live mode, the full-access preset of the single-page variant (refused there) and the sign-in form are not verified. The checkout preset (2026-11-26) is not verified live: its row labels and the Write/Read levels are not probed yet
 # Creates a Stripe restricted key for one account and mode (Stripe has no API that creates keys). The key is shown once in the
 # "Your new secret key" view: the page prints it truncated, the full value sits in the attributes `aria-label` and `data-text`
 # of that element (there is no input), so the token is captured from `data-text`.
@@ -149,12 +149,6 @@ steps:
       all:
         - { var: variant, equals: wizard }
         - { var: preset, equals: refunds }
-  # The checkout preset is explored on the single-page form only: refuse on the wizard before anything exists.
-  - fail: "This account shows the key wizard; the preset checkout is supported on the single-page form only. Use the preset webhooks or full-except-sensitive."
-    when:
-      all:
-        - { var: variant, equals: wizard }
-        - { var: preset, equals: checkout }
   - click: { role: button, name: "Reject all", exact: true, optional: true, timeoutSeconds: 8 }
 
   # ---- Wizard ----
@@ -172,6 +166,11 @@ steps:
       all:
         - { var: variant, equals: wizard }
         - { var: preset, equals: webhooks }
+  - check: { role: radio, name: "Custom permissions" }
+    when:
+      all:
+        - { var: variant, equals: wizard }
+        - { var: preset, equals: checkout }
   - check: { role: radio, name: "Full access—except sensitive operations" }
     when:
       all:
@@ -185,7 +184,9 @@ steps:
       all:
         - { var: variant, equals: wizard }
         - { var: preset, equals: webhooks }
-  - fill: { css: 'input[type="search"]', value: "Webhook Endpoints" }
+  # Since 2026-12 the key list behind the panel has its own search box ("Search by name"), which comes first and cannot be
+  # filled while the panel is open; the panel's filter field is "Search by resource or endpoint".
+  - fill: { css: 'input[type="search"]:not([placeholder="Search by name"])', value: "Webhook Endpoints" }
     when:
       all:
         - { var: variant, equals: wizard }
@@ -208,6 +209,94 @@ steps:
       all:
         - { var: variant, equals: wizard }
         - { var: preset, equals: webhooks }
+  # Preset checkout on the wizard (rows probed 2026-12-11): filter by name, then set the level in the row whose name is exactly
+  # the resource. Each row is [data-testid=permission-row] with one group "Permission level" (None / Read / Write). "Products"
+  # also matches the row "Product SKUs" further down, so the first match is taken, as on the single-page form.
+  - waitFor: { text: "Select permissions", timeoutSeconds: 60 }
+    when:
+      all:
+        - { var: variant, equals: wizard }
+        - { var: preset, equals: checkout }
+  - fill: { css: 'input[type="search"]:not([placeholder="Search by name"])', value: "Checkout Sessions" }
+    when:
+      all:
+        - { var: variant, equals: wizard }
+        - { var: preset, equals: checkout }
+  - waitFor: { visible: { css: '[data-testid="permission-row"]:has(:text-is("Checkout Sessions"))' }, timeoutSeconds: 30 }
+    when:
+      all:
+        - { var: variant, equals: wizard }
+        - { var: preset, equals: checkout }
+  - check: { css: '[data-testid="permission-row"]:has(:text-is("Checkout Sessions")) >> nth=0 >> role=radio[name="Write"s]' }
+    when:
+      all:
+        - { var: variant, equals: wizard }
+        - { var: preset, equals: checkout }
+  - fill: { css: 'input[type="search"]:not([placeholder="Search by name"])', value: "Customers" }
+    when:
+      all:
+        - { var: variant, equals: wizard }
+        - { var: preset, equals: checkout }
+  - waitFor: { visible: { css: '[data-testid="permission-row"]:has(:text-is("Customers"))' }, timeoutSeconds: 30 }
+    when:
+      all:
+        - { var: variant, equals: wizard }
+        - { var: preset, equals: checkout }
+  - check: { css: '[data-testid="permission-row"]:has(:text-is("Customers")) >> nth=0 >> role=radio[name="Write"s]' }
+    when:
+      all:
+        - { var: variant, equals: wizard }
+        - { var: preset, equals: checkout }
+  - fill: { css: 'input[type="search"]:not([placeholder="Search by name"])', value: "Products" }
+    when:
+      all:
+        - { var: variant, equals: wizard }
+        - { var: preset, equals: checkout }
+  - waitFor: { visible: { css: '[data-testid="permission-row"]:has(:text-is("Products"))' }, timeoutSeconds: 30 }
+    when:
+      all:
+        - { var: variant, equals: wizard }
+        - { var: preset, equals: checkout }
+  - check: { css: '[data-testid="permission-row"]:has(:text-is("Products")) >> nth=0 >> role=radio[name="Read"s]' }
+    when:
+      all:
+        - { var: variant, equals: wizard }
+        - { var: preset, equals: checkout }
+  - fill: { css: 'input[type="search"]:not([placeholder="Search by name"])', value: "Prices" }
+    when:
+      all:
+        - { var: variant, equals: wizard }
+        - { var: preset, equals: checkout }
+  - waitFor: { visible: { css: '[data-testid="permission-row"]:has(:text-is("Prices"))' }, timeoutSeconds: 30 }
+    when:
+      all:
+        - { var: variant, equals: wizard }
+        - { var: preset, equals: checkout }
+  - check: { css: '[data-testid="permission-row"]:has(:text-is("Prices")) >> nth=0 >> role=radio[name="Read"s]' }
+    when:
+      all:
+        - { var: variant, equals: wizard }
+        - { var: preset, equals: checkout }
+  - fill: { css: 'input[type="search"]:not([placeholder="Search by name"])', value: "Charges" }
+    when:
+      all:
+        - { var: variant, equals: wizard }
+        - { var: preset, equals: checkout }
+  - waitFor: { visible: { css: '[data-testid="permission-row"]:has(:text-is("Charges and Refunds"))' }, timeoutSeconds: 30 }
+    when:
+      all:
+        - { var: variant, equals: wizard }
+        - { var: preset, equals: checkout }
+  - check: { css: '[data-testid="permission-row"]:has(:text-is("Charges and Refunds")) >> nth=0 >> role=radio[name="Write"s]' }
+    when:
+      all:
+        - { var: variant, equals: wizard }
+        - { var: preset, equals: checkout }
+  - click: { role: button, name: "Continue", exact: true }
+    when:
+      all:
+        - { var: variant, equals: wizard }
+        - { var: preset, equals: checkout }
   # Step 4: name and review.
   - waitFor: { text: "Name and review your key", timeoutSeconds: 60 }
     when: { var: variant, equals: wizard }
