@@ -17,18 +17,18 @@
     "@secret-desk/core": "workspace:*",
     "@secret-desk/runtime": "workspace:*",
     "libsodium-wrappers": "^0.8.4",
-    "next": "^16.5.0",
+    "next": "^16.5.1",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
-    "simple-icons": "^16.39.0"
+    "simple-icons": "^16.40.0"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.3.5",
     "@testing-library/jest-dom": "^8.0.0",
     "@testing-library/react": "^16.3.3",
-    "@testing-library/user-event": "^14.6.14",
+    "@testing-library/user-event": "^14.6.15",
     "@types/libsodium-wrappers": "^0.8.2",
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.2.0",
     "happy-dom": "^21.0.4",
@@ -38,6 +38,6 @@
     "yaml": "^2.9.1"
   },
   "optionalDependencies": {
-    "playwright-core": "^1.65.2"
+    "playwright-core": "^1.66.0"
   }
 }

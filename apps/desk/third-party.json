@@ -23,7 +23,7 @@
     },
     {
       "name": "@next/env",
-      "version": "16.5.0",
+      "version": "16.5.1",
       "license": "MIT",
       "source": "https://github.com/vercel/next.js",
       "status": "allowed"
@@ -37,7 +37,7 @@
     },
     {
       "name": "@noble/hashes",
-      "version": "2.4.0",
+      "version": "2.5.0",
       "license": "MIT",
       "source": "https://github.com/paulmillr/noble-hashes",
       "status": "allowed"
@@ -51,7 +51,7 @@
     },
     {
       "name": "@types/node",
-      "version": "26.6.11",
+      "version": "26.6.12",
       "license": "MIT",
       "source": "https://github.com/DefinitelyTyped/DefinitelyTyped",
       "status": "allowed"
@@ -79,7 +79,7 @@
     },
     {
       "name": "baseline-browser-mapping",
-      "version": "2.11.42",
+      "version": "2.11.44",
       "license": "Apache-2.0",
       "source": "https://github.com/web-platform-dx/baseline-browser-mapping",
       "status": "allowed"
@@ -114,7 +114,7 @@
     },
     {
       "name": "caniuse-lite",
-      "version": "1.0.30001830",
+      "version": "1.0.30001832",
       "license": "CC-BY-4.0",
       "source": "browserslist/caniuse-lite",
       "status": "review"
@@ -506,7 +506,7 @@
     },
     {
       "name": "next",
-      "version": "16.5.0",
+      "version": "16.5.1",
       "license": "MIT",
       "source": "vercel/next.js",
       "status": "allowed"
@@ -583,7 +583,7 @@
     },
     {
       "name": "playwright-core",
-      "version": "1.65.2",
+      "version": "1.66.0",
       "license": "Apache-2.0",
       "source": "https://github.com/microsoft/playwright",
       "status": "allowed"
@@ -744,7 +744,7 @@
     },
     {
       "name": "simple-icons",
-      "version": "16.39.0",
+      "version": "16.40.0",
       "license": "CC0-1.0",
       "source": "ssh://git@github.com/simple-icons/simple-icons",
       "status": "allowed"
