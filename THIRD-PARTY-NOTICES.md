@@ -9,20 +9,20 @@ Components: 120. Not on the allow list (MIT, ISC, BSD-2-Clause, BSD-3-Clause, Ap
 | @hono/node-server | 2.1.5 | MIT | https://github.com/honojs/node-server |
 | @img/colour | 1.1.0 | MIT | https://github.com/lovell/colour |
 | @modelcontextprotocol/sdk | 1.32.2 | MIT | https://github.com/modelcontextprotocol/typescript-sdk |
-| @next/env | 16.5.0 | MIT | https://github.com/vercel/next.js |
+| @next/env | 16.5.1 | MIT | https://github.com/vercel/next.js |
 | @next/safe-image-optimization | 0.0.5 | MIT | https://github.com/vercel-labs/next-safe-image-optimization |
-| @noble/hashes | 2.4.0 | MIT | https://github.com/paulmillr/noble-hashes |
+| @noble/hashes | 2.5.0 | MIT | https://github.com/paulmillr/noble-hashes |
 | @swc/helpers | 0.5.24 | Apache-2.0 | https://github.com/swc-project/swc |
-| @types/node | 26.6.11 | MIT | https://github.com/DefinitelyTyped/DefinitelyTyped |
+| @types/node | 26.6.12 | MIT | https://github.com/DefinitelyTyped/DefinitelyTyped |
 | accepts | 2.0.0 | MIT | jshttp/accepts |
 | ajv | 8.20.0 | MIT | ajv-validator/ajv |
 | ajv-formats | 3.0.1 | MIT | https://github.com/ajv-validator/ajv-formats |
-| baseline-browser-mapping | 2.11.42 | Apache-2.0 | https://github.com/web-platform-dx/baseline-browser-mapping |
+| baseline-browser-mapping | 2.11.44 | Apache-2.0 | https://github.com/web-platform-dx/baseline-browser-mapping |
 | body-parser | 2.4.0 | MIT | expressjs/body-parser |
 | bytes | 3.1.2 | MIT | visionmedia/bytes.js |
 | call-bind-apply-helpers | 1.0.2 | MIT | https://github.com/ljharb/call-bind-apply-helpers |
 | call-bound | 1.0.4 | MIT | https://github.com/ljharb/call-bound |
-| caniuse-lite | 1.0.30001830 | CC-BY-4.0 (review) | browserslist/caniuse-lite |
+| caniuse-lite | 1.0.30001832 | CC-BY-4.0 (review) | browserslist/caniuse-lite |
 | client-only | 0.0.1 | MIT | https://reactjs.org/ |
 | content-disposition | 2.0.1 | MIT | jshttp/content-disposition |
 | content-type | 1.0.5 | MIT | jshttp/content-type |
@@ -78,7 +78,7 @@ Components: 120. Not on the allow list (MIT, ISC, BSD-2-Clause, BSD-3-Clause, Ap
 | ms | 2.1.3 | MIT | vercel/ms |
 | nanoid | 3.3.20 | MIT | ai/nanoid |
 | negotiator | 1.1.0 | MIT | jshttp/negotiator |
-| next | 16.5.0 | MIT | vercel/next.js |
+| next | 16.5.1 | MIT | vercel/next.js |
 | node-forge | 1.4.4 | BSD-3-Clause OR GPL-2.0 | https://github.com/digitalbazaar/forge |
 | object-assign | 4.1.1 | MIT | sindresorhus/object-assign |
 | object-inspect | 1.13.4 | MIT | git://github.com/inspect-js/object-inspect |
@@ -89,7 +89,7 @@ Components: 120. Not on the allow list (MIT, ISC, BSD-2-Clause, BSD-3-Clause, Ap
 | path-to-regexp | 8.4.2 | MIT | https://github.com/pillarjs/path-to-regexp |
 | picocolors | 1.1.1 | ISC | alexeyraspopov/picocolors |
 | pkce-challenge | 5.0.1 | MIT | https://github.com/crouchcd/pkce-challenge |
-| playwright-core | 1.65.2 | Apache-2.0 | https://github.com/microsoft/playwright |
+| playwright-core | 1.66.0 | Apache-2.0 | https://github.com/microsoft/playwright |
 | postcss | 8.5.23 | MIT | postcss/postcss |
 | proxy-addr | 2.0.8 | MIT | jshttp/proxy-addr |
 | qs | 6.17.0 | BSD-3-Clause | https://github.com/ljharb/qs |
@@ -112,7 +112,7 @@ Components: 120. Not on the allow list (MIT, ISC, BSD-2-Clause, BSD-3-Clause, Ap
 | side-channel-list | 1.0.1 | MIT | https://github.com/ljharb/side-channel-list |
 | side-channel-map | 1.0.1 | MIT | https://github.com/ljharb/side-channel-map |
 | side-channel-weakmap | 1.0.2 | MIT | https://github.com/ljharb/side-channel-weakmap |
-| simple-icons | 16.39.0 | CC0-1.0 | ssh://git@github.com/simple-icons/simple-icons |
+| simple-icons | 16.40.0 | CC0-1.0 | ssh://git@github.com/simple-icons/simple-icons |
 | source-map-js | 1.3.0 | BSD-3-Clause | 7rulnik/source-map-js |
 | statuses | 2.0.2 | MIT | jshttp/statuses |
 | styled-jsx | 5.1.6 | MIT | vercel/styled-jsx |
