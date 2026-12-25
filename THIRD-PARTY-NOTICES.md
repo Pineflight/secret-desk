@@ -6,23 +6,23 @@ Components: 120. Not on the allow list (MIT, ISC, BSD-2-Clause, BSD-3-Clause, Ap
 
 | Component | Version | License | Source |
 |---|---|---|---|
-| @hono/node-server | 2.1.5 | MIT | https://github.com/honojs/node-server |
+| @hono/node-server | 2.1.13 | MIT | https://github.com/honojs/node-server |
 | @img/colour | 1.1.0 | MIT | https://github.com/lovell/colour |
-| @modelcontextprotocol/sdk | 1.32.2 | MIT | https://github.com/modelcontextprotocol/typescript-sdk |
-| @next/env | 16.5.0 | MIT | https://github.com/vercel/next.js |
+| @modelcontextprotocol/sdk | 1.32.3 | MIT | https://github.com/modelcontextprotocol/typescript-sdk |
+| @next/env | 16.5.3 | MIT | https://github.com/vercel/next.js |
 | @next/safe-image-optimization | 0.0.5 | MIT | https://github.com/vercel-labs/next-safe-image-optimization |
-| @noble/hashes | 2.4.0 | MIT | https://github.com/paulmillr/noble-hashes |
+| @noble/hashes | 2.5.1 | MIT | https://github.com/paulmillr/noble-hashes |
 | @swc/helpers | 0.5.24 | Apache-2.0 | https://github.com/swc-project/swc |
-| @types/node | 26.6.11 | MIT | https://github.com/DefinitelyTyped/DefinitelyTyped |
+| @types/node | 26.6.12 | MIT | https://github.com/DefinitelyTyped/DefinitelyTyped |
 | accepts | 2.0.0 | MIT | jshttp/accepts |
 | ajv | 8.20.0 | MIT | ajv-validator/ajv |
 | ajv-formats | 3.0.1 | MIT | https://github.com/ajv-validator/ajv-formats |
-| baseline-browser-mapping | 2.11.42 | Apache-2.0 | https://github.com/web-platform-dx/baseline-browser-mapping |
+| baseline-browser-mapping | 2.11.45 | Apache-2.0 | https://github.com/web-platform-dx/baseline-browser-mapping |
 | body-parser | 2.4.0 | MIT | expressjs/body-parser |
 | bytes | 3.1.2 | MIT | visionmedia/bytes.js |
 | call-bind-apply-helpers | 1.0.2 | MIT | https://github.com/ljharb/call-bind-apply-helpers |
 | call-bound | 1.0.4 | MIT | https://github.com/ljharb/call-bound |
-| caniuse-lite | 1.0.30001830 | CC-BY-4.0 (review) | browserslist/caniuse-lite |
+| caniuse-lite | 1.0.30001835 | CC-BY-4.0 (review) | browserslist/caniuse-lite |
 | client-only | 0.0.1 | MIT | https://reactjs.org/ |
 | content-disposition | 2.0.1 | MIT | jshttp/content-disposition |
 | content-type | 1.0.5 | MIT | jshttp/content-type |
@@ -30,13 +30,13 @@ Components: 120. Not on the allow list (MIT, ISC, BSD-2-Clause, BSD-3-Clause, Ap
 | cookie | 0.7.2 | MIT | jshttp/cookie |
 | cookie-signature | 1.2.2 | MIT | https://github.com/visionmedia/node-cookie-signature |
 | cors | 2.8.6 | MIT | expressjs/cors |
-| cross-spawn | 7.0.6 | MIT | git@github.com:moxystudio/node-cross-spawn |
+| cross-spawn | 7.1.2 | MIT | git@github.com:moxystudio/node-cross-spawn |
 | debug | 4.4.3 | MIT | git://github.com/debug-js/debug |
 | depd | 2.0.0 | MIT | dougwilson/nodejs-depd |
 | detect-libc | 2.1.2 | Apache-2.0 | git://github.com/lovell/detect-libc |
 | dunder-proto | 1.0.1 | MIT | https://github.com/es-shims/dunder-proto |
 | ee-first | 1.1.1 | MIT | jonathanong/ee-first |
-| encodeurl | 2.0.0 | MIT | pillarjs/encodeurl |
+| encodeurl | 2.0.3 | MIT | pillarjs/encodeurl |
 | es-define-property | 1.0.1 | MIT | https://github.com/ljharb/es-define-property |
 | es-errors | 1.3.0 | MIT | https://github.com/ljharb/es-errors |
 | es-object-atoms | 1.1.2 | MIT | https://github.com/ljharb/es-object-atoms |
@@ -45,7 +45,7 @@ Components: 120. Not on the allow list (MIT, ISC, BSD-2-Clause, BSD-3-Clause, Ap
 | eventsource | 3.0.7 | MIT | git://git@github.com/EventSource/eventsource |
 | eventsource-parser | 3.1.1 | MIT | ssh://git@github.com/rexxars/eventsource-parser |
 | express | 5.3.0 | MIT | expressjs/express |
-| express-rate-limit | 8.7.1 | MIT | https://github.com/express-rate-limit/express-rate-limit |
+| express-rate-limit | 8.7.6 | MIT | https://github.com/express-rate-limit/express-rate-limit |
 | fast-deep-equal | 3.1.3 | MIT | https://github.com/epoberezkin/fast-deep-equal |
 | fast-uri | 3.1.9 | BSD-3-Clause | https://github.com/fastify/fast-uri |
 | finalhandler | 2.1.1 | MIT | pillarjs/finalhandler |
@@ -57,15 +57,15 @@ Components: 120. Not on the allow list (MIT, ISC, BSD-2-Clause, BSD-3-Clause, Ap
 | gopd | 1.2.0 | MIT | https://github.com/ljharb/gopd |
 | has-symbols | 1.1.0 | MIT | git://github.com/inspect-js/has-symbols |
 | hasown | 2.0.4 | MIT | https://github.com/inspect-js/hasOwn |
-| hono | 4.13.14 | MIT | https://github.com/honojs/hono |
+| hono | 4.13.27 | MIT | https://github.com/honojs/hono |
 | http-errors | 2.0.1 | MIT | jshttp/http-errors |
 | iconv-lite | 0.7.3 | MIT | https://github.com/pillarjs/iconv-lite |
 | inherits | 2.0.4 | ISC | git://github.com/isaacs/inherits |
-| ip-address | 10.7.5 | MIT | https://github.com/beaugunderson/ip-address |
+| ip-address | 10.7.7 | MIT | https://github.com/beaugunderson/ip-address |
 | ipaddr.js | 1.9.1 | MIT | git://github.com/whitequark/ipaddr.js |
 | is-promise | 4.0.0 | MIT | https://github.com/then/is-promise |
 | isexe | 2.0.0 | ISC | https://github.com/isaacs/isexe |
-| jose | 6.2.13 | MIT | panva/jose |
+| jose | 6.3.1 | MIT | panva/jose |
 | json-schema-traverse | 1.0.0 | MIT | https://github.com/epoberezkin/json-schema-traverse |
 | json-schema-typed | 8.0.2 | BSD-2-Clause | https://github.com/RemyRylan/json-schema-typed |
 | libsodium | 0.8.4 | ISC | https://github.com/jedisct1/libsodium.js |
@@ -78,27 +78,27 @@ Components: 120. Not on the allow list (MIT, ISC, BSD-2-Clause, BSD-3-Clause, Ap
 | ms | 2.1.3 | MIT | vercel/ms |
 | nanoid | 3.3.20 | MIT | ai/nanoid |
 | negotiator | 1.1.0 | MIT | jshttp/negotiator |
-| next | 16.5.0 | MIT | vercel/next.js |
-| node-forge | 1.4.4 | BSD-3-Clause OR GPL-2.0 | https://github.com/digitalbazaar/forge |
+| next | 16.5.3 | MIT | vercel/next.js |
+| node-forge | 1.4.5 | BSD-3-Clause OR GPL-2.0 | https://github.com/digitalbazaar/forge |
 | object-assign | 4.1.1 | MIT | sindresorhus/object-assign |
-| object-inspect | 1.13.4 | MIT | git://github.com/inspect-js/object-inspect |
+| object-inspect | 1.14.0 | MIT | ssh://github.com/inspect-js/object-inspect |
 | on-finished | 2.4.2 | MIT | jshttp/on-finished |
 | once | 1.4.0 | ISC | git://github.com/isaacs/once |
 | parseurl | 1.3.3 | MIT | pillarjs/parseurl |
 | path-key | 3.1.1 | MIT | sindresorhus/path-key |
 | path-to-regexp | 8.4.2 | MIT | https://github.com/pillarjs/path-to-regexp |
 | picocolors | 1.1.1 | ISC | alexeyraspopov/picocolors |
-| pkce-challenge | 5.0.1 | MIT | https://github.com/crouchcd/pkce-challenge |
-| playwright-core | 1.65.2 | Apache-2.0 | https://github.com/microsoft/playwright |
+| pkce-challenge | 5.0.2 | MIT | https://github.com/crouchcd/pkce-challenge |
+| playwright-core | 1.66.1 | Apache-2.0 | https://github.com/microsoft/playwright |
 | postcss | 8.5.23 | MIT | postcss/postcss |
 | proxy-addr | 2.0.8 | MIT | jshttp/proxy-addr |
-| qs | 6.17.0 | BSD-3-Clause | https://github.com/ljharb/qs |
+| qs | 6.17.2 | BSD-3-Clause | https://github.com/ljharb/qs |
 | range-parser | 1.3.0 | MIT | jshttp/range-parser |
 | raw-body | 3.0.2 | MIT | stream-utils/raw-body |
 | react | 19.3.1 | MIT | https://github.com/react/react |
 | react-dom | 19.3.1 | MIT | https://github.com/react/react |
 | require-from-string | 2.0.2 | MIT | floatdrop/require-from-string |
-| router | 2.2.0 | MIT | pillarjs/router |
+| router | 2.3.0 | MIT | pillarjs/router |
 | safer-buffer | 2.1.2 | MIT | https://github.com/ChALkeR/safer-buffer |
 | scheduler | 0.28.0 | MIT | https://github.com/react/react |
 | semver | 7.8.6 | ISC | https://github.com/npm/node-semver |
@@ -112,7 +112,7 @@ Components: 120. Not on the allow list (MIT, ISC, BSD-2-Clause, BSD-3-Clause, Ap
 | side-channel-list | 1.0.1 | MIT | https://github.com/ljharb/side-channel-list |
 | side-channel-map | 1.0.1 | MIT | https://github.com/ljharb/side-channel-map |
 | side-channel-weakmap | 1.0.2 | MIT | https://github.com/ljharb/side-channel-weakmap |
-| simple-icons | 16.39.0 | CC0-1.0 | ssh://git@github.com/simple-icons/simple-icons |
+| simple-icons | 16.41.0 | CC0-1.0 | ssh://git@github.com/simple-icons/simple-icons |
 | source-map-js | 1.3.0 | BSD-3-Clause | 7rulnik/source-map-js |
 | statuses | 2.0.2 | MIT | jshttp/statuses |
 | styled-jsx | 5.1.6 | MIT | vercel/styled-jsx |
