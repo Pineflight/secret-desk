@@ -112,7 +112,8 @@ describe("the providers' portable entry stays free of Node APIs", () => {
     expect(pkg.exports["./portable"]).toEqual({ types: "./dist/portable.d.ts", default: "./dist/portable.js" });
     expect(pkg.exports["."].default).toBe("./dist/index.js");
     // node-forge belongs to the Node-only android-upload-keystore provider; the portable entry never imports it (checked above).
-    expect(pkg.dependencies).toEqual({ "@secret-desk/core": "workspace:*", "node-forge": "1.4.4" });
+    // Exactly these two, node-forge pinned to one exact release; which release is Dependabot's job.
+    expect(pkg.dependencies).toEqual({ "@secret-desk/core": "workspace:*", "node-forge": expect.stringMatching(/^\d+\.\d+\.\d+$/) });
   });
 
   it("the entry exports the portable providers and registry", () => {
