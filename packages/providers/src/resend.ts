@@ -1,7 +1,7 @@
-import { SecretValue, type Check, type DiscoverContext, type DiscoveredOption, type ParamSpec, type PreflightContext, type PreflightFinding, type PreflightResult, type Provider, type VerifyContext } from "@secret-desk/core/portable";
+import { IssuedButFailedError, SecretValue, type Check,type DiscoverContext, type DiscoveredOption, type ParamSpec, type PreflightContext, type PreflightFinding, type PreflightResult, type Provider, type VerifyContext } from "@secret-desk/core/portable";
 import { asList, getJson, readFailure, str, unknownKind } from "./discover.js";
 import { check, isRecord, probeWithConnection, sameSet, step, strings } from "./checks.js";
-import { badResponse, callWithToken, JSON_HEADERS, optionalString, ProviderError, requireString, requireStringArray, revokeIdempotent, seg } from "./http.js";
+import { acceptedButUnusable, badResponse, callWithToken, JSON_HEADERS, optionalString, ProviderError, requireString, requireStringArray, revokeIdempotent, seg } from "./http.js";
 
 const API = "https://api.resend.com/api-keys";
 const ID = "resend-api-key";
@@ -154,6 +154,26 @@ const webhookSpecs: ParamSpec[] = [
   { key: "events", label: "Ereignisse", labelEn: "Events", type: "stringList", required: true, help: "Abonnierte Ereignisse, zum Beispiel email.sent.", helpEn: "Subscribed events, for example email.sent." },
 ];
 
+/** Address in the URL parser's form (trimmed, lower-case host), so both sides of a comparison are written alike. */
+function addressOf(value: unknown): string {
+  if (typeof value !== "string") return "";
+  const text = value.trim();
+  try {
+    return new URL(text).href;
+  } catch {
+    return text;
+  }
+}
+
+/** Origin only (scheme, host, port) for messages: path and query can carry secrets. */
+function originOf(value: unknown): string {
+  try {
+    return new URL(String(value)).origin;
+  } catch {
+    return "(Adresse nicht lesbar)";
+  }
+}
+
 /** Reads the endpoint list: stops at the wanted endpoint (verify), or reads every page when `done` never says so (preflight). */
 function readWebhookList(ctx: VerifyContext, done: (rows: Record<string, unknown>[]) => boolean) {
   return readPaged(WEBHOOKS, (url) => probeWithConnection(WEBHOOK_ID, ctx, "resend", url), done);
@@ -166,7 +186,7 @@ export const resendWebhookProvider: Provider = {
   connection: "resend",
   params: webhookSpecs,
   async preflight(ctx: PreflightContext): Promise<PreflightResult> {
-    const address = String(ctx.params["url"]);
+    const address = addressOf(ctx.params["url"]);
     const findings: PreflightFinding[] = [];
     try {
       // Read every page: otherwise an endpoint with the same address on a later page would be missed.
@@ -176,10 +196,22 @@ export const resendWebhookProvider: Provider = {
       });
       const { list } = await readPaged(WEBHOOKS, page, () => false);
       if (!list) throw badResponse(WEBHOOK_ID);
-      const same = list.find((w) => w["endpoint"] === address);
-      if (same) findings.push({ id: "endpoint", level: "fail", label: `Ein Endpunkt mit dieser Adresse existiert schon (Kennung ${String(same["id"])})`, detail: "Zuerst loeschen oder widerrufen, bevor ein neues Signaturgeheimnis fuer dieselbe Adresse entsteht" });
-      else if (list.length > 0) findings.push({ id: "endpoint", level: "warn", label: `Im Konto gibt es schon ${list.length} anderen Endpunkt(e): ein Tarif erlaubt eventuell nur einen Endpunkt`, detail: list.map((w) => String(w["endpoint"])).join(", ") });
-      else findings.push({ id: "endpoint", level: "ok", label: "Im Konto gibt es noch keinen Endpunkt" });
+      const sameAddress = list.filter((w) => addressOf(w["endpoint"]) === address);
+      const foreign = sameAddress.find((w) => String(w["id"]) !== ctx.secret.externalId);
+      const own = sameAddress.find((w) => String(w["id"]) === ctx.secret.externalId);
+      if (foreign) {
+        findings.push({ id: "endpoint", level: "fail", label: `Ein fremder Endpunkt mit dieser Adresse existiert schon (Kennung ${String(foreign["id"])})`, detail: "Im Resend-Dashboard loeschen, bevor ein neues Signaturgeheimnis fuer dieselbe Adresse entsteht" });
+      } else if (own) {
+        // A renewal: the entry's own endpoint. A plan with one endpoint refuses the new one and changes nothing.
+        findings.push({ id: "endpoint", level: "warn", label: `Der Endpunkt mit dieser Adresse ist der des Eintrags (Kennung ${String(own["id"])}): eine Erneuerung legt einen zweiten an`, detail: "Erlaubt der Tarif nur einen Endpunkt, weist der Anbieter das ab und aendert nichts. Dann den alten Endpunkt zuerst im Resend-Dashboard loeschen." });
+      } else if (list.length > 0) {
+        // Only origin and id: the path and the query can carry secrets.
+        const shown = list.slice(0, 5).map((w) => `${String(w["id"])} ${originOf(w["endpoint"])}`);
+        const rest = list.length - shown.length;
+        findings.push({ id: "endpoint", level: "warn", label: `Im Konto gibt es schon ${list.length} anderen Endpunkt(e): ein Tarif erlaubt eventuell nur einen Endpunkt`, detail: [shown.join(", "), rest > 0 ? `und ${rest} weitere` : ""].filter(Boolean).join(", ") });
+      } else {
+        findings.push({ id: "endpoint", level: "ok", label: "Im Konto gibt es noch keinen Endpunkt" });
+      }
     } catch (err) {
       if (err instanceof Error && err.name === "NotConnectedError") throw err;
       findings.push(readFailure(err, "Webhooks"));
@@ -189,13 +221,23 @@ export const resendWebhookProvider: Provider = {
   async issue(ctx) {
     const url = requireString(WEBHOOK_ID, ctx.params, "url");
     const events = requireStringArray(WEBHOOK_ID, ctx.params, "events");
-    const res = await callWithToken<{ id?: string; signing_secret?: string }>(WEBHOOK_ID, ctx, "resend", WEBHOOKS, {
-      method: "POST",
-      headers: JSON_HEADERS,
-      body: JSON.stringify({ endpoint: url, events }),
-    });
-    if (!res || typeof res.signing_secret !== "string" || typeof res.id !== "string") throw badResponse(WEBHOOK_ID);
-    return { value: new SecretValue(res.signing_secret), externalId: res.id, expiresAt: null };
+    let res: { id?: unknown; signing_secret?: unknown } | undefined;
+    try {
+      res = await callWithToken<{ id?: unknown; signing_secret?: unknown }>(WEBHOOK_ID, ctx, "resend", WEBHOOKS, {
+        method: "POST",
+        headers: JSON_HEADERS,
+        body: JSON.stringify({ endpoint: url, events }),
+      });
+    } catch (err) {
+      // An answer with success status that cannot be read: the endpoint may exist now.
+      throw acceptedButUnusable(WEBHOOK_ID, err, { replacedOld: false });
+    }
+    const id = typeof res?.id === "string" && res.id !== "" ? res.id : undefined;
+    const signingSecret = typeof res?.signing_secret === "string" && res.signing_secret !== "" ? res.signing_secret : undefined;
+    if (id === undefined || signingSecret === undefined) {
+      throw new IssuedButFailedError(new ProviderError(WEBHOOK_ID, null, "Antwort ohne Kennung oder Signaturgeheimnis: der Endpunkt besteht beim Anbieter eventuell, im Resend-Dashboard pruefen und loeschen").message, { externalId: id, replacedOld: false });
+    }
+    return { value: new SecretValue(signingSecret), externalId: id, expiresAt: null };
   },
   verify(ctx) {
     return step(ctx, "status", "Endpunkt beim Anbieter", async () => {
@@ -205,8 +247,8 @@ export const resendWebhookProvider: Provider = {
       if (!ctx.externalId || !entry) return [check("status", "Endpunkt beim Anbieter", "fail", { expected: ctx.externalId ?? "Kennung", actual: "nicht in der Liste" })];
       const out: Check[] = [];
       out.push(check("status", "Endpunkt ist aktiv", entry["status"] === "enabled" ? "pass" : "fail", { expected: "enabled", actual: String(entry["status"] ?? "unbekannt") }));
-      const wantUrl = typeof ctx.params["url"] === "string" ? ctx.params["url"] : undefined;
-      if (wantUrl) out.push(check("url", "Endpunkt-URL", entry["endpoint"] === wantUrl ? "pass" : "fail", { expected: wantUrl, actual: typeof entry["endpoint"] === "string" ? entry["endpoint"] : "unbekannt" }));
+      const wantUrl = addressOf(ctx.params["url"]);
+      if (wantUrl) out.push(check("url", "Endpunkt-URL", addressOf(entry["endpoint"]) === wantUrl ? "pass" : "fail", { expected: wantUrl, actual: typeof entry["endpoint"] === "string" ? entry["endpoint"] : "unbekannt" }));
       const wantEvents = strings(ctx.params["events"]);
       const haveEvents = strings(entry["events"]);
       if (wantEvents && haveEvents) {

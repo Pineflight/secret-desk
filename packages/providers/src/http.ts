@@ -16,8 +16,9 @@ const MAX_MESSAGE = 200;
 export const TIMEOUT_MS = 20_000;
 
 // Sicherheitsnetz fuer Werte, die der Aufrufer nicht kennt: Felder mit Wertnamen und typische Token-Praefixe.
-const FIELD = /("(?:api_key|apikey|token|key|secret|value|password|access_token|client_secret)"\s*:\s*")[^"]*(")/gi;
-const PREFIXED = /\b(?:whsec|sk_live|sk_test|rk_live|rk_test|glsa|cfut|sbp|sb_secret)_[A-Za-z0-9_-]{6,}/g;
+const FIELD = /("(?:api_key|apikey|token|key|secret|signing_secret|value|password|access_token|client_secret)"\s*:\s*")[^"]*(")/gi;
+// Webhook signing secrets are base64: they may carry + / and = padding.
+const PREFIXED = /\b(?:whsec|sk_live|sk_test|rk_live|rk_test|glsa|cfut|sbp|sb_secret)_[A-Za-z0-9_+\/=-]{6,}/g;
 
 /** Bereinigt zuerst, kuerzt danach (sonst koennte ein Wert halb abgeschnitten durchrutschen). */
 export function safeText(text: string, secrets: string[]): string {
