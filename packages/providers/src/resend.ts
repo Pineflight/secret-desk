@@ -1,11 +1,13 @@
-import { SecretValue, type Check, type DiscoverContext, type DiscoveredOption, type ParamSpec, type PreflightContext, type PreflightFinding, type PreflightResult, type Provider, type VerifyContext } from "@secret-desk/core/portable";
+import { IssuedButFailedError, SecretValue, type Check, type DiscoverContext, type DiscoveredOption, type ParamSpec, type PreflightContext, type PreflightFinding, type PreflightResult, type Provider, type VerifyContext } from "@secret-desk/core/portable";
 import { asList, getJson, readFailure, str, unknownKind } from "./discover.js";
-import { check, isRecord, probeWithConnection, step } from "./checks.js";
-import { badResponse, callWithToken, JSON_HEADERS, optionalString, ProviderError, revokeIdempotent, seg } from "./http.js";
+import { check, isRecord, probeWithConnection, sameSet, step, strings } from "./checks.js";
+import { acceptedButUnusable, badResponse, callWithToken, JSON_HEADERS, optionalString, ProviderError, requireString, requireStringArray, revokeIdempotent, seg } from "./http.js";
 
 const API = "https://api.resend.com/api-keys";
 const ID = "resend-api-key";
 const DOMAINS = "https://api.resend.com/domains";
+const WEBHOOKS = "https://api.resend.com/webhooks";
+const WEBHOOK_ID = "resend-webhook-secret";
 
 const specs: ParamSpec[] = [
   {
@@ -66,18 +68,32 @@ async function preflightResend(ctx: PreflightContext): Promise<PreflightResult> 
   return { resource, findings };
 }
 
-/** Die Liste der Schluessel ist seitenweise: alle Seiten lesen (bis zu 20), sonst fehlt ein aelterer Schluessel scheinbar. */
-async function readKeyList(ctx: VerifyContext): Promise<{ status: number; list: Record<string, unknown>[] | undefined }> {
-  let r = await probeWithConnection(ID, ctx, "resend", `${API}?limit=100`);
+/** One page of a list: status code and the decoded answer. */
+interface Page {
+  status: number;
+  json: unknown;
+}
+
+/**
+ * Reads a paged list of the provider (keys, endpoints): up to 20 pages of 100, continued with `after`.
+ * `done` stops early once the rows read so far answer the question. The list is undefined when a page is no list or not a success.
+ */
+async function readPaged(base: string, fetchPage: (url: string) => Promise<Page>, done: (rows: Record<string, unknown>[]) => boolean): Promise<{ status: number; list: Record<string, unknown>[] | undefined }> {
   const pageOf = (json: unknown) => (isRecord(json) && Array.isArray(json["data"]) ? json["data"].filter(isRecord) : undefined);
+  let r = await fetchPage(`${base}?limit=100`);
   let list = pageOf(r.json);
-  for (let page = 1; page < 20 && list && list.length > 0 && isRecord(r.json) && r.json["has_more"] === true && !list.some((k) => String(k["id"]) === ctx.externalId); page += 1) {
-    r = await probeWithConnection(ID, ctx, "resend", `${API}?limit=100&after=${seg(String(list[list.length - 1]!["id"]))}`);
+  for (let page = 1; page < 20 && list && list.length > 0 && isRecord(r.json) && r.json["has_more"] === true && !done(list); page += 1) {
+    r = await fetchPage(`${base}?limit=100&after=${seg(String(list[list.length - 1]!["id"]))}`);
     const next = pageOf(r.json);
     if (!next || r.status < 200 || r.status >= 300) return { status: r.status, list: undefined };
     list = [...list, ...next];
   }
   return { status: r.status, list };
+}
+
+/** Die Liste der Schluessel: alle Seiten lesen, sonst fehlt ein aelterer Schluessel scheinbar. */
+function readKeyList(ctx: VerifyContext): Promise<{ status: number; list: Record<string, unknown>[] | undefined }> {
+  return readPaged(API, (url) => probeWithConnection(ID, ctx, "resend", url), (rows) => rows.some((k) => String(k["id"]) === ctx.externalId));
 }
 
 export const resendProvider: Provider = {
@@ -133,4 +149,129 @@ export const resendProvider: Provider = {
   },
 };
 
-export const resendProviders: Provider[] = [resendProvider];
+const webhookSpecs: ParamSpec[] = [
+  { key: "url", label: "Endpunkt-Adresse", labelEn: "Endpoint URL", type: "url", required: true, help: "https-Adresse, an die Resend die Ereignisse sendet.", helpEn: "https address Resend sends the events to." },
+  { key: "events", label: "Ereignisse", labelEn: "Events", type: "stringList", required: true, help: "Abonnierte Ereignisse, zum Beispiel email.sent.", helpEn: "Subscribed events, for example email.sent." },
+];
+
+/** Address in the URL parser's form (trimmed, lower-case host), so both sides of a comparison are written alike. */
+function addressOf(value: unknown): string {
+  if (typeof value !== "string") return "";
+  const text = value.trim();
+  try {
+    return new URL(text).href;
+  } catch {
+    return text;
+  }
+}
+
+/** Origin only (scheme, host, port) for messages: path and query can carry secrets. */
+function originOf(value: unknown): string {
+  try {
+    return new URL(String(value)).origin;
+  } catch {
+    return "(Adresse nicht lesbar)";
+  }
+}
+
+/** Reads the endpoint list: stops at the wanted endpoint (verify), or reads every page when `done` never says so (preflight). */
+function readWebhookList(ctx: VerifyContext, done: (rows: Record<string, unknown>[]) => boolean) {
+  return readPaged(WEBHOOKS, (url) => probeWithConnection(WEBHOOK_ID, ctx, "resend", url), done);
+}
+
+export const resendWebhookProvider: Provider = {
+  id: WEBHOOK_ID,
+  label: "Resend Webhook-Secret",
+  kind: "automatic",
+  connection: "resend",
+  params: webhookSpecs,
+  async preflight(ctx: PreflightContext): Promise<PreflightResult> {
+    const address = addressOf(ctx.params["url"]);
+    const findings: PreflightFinding[] = [];
+    try {
+      // Read every page: otherwise an endpoint with the same address on a later page would be missed.
+      const page = (url: string) => getJson<unknown>(WEBHOOK_ID, ctx, "resend", url).then((json) => {
+        if (json === undefined) throw badResponse(WEBHOOK_ID);
+        return { status: 200, json };
+      });
+      const { list } = await readPaged(WEBHOOKS, page, () => false);
+      if (!list) throw badResponse(WEBHOOK_ID);
+      const sameAddress = list.filter((w) => addressOf(w["endpoint"]) === address);
+      const foreign = sameAddress.find((w) => String(w["id"]) !== ctx.secret.externalId);
+      const own = sameAddress.find((w) => String(w["id"]) === ctx.secret.externalId);
+      if (foreign) {
+        findings.push({ id: "endpoint", level: "fail", label: `Ein fremder Endpunkt mit dieser Adresse existiert schon (Kennung ${String(foreign["id"])})`, detail: "Im Resend-Dashboard loeschen, bevor ein neues Signaturgeheimnis fuer dieselbe Adresse entsteht" });
+      } else if (own) {
+        // A renewal: the entry's own endpoint. A plan with one endpoint refuses the new one and changes nothing.
+        findings.push({ id: "endpoint", level: "warn", label: `Der Endpunkt mit dieser Adresse ist der des Eintrags (Kennung ${String(own["id"])}): eine Erneuerung legt einen zweiten an`, detail: "Erlaubt der Tarif nur einen Endpunkt, weist der Anbieter das ab und aendert nichts. Dann den alten Endpunkt zuerst im Resend-Dashboard loeschen." });
+      } else if (list.length > 0) {
+        // Only origin and id: the path and the query can carry secrets.
+        const shown = list.slice(0, 5).map((w) => `${String(w["id"])} ${originOf(w["endpoint"])}`);
+        const rest = list.length - shown.length;
+        findings.push({ id: "endpoint", level: "warn", label: `Im Konto gibt es schon ${list.length} anderen Endpunkt(e): ein Tarif erlaubt eventuell nur einen Endpunkt`, detail: [shown.join(", "), rest > 0 ? `und ${rest} weitere` : ""].filter(Boolean).join(", ") });
+      } else {
+        findings.push({ id: "endpoint", level: "ok", label: "Im Konto gibt es noch keinen Endpunkt" });
+      }
+    } catch (err) {
+      if (err instanceof Error && err.name === "NotConnectedError") throw err;
+      findings.push(readFailure(err, "Webhooks"));
+    }
+    return { resource: address, findings };
+  },
+  async issue(ctx) {
+    const url = requireString(WEBHOOK_ID, ctx.params, "url");
+    const events = requireStringArray(WEBHOOK_ID, ctx.params, "events");
+    let res: { id?: unknown; signing_secret?: unknown } | undefined;
+    try {
+      res = await callWithToken<{ id?: unknown; signing_secret?: unknown }>(WEBHOOK_ID, ctx, "resend", WEBHOOKS, {
+        method: "POST",
+        headers: JSON_HEADERS,
+        body: JSON.stringify({ endpoint: url, events }),
+      });
+    } catch (err) {
+      // An answer with success status that cannot be read: the endpoint may exist now.
+      throw acceptedButUnusable(WEBHOOK_ID, err, { replacedOld: false });
+    }
+    const id = typeof res?.id === "string" && res.id !== "" ? res.id : undefined;
+    const signingSecret = typeof res?.signing_secret === "string" && res.signing_secret !== "" ? res.signing_secret : undefined;
+    if (id === undefined || signingSecret === undefined) {
+      throw new IssuedButFailedError(new ProviderError(WEBHOOK_ID, null, "Antwort ohne Kennung oder Signaturgeheimnis: der Endpunkt besteht beim Anbieter eventuell, im Resend-Dashboard pruefen und loeschen").message, { externalId: id, replacedOld: false });
+    }
+    return { value: new SecretValue(signingSecret), externalId: id, expiresAt: null };
+  },
+  verify(ctx) {
+    return step(ctx, "status", "Endpunkt beim Anbieter", async () => {
+      const { status, list } = await readWebhookList(ctx, (rows) => rows.some((w) => String(w["id"]) === ctx.externalId));
+      if (!list || status < 200 || status >= 300) return [check("status", "Endpunkt beim Anbieter", "warn", { actual: `HTTP ${status}`, detail: "Liste der Endpunkte nicht lesbar" })];
+      const entry = list.find((w) => String(w["id"]) === ctx.externalId);
+      if (!ctx.externalId || !entry) return [check("status", "Endpunkt beim Anbieter", "fail", { expected: ctx.externalId ?? "Kennung", actual: "nicht in der Liste" })];
+      const out: Check[] = [];
+      out.push(check("status", "Endpunkt ist aktiv", entry["status"] === "enabled" ? "pass" : "fail", { expected: "enabled", actual: String(entry["status"] ?? "unbekannt") }));
+      const wantUrl = addressOf(ctx.params["url"]);
+      if (wantUrl) out.push(check("url", "Endpunkt-URL", addressOf(entry["endpoint"]) === wantUrl ? "pass" : "fail", { expected: wantUrl, actual: typeof entry["endpoint"] === "string" ? entry["endpoint"] : "unbekannt" }));
+      const wantEvents = strings(ctx.params["events"]);
+      const haveEvents = strings(entry["events"]);
+      if (wantEvents && haveEvents) {
+        const { missing, extra } = sameSet(haveEvents, wantEvents);
+        const parts = [extra.length ? `Zusaetzlich: ${extra.join(", ")}` : "", missing.length ? `Fehlt: ${missing.join(", ")}` : ""].filter(Boolean);
+        out.push(check("events", "Ereignisse", parts.length ? "fail" : "pass", { expected: [...wantEvents].sort().join(", "), actual: [...haveEvents].sort().join(", "), ...(parts.length ? { detail: parts.join("; ") } : {}) }));
+      } else {
+        out.push(check("events", "Ereignisse", "warn", { detail: "Ereignisliste fehlt in Parametern oder Antwort" }));
+      }
+      return out;
+    });
+  },
+  reviewChecklist(secret) {
+    const url = typeof secret.params["url"] === "string" ? secret.params["url"] : undefined;
+    return [
+      url ? `Die Endpunkt-Adresse ist ${url}` : "Die Endpunkt-Adresse stimmt mit dem Dienst ueberein",
+      "Die abonnierten Ereignisse sind genau die, die der Dienst verarbeitet",
+      "Der Endpunkt ist aktiv (Status enabled)",
+    ];
+  },
+  async revoke(ctx) {
+    await revokeIdempotent(() => callWithToken(WEBHOOK_ID, ctx, "resend", `${WEBHOOKS}/${seg(ctx.externalId)}`, { method: "DELETE" }));
+  },
+};
+
+export const resendProviders: Provider[] = [resendProvider, resendWebhookProvider];

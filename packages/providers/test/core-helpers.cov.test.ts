@@ -85,6 +85,11 @@ describe("param helpers", () => {
     expect(safeText('{"token":"abc"}', [])).toBe('{"token":"***"}');
     expect(safeText("x".repeat(300), [])).toHaveLength(203);
   });
+  it("safeText masks a signing_secret field and a whsec value with base64 characters", () => {
+    expect(safeText('{"signing_secret":"abcdef123"}', [])).toBe('{"signing_secret":"***"}');
+    expect(safeText("whsec_AbC+dE/f=gH12 tail", [])).toBe("*** tail");
+    expect(safeText("value whsec_Zz9+/=Qq8 end", [])).toBe("value *** end");
+  });
 });
 
 describe("checks helpers", () => {

@@ -112,6 +112,7 @@ The same list as in [PROVIDERS.md](PROVIDERS.md#parameters-per-provider), with t
 | `supabase-service-role` | `projectRef`, `url` | `projectRef` yes | as above | as above |
 | `resend-api-key` | `permission` | no, default `sending_access` | fixed: `sending_access`, `full_access` | none |
 | | `domainId` | yes if `permission` is `sending_access` (also when omitted), not used for `full_access` | domains of the account | domain name contains the repository, exactly one hit |
+| `resend-webhook-secret` | `url`, `events` | yes | typed by hand | none |
 | `revenuecat-secret-key` | `projectId` | no (integration default allowed) | projects of the key | only if exactly one project |
 | `grafana-service-account-token` | `baseUrl` | yes (integration default allowed) | typed by hand | none |
 | | `serviceAccountId` | yes | service accounts of the stack at `baseUrl` | only if the stack has exactly one |

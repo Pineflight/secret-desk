@@ -11,6 +11,7 @@ const DEFAULT_ORDER = [
   "supabase-api-key", "supabase-service-role", "supabase-db-password",
   "stripe-webhook-secret",
   "resend-api-key",
+  "resend-webhook-secret",
   "revenuecat-secret-key",
   "openai",
   "grafana-service-account-token", "grafana-access-policy-token",
@@ -22,7 +23,7 @@ const DEFAULT_ORDER = [
   "stripe-restricted-key", "supabase-access-token", "github-fine-grained-token", "telegram-bot",
 ];
 const PORTABLE_ORDER = [
-  "cloudflare-token", "cloudflare-turnstile", "cloudflare-access-service-token", "stripe-webhook-secret", "resend-api-key", "revenuecat-secret-key", "openai",
+  "cloudflare-token", "cloudflare-turnstile", "cloudflare-access-service-token", "stripe-webhook-secret", "resend-api-key", "resend-webhook-secret", "revenuecat-secret-key", "openai",
   "grafana-service-account-token", "grafana-access-policy-token", "stripe-restricted-key", "supabase-access-token", "github-fine-grained-token", "telegram-bot",
 ];
 
