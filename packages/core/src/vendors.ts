@@ -75,7 +75,7 @@ export const VENDORS: readonly VendorDef[] = [
     recipes: ["stripe-restricted-key"],
   }),
   vendor({ id: "revenuecat", label: "RevenueCat", category: "payments", icon: "revenuecat", connections: ["revenuecat"], optionalConnections: ["revenuecat-write"], providers: ["revenuecat-secret-key"], recipes: ["revenuecat-secret-api-key"] }),
-  vendor({ id: "resend", label: "Resend", category: "messaging", icon: "resend", connections: ["resend"], providers: ["resend-api-key"] }),
+  vendor({ id: "resend", label: "Resend", category: "messaging", icon: "resend", connections: ["resend"], providers: ["resend-api-key", "resend-webhook-secret"] }),
   vendor({ id: "telegram", label: "Telegram", category: "messaging", icon: "telegram", providers: ["telegram-bot"] }),
   vendor({ id: "grafana", label: "Grafana Cloud", category: "observability", icon: "grafana", connections: ["grafana"], optionalConnections: ["grafana-cloud"], providers: ["grafana-service-account-token", "grafana-access-policy-token"], recipes: ["grafana-cloud-access-policy"] }),
   vendor({ id: "openai", label: "OpenAI", category: "ai", icon: "openai", connections: ["openai"], providers: ["openai"], recipes: ["openai-admin-key", "openai-api-key"] }),

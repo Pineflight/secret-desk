@@ -189,6 +189,20 @@ variables:
     expect(find(changes, "manual-only:secret:unknown-manual")!.reasons[0]!.code).toBe("no-provider");
   });
 
+  it("switches resend webhook secrets to their provider and names the missing parameters", () => {
+    const extra = `  - id: resend-hook
+    name: RESEND_WEBHOOK_SECRET
+    stage: production
+    service: resend
+    provider: manual
+    expiry: none
+    places: [{ repo: web, scope: environment, environment: production }]
+variables:
+`;
+    const { changes } = planOf(YAML.replace("variables:\n", extra));
+    expect(find(changes, "provider:secret:resend-hook")!).toMatchObject({ autoApplicable: true, missingParams: ["url", "events"], after: [{ provider: "resend-webhook-secret" }] });
+  });
+
   it("proposes the stage when the name carried it and the entry is shared", () => {
     const { changes } = planOf();
     expect(find(changes, "stage:variable:v-url-staging")!.after[0]!.stage).toBe("staging");
