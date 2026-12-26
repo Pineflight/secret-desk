@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Provider `resend-webhook-secret`: creates the webhook endpoint at Resend and hands its signing secret to the targets; the check before issuing names an endpoint that already uses the address and warns about plans with one endpoint.
+
 ### Fixed
 
 - **Apple recipes: In-App Purchase key download and Sign in with Apple App ID (SD-155):** live (2026-12-03) the click on the row's download control of `app-store-connect-in-app-purchase-key` timed out although the key row was found; the row download and the dialog download now accept a link, a button or a `role=button` element that holds Download/Laden/Herunterladen anywhere inside it (or in its `aria-label` or `title`), not only an anchored button text. In `apple-sign-in-key` the step that timed out was step 10 of 18, the wait for a field labelled "Primary App ID" (the dropdown is a react-select whose input is not tied to that label); the wait now looks for the label text or the react-select input, and the App ID is chosen by opening the control, typing the App ID and clicking the matching option instead of a native `select`. Both recipes stay marked as not verified live.
