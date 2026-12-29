@@ -16,7 +16,7 @@
     "@secret-desk/automation": "workspace:*",
     "@secret-desk/core": "workspace:*",
     "@secret-desk/runtime": "workspace:*",
-    "libsodium-wrappers": "^0.8.4",
+    "libsodium-wrappers": "^0.9.0",
     "next": "^16.5.3",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
