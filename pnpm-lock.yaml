@@ -33,8 +33,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/runtime
       libsodium-wrappers:
-        specifier: ^0.8.4
-        version: 0.8.4
+        specifier: ^0.9.0
+        version: 0.9.0
       next:
         specifier: ^16.5.3
         version: 16.5.3(@types/node@26.6.12)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -130,8 +130,8 @@ importers:
         specifier: ^0.8.2
         version: 0.8.2
       libsodium-wrappers:
-        specifier: ^0.8.4
-        version: 0.8.4
+        specifier: ^0.9.0
+        version: 0.9.0
 
   packages/core:
     dependencies:
@@ -139,8 +139,8 @@ importers:
         specifier: 2.5.1
         version: 2.5.1
       libsodium-wrappers:
-        specifier: ^0.8.4
-        version: 0.8.4
+        specifier: ^0.9.0
+        version: 0.9.0
       yaml:
         specifier: ^2.9.1
         version: 2.9.1
@@ -193,8 +193,8 @@ importers:
         specifier: ^0.8.2
         version: 0.8.2
       libsodium-wrappers:
-        specifier: ^0.8.4
-        version: 0.8.4
+        specifier: ^0.9.0
+        version: 0.9.0
 
 packages:
 
@@ -1504,11 +1504,11 @@ packages:
   json-schema-typed@8.0.2:
     resolution: {integrity: sha512-fQhoXdcvc3V28x7C7BMs4P5+kNlgUURe2jmUT1T//oBRMDrqy1QPelJimwZGo7Hg9VPV3EQV5Bnq4hbFy2vetA==}
 
-  libsodium-wrappers@0.8.4:
-    resolution: {integrity: sha512-mu8aAWucZjTB5O/BtGXtW4e1agy7uHxNYG7zPthmmD1jU43LCDmSWZLN4JhflbdPXj3yDO4lxM1O9hLDgIOXDw==}
+  libsodium-wrappers@0.9.0:
+    resolution: {integrity: sha512-TxEwZrW4c8j2kITM46RDRgxuhurFXoqI9PrPox1P0nhy4t0WzLqpbXyDU6SslDe0OoInKNXaMaW4y0DBA+f87w==}
 
-  libsodium@0.8.4:
-    resolution: {integrity: sha512-lMcYaRi0zcs7tarATsQUYC7rstliIXZuoq0c6zXSgNtSNtdvBgkSegjWhpMJAXzKX3SUSwIp7+zEsob+j3LuRw==}
+  libsodium@0.9.0:
+    resolution: {integrity: sha512-t5py6C4TgC4k003YJi95NC0jFmLDTTfE37Wlmy/nURgKMArNHdse2VFHxtmy1dBzMcl0CONJNJ8WtysesjrWUQ==}
 
   lightningcss-android-arm64@1.33.0:
     resolution: {integrity: sha512-gEpRTalKdosp4Bb8qWtc2iOgE5SeIHlpS1up9bFq2wAyYhl1UdTObYiHe98zEM9SQvSoqQZ1IQD0JNpg3Ml5pg==}
@@ -2568,7 +2568,7 @@ snapshots:
 
   '@types/libsodium-wrappers@0.8.2':
     dependencies:
-      libsodium-wrappers: 0.8.4
+      libsodium-wrappers: 0.9.0
 
   '@types/node-forge@1.3.14':
     dependencies:
@@ -3015,11 +3015,11 @@ snapshots:
 
   json-schema-typed@8.0.2: {}
 
-  libsodium-wrappers@0.8.4:
+  libsodium-wrappers@0.9.0:
     dependencies:
-      libsodium: 0.8.4
+      libsodium: 0.9.0
 
-  libsodium@0.8.4: {}
+  libsodium@0.9.0: {}
 
   lightningcss-android-arm64@1.33.0:
     optional: true
